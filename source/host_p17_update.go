@@ -9,20 +9,34 @@ import (
 	"path/filepath"
 )
 
-// P17 gets its own settings and company profile. Retained P15/P16 programs and
+// Each protocol has its own settings and company profile. Prior programs and
 // preferences are never rewritten, including when an update is applied again.
-func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
-	const server = "app/server-dinamico-p17/openomsi.exe"
+func activateHostSidecar(dir string, payload map[string][]byte, targetProtocol int) (err error) {
+	version := "0.3.52"
+	suffixes := []string{"-P16.local.json", ".local.json"}
+	previous := []string{"app/server/openomsi.exe", managedDynamicServer, managedDynamicP15Server, "app/server-dinamico-p16/openomsi.exe"}
+	switch targetProtocol {
+	case 18:
+		version = "0.3.60.1"
+		suffixes = append([]string{"-P17.local.json"}, suffixes...)
+		previous = append(previous, "app/server-dinamico-p17/openomsi.exe")
+	case 17:
+	default:
+		return fmt.Errorf("unsupported host migration protocol %d", targetProtocol)
+	}
+	label := fmt.Sprintf("P%d", targetProtocol)
+	folder := fmt.Sprintf("app/server-dinamico-p%d/", targetProtocol)
+	server := folder + "openomsi.exe"
 	var marker struct {
 		Protocol     int    `json:"protocol"`
 		NativeSHA256 string `json:"native_sha256"`
 	}
-	if json.Unmarshal(payload["app/server-dinamico-p17/BBS-DYNAMIC-SERVER.json"], &marker) != nil || marker.Protocol != 17 || marker.NativeSHA256 != fmt.Sprintf("%x", sha256.Sum256(payload[server])) || !bytes.HasPrefix(payload[server], []byte("MZ")) {
-		return fmt.Errorf("P17 server metadata does not match authenticated runtime")
+	if json.Unmarshal(payload[folder+"BBS-DYNAMIC-SERVER.json"], &marker) != nil || marker.Protocol != targetProtocol || marker.NativeSHA256 != fmt.Sprintf("%x", sha256.Sum256(payload[server])) || !bytes.HasPrefix(payload[server], []byte("MZ")) {
+		return fmt.Errorf(label + " server metadata does not match authenticated runtime")
 	}
 	for _, name := range []string{"HostAgent.exe", "CompanyHost.exe"} {
-		if !bytes.HasPrefix(payload["app/hosts-p17/"+name], []byte("MZ")) {
-			return fmt.Errorf("P17 host companion missing: %s", name)
+		if !bytes.HasPrefix(payload[fmt.Sprintf("app/hosts-p%d/%s", targetProtocol, name)], []byte("MZ")) {
+			return fmt.Errorf(label+" host companion missing: %s", name)
 		}
 	}
 	type change struct {
@@ -35,7 +49,7 @@ func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
 			if e != nil {
 				return e
 			}
-			return fmt.Errorf("P17 settings target already exists: %s", filepath.Base(path))
+			return fmt.Errorf(label+" settings target already exists: %s", filepath.Base(path))
 		}
 		data, e := json.MarshalIndent(doc, "", "  ")
 		if e != nil {
@@ -48,14 +62,14 @@ func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
 		return nil
 	}
 	for _, name := range []string{"HostAgent", "CompanyHost"} {
-		target := filepath.Join(managedDataDir(dir), name+"-P17.local.json")
+		target := filepath.Join(managedDataDir(dir), name+"-"+label+".local.json")
 		if _, e := os.Lstat(target); e == nil {
 			continue
 		} else if !os.IsNotExist(e) {
 			return e
 		}
 		var old []byte
-		for _, suffix := range []string{"-P16.local.json", ".local.json"} {
+		for _, suffix := range suffixes {
 			for _, base := range []string{managedDataDir(dir), dir} {
 				path := filepath.Join(base, name+suffix)
 				if st, e := os.Lstat(path); e == nil && !st.Mode().IsRegular() {
@@ -90,7 +104,7 @@ func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
 			return fmt.Errorf("invalid custom server preference")
 		}
 		managed := name == "HostAgent" && !custom
-		for _, relative := range []string{"app/server/openomsi.exe", managedDynamicServer, managedDynamicP15Server, "app/server-dinamico-p16/openomsi.exe", server} {
+		for _, relative := range append(previous, server) {
 			if samePath(selected, filepath.Join(dir, filepath.FromSlash(relative))) {
 				managed = true
 			}
@@ -107,9 +121,9 @@ func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
 			if json.Unmarshal(value, &protocol) != nil || !supportedMultiplayerProtocol(protocol) {
 				return fmt.Errorf("invalid previous host protocol")
 			}
-			company[key] = json.RawMessage("17")
+			company[key] = json.RawMessage(fmt.Sprint(targetProtocol))
 			key, _ = hostJSONField(company, "openomsi_version")
-			company[key], _ = json.Marshal("0.3.52")
+			company[key], _ = json.Marshal(version)
 			return nil
 		}
 		if name == "HostAgent" {
@@ -147,7 +161,7 @@ func activateP17HostSidecar(dir string, payload map[string][]byte) (err error) {
 			if e = upgradeCompany(profile); e != nil {
 				return e
 			}
-			newProfile := filepath.Join(managedDataDir(dir), "CompanyHost-P17.profile.json")
+			newProfile := filepath.Join(managedDataDir(dir), "CompanyHost-"+label+".profile.json")
 			if e = add(newProfile, profile); e != nil {
 				return e
 			}

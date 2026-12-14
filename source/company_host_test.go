@@ -173,6 +173,11 @@ func TestCompanyHostAcceptsReported0347P16Build(t *testing.T) {
 		t.Fatal("P17 server rejected", err)
 	}
 	status.Protocol = 18
+	status.Version = "0.3.60.1-coop.18"
+	if err := validateCompanyHostStatus(status, hostTestSession(), hostTestFleet()); err != nil {
+		t.Fatal("P18 server rejected", err)
+	}
+	status.Protocol = 19
 	if err := validateCompanyHostStatus(status, hostTestSession(), hostTestFleet()); err == nil {
 		t.Fatal("an unsupported future protocol must still be rejected")
 	}

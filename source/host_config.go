@@ -91,7 +91,9 @@ func defaultHostAgentConfig() hostAgentConfig {
 	if protocol := companionHostProtocol(); protocol != 0 {
 		c.Company.Protocol = protocol
 		c.Company.OpenOMSIVersion = "0.3.47"
-		if protocol == 17 {
+		if protocol == 18 {
+			c.Company.OpenOMSIVersion = "0.3.60.1"
+		} else if protocol == 17 {
 			c.Company.OpenOMSIVersion = "0.3.52"
 		}
 	}

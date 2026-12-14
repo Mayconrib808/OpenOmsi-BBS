@@ -1,3 +1,10 @@
+# 2.2.3.4 — openOMSI 0.3.60.1
+
+- Base 0.3.60.1 com o Launcher para Windows da linha 0.3.60. Os gestos, a reação à lotação e as conexões entre linhas usam os controles oficiais. As opções de acessibilidade da Bridge continuam disponíveis.
+- Quando a cadeira de rodas precisa passar, passageiros em pé podem ocupar um assento livre ou ceder espaço no corredor, mesmo quando todos os pontos em pé ficam perto da vaga.
+- O localizador reconhece a porta central e a vaga junto ao banco retrátil nas variantes Mercedes e Volkswagen. A plataforma auxiliar vence o degrau.
+- Atualize o jogo e o servidor juntos para o protocolo 18. Os perfis anteriores ficam separados. As viagens BCS usam o perfil de teclado e controles salvo no openOMSI.
+
 # 2.0.5-dev.4 — servidor oficial selecionável
 
 - HostAgent e CompanyHost passam a adaptar servidores oficiais compatíveis com o protocolo 6, incluindo a 0.2.23, sem alterar ou recompilar o executável oficial.

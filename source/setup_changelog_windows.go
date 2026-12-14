@@ -1016,15 +1016,11 @@ func select2232Hotfix1LogSections(from string) []logSection {
  return append(result,select2232LogSections(from)...)
 }
 
-func selectLogSections(from string) []logSection {
+func select2233LogSections(from string) []logSection {
     newest := logSection{
-        label: logT("2.2.3.3 HOTFIX 1 • OPENOMSI 0.3.52", "2.2.3.3 HOTFIX 1 • OPENOMSI 0.3.52", "2.2.3.3 HOTFIX 1 • OPENOMSI 0.3.52"),
+        label: logT("2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.3 • OPENOMSI 0.3.52"),
         accent: logAccent(112, 219, 164),
         entries: []logEntry{
-            {logT("Controles nas viagens do BCS", "Controls on BCS trips", "Steuerung bei BCS-Fahrten"),
-             logT("As viagens do BCS usam o perfil do openOMSI. Os ajustes de teclado e controles ficam salvos para a próxima viagem.",
-                  "BCS trips use the openOMSI profile. Keyboard and controller changes are saved for the next trip.",
-                  "BCS-Fahrten nutzen das openOMSI-Profil. Änderungen an Tastatur und Controllern bleiben für die nächste Fahrt gespeichert.")},
             {logT("Jogo, Launcher e multiplayer", "Game, launcher and multiplayer", "Spiel, Launcher und Mehrspieler"),
              logT("Base estável 0.3.52 no jogo, Launcher, lobby e servidor. HostAgent e CompanyHost usam o protocolo 17.",
                   "The stable 0.3.52 base powers the game, launcher, lobby and server. HostAgent and CompanyHost use protocol 17.",
@@ -1041,8 +1037,39 @@ func selectLogSections(from string) []logSection {
     }
     result := []logSection{newest}
     from = strings.TrimSpace(from)
-    if from == changelogSeenVersion || from == "2.2.3.3" || from == "2.2.3.2-hotfix.1" {
+    if from == changelogSeenVersion || from == "2.2.3.2-hotfix.1" {
         return result
     }
     return append(result, select2232Hotfix1LogSections(from)...)
+}
+
+func selectLogSections(from string) []logSection {
+    newest := logSection{
+        label: logT("2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.4 • OPENOMSI 0.3.60.1"),
+        accent: logAccent(112, 219, 164),
+        entries: []logEntry{
+            {logT("Jogo e Launcher", "Game and launcher", "Spiel und Launcher"),
+             logT("Base 0.3.60.1 com o Launcher para Windows da linha 0.3.60. Os gestos, a reação à lotação e as conexões entre linhas usam os controles oficiais. As opções de acessibilidade da Bridge continuam disponíveis.",
+                  "Based on 0.3.60.1 with the 0.3.60 Windows launcher. Hailing, full-bus reactions and connections use the official controls. Bridge accessibility settings remain available.",
+                  "Basis 0.3.60.1 mit dem Windows-Launcher der Reihe 0.3.60. Winken, Reaktionen bei vollem Bus und Umsteigen nutzen die offiziellen Optionen. Die Bridge-Barrierefreiheit bleibt erhalten.")},
+            {logT("Passagem no MAN NL/NG", "Clearance on MAN NL/NG", "Platz im MAN NL/NG"),
+             logT("Quando a cadeira de rodas precisa passar, passageiros em pé podem ocupar um assento livre ou ceder espaço no corredor, mesmo quando todos os pontos em pé ficam perto da vaga.",
+                  "Standing riders can take an empty seat or move along the aisle to clear the wheelchair route, even when all standing spots are near the bay.",
+                  "Stehende Fahrgäste können sich setzen oder im Gang ausweichen, auch wenn alle Stehplätze nahe am Rollstuhlplatz liegen.")},
+            {logT("Torino S byZane", "Torino S byZane", "Torino S byZane"),
+             logT("O localizador reconhece a porta central e a vaga junto ao banco retrátil nas variantes Mercedes e Volkswagen. A plataforma auxiliar vence o degrau.",
+                  "The locator identifies the middle door and folding-seat bay on Mercedes and Volkswagen variants. An assisted lift clears the step.",
+                  "Die Erkennung findet die Mitteltür und den Platz am Klappsitz bei Mercedes und Volkswagen. Ein zusätzlicher Lift überbrückt die Stufe.")},
+            {logT("Multiplayer e controles", "Multiplayer and controls", "Mehrspieler und Steuerung"),
+             logT("Atualize o jogo e o servidor juntos para o protocolo 18. Os perfis anteriores ficam separados. As viagens BCS usam o perfil de teclado e controles salvo no openOMSI.",
+                  "Update both game and server to protocol 18. Older profiles are kept separate. BCS trips use the keyboard and controller profile saved in openOMSI.",
+                  "Spiel und Server gemeinsam auf Protokoll 18 aktualisieren. Ältere Profile bleiben getrennt. BCS-Fahrten nutzen die in openOMSI gespeicherte Steuerung.")},
+        },
+    }
+    result := []logSection{newest}
+    switch strings.TrimSpace(from) {
+    case changelogSeenVersion, "2.2.3.3", "2.2.3.3-hotfix.1":
+        return result
+    }
+    return append(result, select2233LogSections(from)...)
 }

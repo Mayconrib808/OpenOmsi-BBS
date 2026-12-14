@@ -407,7 +407,7 @@ func TestP17CompanionPathAndSetupSelection(t *testing.T) {
 	if companionHostProtocolForPath(filepath.Join(dir, "HostAgent.exe")) != 0 {
 		t.Fatal("legacy host must remain independent")
 	}
-	if !supportedMultiplayerProtocol(17) || !compatibleCompanyServer("0.3.49-coop.17-2.2.3.1", 17) || supportedMultiplayerProtocol(18) {
+	if !supportedMultiplayerProtocol(17) || !compatibleCompanyServer("0.3.49-coop.17-2.2.3.1", 17) || !supportedMultiplayerProtocol(18) || supportedMultiplayerProtocol(19) {
 		t.Fatal("incorrect P17 compatibility boundary")
 	}
 }
@@ -437,5 +437,64 @@ func TestP17MigrationRejectsIndependentServerAndPlansAllChangesFirst(t *testing.
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatal("partial migration left behind")
+	}
+}
+
+func TestP18MigrationKeepsP17ProfileAndPrefersCurrentCompanion(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	private := managedDataDir(dir)
+	if err := os.MkdirAll(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(private, "HostAgent-P17.local.json")
+	data, _ := json.Marshal(map[string]any{
+		"server":            filepath.Join(dir, "app", "server-dinamico-p17", "openomsi.exe"),
+		"use_custom_server": true, "company": map[string]any{"protocol": 17, "openomsi_version": "0.3.52"},
+		"maps": map[string]any{"A": map[string]any{"voice": false}}, "room_id": "same-room",
+	})
+	if err := os.WriteFile(old, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary := []byte("MZ-p18")
+	marker, _ := json.Marshal(map[string]any{"protocol": 18, "native_sha256": fmt.Sprintf("%x", sha256.Sum256(binary))})
+	payload := map[string][]byte{"app/server-dinamico-p18/openomsi.exe": binary, "app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json": marker,
+		"app/hosts-p18/HostAgent.exe": []byte("MZ-agent"), "app/hosts-p18/CompanyHost.exe": []byte("MZ-company")}
+	for i := 0; i < 2; i++ {
+		if err := activateUpdatedDynamicHost(dir, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := os.ReadFile(old); err != nil || !bytes.Equal(b, data) {
+		t.Fatal("P17 changed", err)
+	}
+	newData, err := os.ReadFile(filepath.Join(private, "HostAgent-P18.local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal(newData, &doc); err != nil {
+		t.Fatal(err)
+	}
+	c := doc["company"].(map[string]any)
+	if c["protocol"] != float64(18) || c["openomsi_version"] != "0.3.60.1" || doc["room_id"] != "same-room" ||
+		doc["maps"].(map[string]any)["A"].(map[string]any)["voice"] != false || !compatibleCompanyServer("0.3.60.1-coop.18", 18) {
+		t.Fatal("invalid P18 migration")
+	}
+	for _, v := range []string{"hosts-p17", "hosts-p18"} {
+		host := filepath.Join(dir, "app", v, "HostAgent.exe")
+		if err := os.MkdirAll(filepath.Dir(host), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(host, binary, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if companionHostProtocolForPath(preferredHostAgentExecutable(dir)) != 18 {
+		t.Fatal("wrong host")
+	}
+	payload["app/server-dinamico-p18/openomsi.exe"] = []byte("MZ-corrupt")
+	if activateUpdatedDynamicHost(dir, payload) == nil {
+		t.Fatal("accepted corrupted server")
 	}
 }

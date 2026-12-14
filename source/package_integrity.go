@@ -129,11 +129,15 @@ func verifySignedCumulativeActivation(dir string) (int, error) {
 	}
 	digests := make([]string, 0, 8)
 	digests = append(digests, pins...)
+	protocol := 17
+	if bundledCoopDistribution.Prefix == "Bridge-2.2.3.4/" {
+		protocol = 18
+	}
 	coopNames := []string{
 		"OpenOmsi Coop 0.3.41/programa/openomsi.exe",
 		"OpenOmsi Coop 0.3.41/programa/openomsi-launcher-app.exe",
-		"app/server-dinamico-p17/openomsi.exe",
-		"app/hosts-p17/HostAgent.exe",
+		fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol),
+		fmt.Sprintf("app/hosts-p%d/HostAgent.exe", protocol),
 	}
 	for _, name := range coopNames {
 		digests = append(digests, bundledCoopDistribution.Files[name])
@@ -371,7 +375,7 @@ func packageOptionalDocumentation(rel string) bool {
 func signedCumulativePrefix(prefix string) bool {
 	switch prefix {
 	case "Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
-		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/":
+		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-2.2.3.4/":
 		return true
 	default:
 		return false

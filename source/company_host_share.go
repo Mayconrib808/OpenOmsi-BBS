@@ -263,6 +263,8 @@ func companionHostProtocolForPath(executable string) int {
 	switch strings.ToLower(filepath.Base(dir)) {
 	case "hosts-p16":
 		return 16
+	case "hosts-p18":
+		return 18
 	case "hosts-p17":
 		return 17
 	}

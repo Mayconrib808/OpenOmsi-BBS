@@ -994,7 +994,7 @@ func TestActivationIntegrityAllowsCustomHostWithoutSkippingBridgeChecks(t *testi
 func TestP17ActivationAcceptsStaleSetupManifestButRejectsCorruptedRuntime(t *testing.T) {
 	for _, prefix := range []string{
 		"Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
-		"Bridge-2.2.3.3/", "Bridge-" + bridgeVersion + "/",
+		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-" + bridgeVersion + "/",
 	} {
 		t.Run(prefix, func(t *testing.T) {
 			checkPinnedActivation(t, prefix)
@@ -1025,6 +1025,10 @@ func checkPinnedActivation(t *testing.T, prefix string) {
 		"OpenOmsi Coop 0.3.41/programa/openomsi-launcher-app.exe",
 		"app/server-dinamico-p17/openomsi.exe",
 		"app/hosts-p17/HostAgent.exe",
+	}
+	if prefix == "Bridge-2.2.3.4/" {
+		runtimeFiles[6] = "app/server-dinamico-p18/openomsi.exe"
+		runtimeFiles[7] = "app/hosts-p18/HostAgent.exe"
 	}
 	bundledCoopDistribution = coopDistribution{
 		FullPaths: true, Prefix: prefix, Files: map[string]string{},

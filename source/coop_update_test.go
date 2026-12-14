@@ -353,3 +353,22 @@ func TestCoopBackupRestoresModifiedBuildAndRefusesStockOrTampering(t *testing.T)
 		t.Fatal("changed installation before validating backup")
 	}
 }
+
+func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
+	for _, test := range []struct {
+		prefix string
+		full bool
+		parts int
+	}{
+		{"Bridge-2.2.3.4/", true, 40},
+		{"Bridge-2.2.3.4/", false, 32},
+		{"Bridge-2.2.3.3/", true, 32},
+		{"unknown/", true, 32},
+	} {
+		spec := coopDistribution{Prefix: test.prefix, FullPaths: test.full}
+		max, raw, parts := spec.budgets()
+		if parts != test.parts || max != int64(parts)<<24 || (raw > 1024<<20) != (parts == 40) {
+			t.Fatal("incorrect authenticated bundle limits",test)
+		}
+	}
+}

@@ -19,7 +19,7 @@ import (
 // releases can contain the workspace version (0.1.0) and a build identity.
 // Compatibility is checked through the features used by this bridge and the
 // server's network protocol instead of an exact release-number allowlist.
-var openOMSIVersionPattern = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:[-+][0-9A-Za-z][0-9A-Za-z.+-]{0,63})?(?: \([^()\r\n]{1,120}\))?$`)
+var openOMSIVersionPattern = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:\.[0-9]{1,5})?(?:[-+][0-9A-Za-z][0-9A-Za-z.+-]{0,63})?(?: \([^()\r\n]{1,120}\))?$`)
 
 func validOpenOMSIVersion(version string) bool {
 	return !strings.ContainsFunc(version, unicode.IsControl) && openOMSIVersionPattern.MatchString(version)

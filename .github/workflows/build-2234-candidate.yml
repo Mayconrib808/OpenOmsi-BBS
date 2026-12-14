@@ -1,0 +1,131 @@
+name: Assemble and verify Bridge 2.2.3.4 candidate
+on:
+  push:
+    branches: [release/2.2.3.4-candidate]
+    paths:
+      - '.github/workflows/build-2234-candidate.yml'
+      - 'scripts/build_2234.py'
+      - 'source/**'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bridge-2234-package-candidate
+  cancel-in-progress: true
+env:
+  NATIVE_RUN: '49189092685'
+  NATIVE_HEAD: 'dc818cd6ac8e7797f4c8002c2d461e7abd44f26f'
+  PYTHONUTF8: '1'
+  OMSI_NO_UPDATE: '1'
+jobs:
+  directory:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the directory and lobby protocol routes
+        working-directory: relay
+        run: npm test
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 185
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Verify the exact tested 2.2.3.3 baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $r=gh api repos/$env:GITHUB_REPOSITORY/actions/runs/42429985391 | ConvertFrom-Json
+          if ($r.status -ne 'completed' -or $r.conclusion -ne 'success' -or $r.head_sha -ne '8d2c771a0453936b395739a326e6aa0fd928901c') { throw 'Baseline run mismatch' }
+          $a=gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/13597618940 | ConvertFrom-Json
+          if ($a.expired -or $a.workflow_run.id -ne 42429985391 -or $a.digest -ne 'sha256:d6292b49d6becbdf5b62a29ddbc9d2646c7ea0168a82bd7b118f6462d318a6c4') { throw 'Baseline artifact mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.3-FULL-CANDIDATE
+          run-id: 42429985391
+          github-token: ${{ github.token }}
+          path: approved
+      - name: Bridge regressions and official Windows dependencies
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          python scripts/build_2203.py --tests-only
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge regressions failed' }
+          gh release download v0.3.60 --repo openOMSI-org/openOMSI --pattern openOMSI-0.3.60-windows-x64.zip --dir official
+          if ($LASTEXITCODE -ne 0) { throw 'Official 0.3.60 download failed' }
+      - name: Wait for the exact native, server and launcher candidate
+        timeout-minutes: 155
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh run watch $env:NATIVE_RUN --repo $env:GITHUB_REPOSITORY --exit-status --interval 45
+          if ($LASTEXITCODE -ne 0) { throw 'Native integration did not pass' }
+          $r=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:NATIVE_RUN" | ConvertFrom-Json
+          if ($r.status -ne 'completed' -or $r.conclusion -ne 'success' -or $r.head_sha -ne $env:NATIVE_HEAD -or $r.path -ne '.github/workflows/bridge-openomsi-03601.yml') { throw 'Native run mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-openOMSI-03601-P18-Windows-CANDIDATE
+          run-id: ${{ env.NATIVE_RUN }}
+          github-token: ${{ github.token }}
+          path: native
+      - name: Build and test the complete Windows installer
+        shell: pwsh
+        run: |
+          python scripts/build_2234.py --approved approved --native native --native-run $env:NATIVE_RUN --official official/openOMSI-0.3.60-windows-x64.zip --output output
+          if ($LASTEXITCODE -ne 0) { throw 'Complete package verification failed' }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Bridge-2.2.3.4-failure-diagnostics
+          path: |
+            output/one-click-install-setup.log
+            output/native-p18-controls.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-FULL-CANDIDATE
+          path: |
+            output/Atualizar-Bridge.exe
+            output/build-report.json
+            output/coop-spec.json
+            output/coop-assets/*
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+            output/one-click-install-setup.log
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Record only public release evidence for offline signing
+        shell: pwsh
+        run: |
+          $report = Get-Content output/build-report.json -Raw | ConvertFrom-Json
+          $proof = $report | Select-Object version,sequence,updater_sha256,installer_size,setup_sha256,coop_archive_sha256,native_candidate_run,native_candidate_commit,native_version,native_client_sha256,desktop_launcher_sha256,desktop_launcher_cli_sha256,coop_protocol
+          Write-Output ('BRIDGE_EVIDENCE=' + ($proof | ConvertTo-Json -Compress -Depth 4))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-verified-metadata
+          path: |
+            output/build-report.json
+            output/coop-spec.json
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+          retention-days: 90
+          if-no-files-found: error

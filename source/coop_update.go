@@ -33,6 +33,15 @@ const coopMaxArchiveBytes = 512 << 20
 const coopMaxMemberBytes = 256 << 20
 const coopMaxExpandedBytes = 1024 << 20
 
+// Only the authenticated cumulative P18 bundle includes four generations
+// of sidecars plus the Windows graphics runtime. Keep older limits unchanged.
+func (spec coopDistribution) budgets() (int64, uint64, int) {
+	if spec.FullPaths && spec.Prefix == "Bridge-2.2.3.4/" {
+		return 640 << 20, 1536 << 20, 40
+	}
+	return coopMaxArchiveBytes, coopMaxExpandedBytes, 32
+}
+
 func coopDigestValid(value string) bool {
 	b, err := hex.DecodeString(value)
 	return err == nil && len(b) == sha256.Size && value == strings.ToLower(value)
@@ -85,7 +94,8 @@ func existingCoopBundle(dir string, spec coopDistribution) bool {
 }
 
 func readCoopDistribution(data []byte, spec coopDistribution) (map[string][]byte, error) {
-	if int64(len(data)) != spec.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != spec.SHA256 {
+	maxArchive, maxExpanded, _ := spec.budgets()
+	if spec.Size > maxArchive || int64(len(data)) != spec.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != spec.SHA256 {
 		return nil, fmt.Errorf("a transferência do Cooperativo não passou na verificação SHA-256")
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -111,7 +121,7 @@ func readCoopDistribution(data []byte, spec coopDistribution) (map[string][]byte
 		}
 		expected, ok := spec.Files[name]
 		total += entry.UncompressedSize64
-		if !ok || files[name] != nil || entry.UncompressedSize64 > coopMaxMemberBytes || total > coopMaxExpandedBytes {
+		if !ok || files[name] != nil || entry.UncompressedSize64 > coopMaxMemberBytes || total > maxExpanded {
 			return nil, fmt.Errorf("arquivo inesperado no pacote do Cooperativo")
 		}
 		r, err := entry.Open()
@@ -135,7 +145,8 @@ func downloadCoopDistribution(ctx context.Context, client *http.Client, origin s
 	if err != nil {
 		return nil, err
 	}
-	if !coopDigestValid(spec.SHA256) || spec.Size < 1 || spec.Size > coopMaxArchiveBytes || len(spec.Parts) == 0 || len(spec.Parts) > 32 {
+	maxArchive, _, maxParts := spec.budgets()
+	if !coopDigestValid(spec.SHA256) || spec.Size < 1 || spec.Size > maxArchive || len(spec.Parts) == 0 || len(spec.Parts) > maxParts {
 		return nil, fmt.Errorf("distribuição do Cooperativo inválida")
 	}
 	var expectedSize int64
