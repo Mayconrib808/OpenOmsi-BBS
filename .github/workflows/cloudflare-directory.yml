@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout validated P16 and v3 directory
+      - name: Checkout validated P17 and v3 directory
         uses: actions/checkout@v4
         with:
-          ref: 34337821b692cdd3e57828cbdcece8c52761665b
+          ref: ceac38cf393b7499e3854f2f92582530b2aed1f9
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -39,6 +39,6 @@ jobs:
           workingDirectory: relay
           wranglerVersion: '4.149.0'
           command: deploy --config wrangler.jsonc
-      - name: Verify live P16 and existing v3 routes
+      - name: Verify live P17 and existing v3 routes
         working-directory: relay
         run: node verify-live.mjs
