@@ -1,0 +1,29 @@
+name: Check P18 lift rendering and traffic diagnostics
+on:
+  push:
+    branches: [fix/p18-lift-traffic]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bridge-openomsi-03601-checks
+          cache-on-failure: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo check --locked --tests -p omsi-app
+      - run: cargo test --locked -p omsi-sim --lib wheelchair

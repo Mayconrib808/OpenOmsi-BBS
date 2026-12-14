@@ -299,6 +299,7 @@ pub(super) fn take_from_tiles(
 
 /// Load the AI car types of the map's `ailists.cfg` that make its random traffic.
 fn random_types(root: &Path, world: &World) -> RandomTypes {
+    let mut failed_models = 0usize;
     let mut types = Vec::new();
     let mut groups: Vec<omsi_map::ailists::UnschedGroup> = Vec::new();
     let mut group_uvg: Vec<Option<usize>> = Vec::new();
@@ -434,10 +435,19 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
                             ));
                         }
                     }
-                    Err(e) => log::warn!("AI vehicle {}: {e}", v.file),
+                    Err(e) => {
+                        failed_models += 1;
+                        log::warn!("AI vehicle {}: {e:#}", v.file);
+                    }
                 }
             }
         }
+    }
+    if failed_models > 0 && types.is_empty() {
+        log::warn!(
+            "No random traffic models loaded ({failed_models} failed). Check {} and the vehicle paths above.",
+            world.map_dir.join("ailists.cfg").display()
+        );
     }
     RandomTypes {
         types,

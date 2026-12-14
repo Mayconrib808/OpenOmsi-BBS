@@ -1262,6 +1262,10 @@ impl PeopleView {
                 }
             }
         }
+        // The lift can move before boarding and after alighting. Sync even on
+        // frames without riders, so stowed and disconnected lifts disappear.
+        self.wheelchair_renders.draw_equipments(&frame.wheelchair_equipment, renderer, scene);
+        self.wheelchair_renders.retain(&frame.people, renderer, scene);
         check_tpose(&frame, &states);
         drop(buses);
         for (p, st) in frame.people.iter().zip(states.drain(..)) {
