@@ -1,9 +1,9 @@
 {
-  "version": "0.3.52",
+  "version": "0.3.60.1",
   "repository": "openOMSI-org/openOMSI",
-  "upstream_commit": "41d69ab19043656b49d6cad0c34f85f3178503b8",
-  "upstream_tag": "v0.3.52",
-  "protocol": 17,
+  "upstream_commit": "426053f53d7eee6cd670a175e8507aa4b2b0b5a4",
+  "upstream_tag": "v0.3.60.1",
+  "protocol": 18,
   "whole_engine_upgrade": true,
   "coop_patches_retained": true
 }

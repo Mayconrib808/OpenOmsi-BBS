@@ -286,7 +286,7 @@ pub enum Message {
         desk: u32,
         state: Snapshot,
         sounds: Vec<(String, Option<String>, Option<Vec<f32>>)>,
-        coins: Vec<(usize, f32)>,
+        coins: Vec<usize>,
         ticket: bool,
         change: bool,
         take_change: bool,

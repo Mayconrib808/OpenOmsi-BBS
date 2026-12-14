@@ -34,7 +34,11 @@ impl VehicleInstance {
         );
         if adopted {
             let program = self.ty.program.clone();
-            t.animators = part_animators(&t.ty, &|n| program.var(n).or_else(|| self.var_index.get(&n.to_ascii_lowercase()).copied()));
+            t.animators = part_animators(&t.ty, &|n| {
+                program
+                    .var(n)
+                    .or_else(|| self.var_index.get(&n.to_ascii_lowercase()).copied())
+            });
         }
         self.trailers.push(t);
     }
@@ -61,8 +65,8 @@ pub struct TrailerPart {
     pub heading: f64,
     /// World position of the rear pivot (the trailer axle) from the last frame.
     pub(super) pivot: Option<DVec3>,
-    /// Coupling → rear axle distance.
-    pub(super) length: f32,
+    /// Coupling → rear axle distance (also used to bound a coupled part for visibility).
+    pub(crate) length: f32,
     pub(super) ground_arm: f32,
     pub(super) coupling_front: Vec3,
     pub(super) coupling_back: Vec3,
@@ -95,6 +99,9 @@ pub struct TrailerPart {
     pub(super) rest: Vec<(f32, f32, f32)>,
     /// The share of its weight the part hangs on its coupling with (N; see `joint_load`).
     pub(super) joint_load: f32,
+    /// The weight of the people aboard this part (kg, the `passenger_mass` setting; see
+    /// `VehicleInstance::set_passenger_load`).
+    pub load_kg: f32,
     /// `Axle_Brakeforce_<axle>_L/R` of this part's axles, in the leading vehicle's scripts.
     pub(super) v_brakes: Vec<Option<omsi_script::VarId>>,
     /// How far the part's origin stands above the ground under its axles (m).
@@ -106,9 +113,18 @@ pub struct TrailerPart {
     pub(super) axle_z: Option<f64>,
     /// How fast the axle's height moves (m/s), for the road part's springs (see `follow`).
     pub(super) axle_vz: f64,
+    /// The turning of the part's driven wheels (rad/s) and whether they spin against the
+    /// road, as the leading body's step left them (see `CoupledPart::drive_step`).
+    pub(super) drive_spin: f32,
+    pub(super) drive_slipping: bool,
     /// The track under its turning axle, when it runs on rails (`VehicleInstance::retrail`):
     /// it stands at the track's height, not on whatever the ground probe finds there.
     pub(super) track: Option<DVec3>,
+    /// How far behind the leading vehicle's origin its bogies 0 and 1 stand on the track (m,
+    /// `VehicleInstance::retrail`).
+    pub(super) rail_bogies: Option<[f64; 2]>,
+    /// How the part rocks on the track (see `sway`).
+    pub(super) sway: Option<super::sway::CarSway>,
     /// Mesh property sources, resolved against the leading vehicle's variables.
     pub(super) props_plan: PropsPlan,
     /// The meshes' transforms in the modelled pose, for `[smoothskin]` (made when needed).
@@ -124,12 +140,26 @@ pub struct TrailerPart {
     pub(super) axle_ids: AxleVarIds,
     /// Coupled to something ahead and behind, in the train's order (`set_couplings`).
     pub(super) coupled_at: [bool; 2],
+    /// The part's turning about its coupling as a body of its own (see [`Swing`]); None
+    /// until the first step on the road, and again wherever the part is put down.
+    pub(super) swing: Option<Swing>,
+    /// What the joint pushes the part in front with across this part's axis (world, N): the
+    /// reaction of what it takes to swing this part round (see [`Swing`]), handed on to the
+    /// front section's body as a force at its coupling (`CoupledPart::side`).
+    pub(super) joint_side: Vec3,
     /// Its program or model reads its place in the train, so it gets a [`CarRun`] on its
     /// first frame.
     ///
     /// [`CarRun`]: super::CarRun
     pub(super) runs_itself: bool,
     pub run: Option<Box<super::CarRun>>,
+    /// Its own variables from a situation, taken when its scripts start (see
+    /// `VehicleInstance::restore_car_states`).
+    pub(super) saved: Option<omsi_content::situation::SituationCar>,
+    /// The part's own `[scripttexture]` pictures, which its own scripts draw (the NF6D's
+    /// rear cab's destination matrix): made with its [`CarRun`](super::CarRun) for a part
+    /// that does not share its scripts. Empty otherwise (it shows the leading vehicle's).
+    pub script_textures: Vec<crate::scripttex::ScriptTexture>,
 }
 
 /// The leading vehicle's variables a coupled part reads and writes every frame for each of
@@ -163,11 +193,28 @@ impl AxleVarIds {
         let p = &main.ty.program;
         let sides = |f: &dyn Fn(&str) -> Option<omsi_script::VarId>| ["L", "R"].map(|side| f(side));
         let n = first..first + axles;
-        self.rotation = n.clone().map(|k| sides(&|side| p.var(&format!("Wheel_Rotation_{k}_{side}")))).collect();
-        self.rotation_speed = n.clone().map(|k| sides(&|side| p.var(&format!("Wheel_RotationSpeed_{k}_{side}")))).collect();
-        self.suspension = n.clone().map(|k| sides(&|side| p.var(&format!("Axle_Suspension_{k}_{side}")))).collect();
-        self.steering = n.clone().map(|k| sides(&|side| p.var(&format!("Axle_Steering_{k}_{side}")))).collect();
-        self.spring_factor = n.map(|k| main.var_slot(&format!("Axle_Springfactor_{k}_L")).map(|i| i as omsi_script::VarId)).collect();
+        self.rotation = n
+            .clone()
+            .map(|k| sides(&|side| p.var(&format!("Wheel_Rotation_{k}_{side}"))))
+            .collect();
+        self.rotation_speed = n
+            .clone()
+            .map(|k| sides(&|side| p.var(&format!("Wheel_RotationSpeed_{k}_{side}"))))
+            .collect();
+        self.suspension = n
+            .clone()
+            .map(|k| sides(&|side| p.var(&format!("Axle_Suspension_{k}_{side}"))))
+            .collect();
+        self.steering = n
+            .clone()
+            .map(|k| sides(&|side| p.var(&format!("Axle_Steering_{k}_{side}"))))
+            .collect();
+        self.spring_factor = n
+            .map(|k| {
+                main.var_slot(&format!("Axle_Springfactor_{k}_L"))
+                    .map(|i| i as omsi_script::VarId)
+            })
+            .collect();
         self.made_for = Some(key);
     }
 }
@@ -195,17 +242,142 @@ pub(super) fn coupled_curvature(k_lead: f32, lead_arm: f32, alpha: f32, arm: f32
 /// it pressed its springs a fifth deeper than the front section's and its end sagged (#1835).
 /// None for a part with more axles, which stands on them.
 pub(super) fn joint_load(def: &omsi_vehicle::Vehicle, coupling_y: f32) -> f32 {
-    let [axle] = def.axles.as_slice() else { return 0.0 };
+    let [axle] = def.axles.as_slice() else {
+        return 0.0;
+    };
     if def.is_rail() || coupling_y <= axle.long + 0.5 {
         return 0.0;
     }
-    let weight = if def.mass < 100.0 { def.mass * 1000.0 } else { def.mass }.max(0.0) * 9.81;
+    let weight = def.mass_kg().max(0.0) * 9.81;
     let cog_y = def.cog.map(|c| c[1]).unwrap_or(0.0);
     (weight * (cog_y - axle.long) / (coupling_y - axle.long)).clamp(0.0, weight * 0.5)
 }
 
+/// A road part's turning about its coupling, replicating how OMSI joins the sections of an
+/// articulated bus: each section is a body of its own on its own
+/// tyres, and each frame the joint takes away whatever the two bodies' speeds at the
+/// coupling point differ by, with the impulse that does it on the rear body - its speed at
+/// the coupling becomes the front's, its turning changes by the impulse's moment through its
+/// inertia - and hands the front body the reaction (the impulse over the frame, half of it
+/// last frame's, at most 100 kN a direction), which pushes it at its rear coupling. The rear
+/// section goes where its tyres take it: it follows its wheels as long as they hold, and
+/// slides when what the bend and the joint ask of them is more than their grip.
+///
+/// Here the rear section keeps its coupling where the part in front has it and turns about
+/// it as a body would: the turning its wheels ask (the line they roll on, the pivot drawn
+/// after the coupling) against what its inertia and the coupling's acceleration give, the
+/// difference made up by the side force of its tyres - up to the road's friction times the
+/// weight on them, and no further.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Swing {
+    /// Turning rate (rad/s, clockwise as the heading); NaN: take what the wheels ask.
+    rate: f64,
+    /// Where the coupling was and how fast it went (world, m and m/s).
+    coupling: glam::DVec2,
+    coupling_v: Option<glam::DVec2>,
+    /// The coupling's acceleration (m/s², over 50 ms: a difference of differences of the
+    /// frames' positions alone shakes with every frame's own length).
+    accel: glam::DVec2,
+    /// The pivot it left: any other one means the part was put down afresh.
+    pivot: DVec3,
+}
+
+/// The impulse OMSI's joint hands the front body is held to 100 kN a direction.
+const JOINT_FORCE_MAX: f32 = 100_000.0;
+
+impl TrailerPart {
+    /// The heading (degrees) the part turns to this frame about its coupling `c`, given the
+    /// one its wheels ask (`follow`, from the pivot drawn after the coupling) and the road's
+    /// friction (`grip`; None: no tyres to speak of - the part follows its wheels, as an AI
+    /// vehicle's does). Sets [`TrailerPart::joint_side`]. See [`Swing`].
+    fn swing_heading(
+        &mut self,
+        c: DVec3,
+        pivot: DVec3,
+        follow: f64,
+        dt: f32,
+        grip: Option<f32>,
+    ) -> f64 {
+        use std::f64::consts::{PI, TAU};
+        let wrap = |a: f64| (a + PI).rem_euclid(TAU) - PI;
+        let road = !self.ty.def.is_rail() && !self.reversed;
+        let (Some(mu), true) = (grip, road && dt > 1e-4 && dt <= 0.25) else {
+            self.swing = None;
+            self.joint_side = Vec3::ZERO;
+            return follow;
+        };
+        let h = dt as f64;
+        let at = c.truncate();
+        // put down afresh, or moved further than a bus goes in a frame (a jump of the front
+        // section): start again from where its wheels take it
+        let mut s = match self.swing.take() {
+            Some(s) if s.pivot == pivot && (at - s.coupling).length() < 40.0 * h => s,
+            _ => {
+                self.swing = Some(Swing {
+                    rate: f64::NAN,
+                    coupling: at,
+                    coupling_v: None,
+                    accel: glam::DVec2::ZERO,
+                    pivot,
+                });
+                self.joint_side = Vec3::ZERO;
+                return follow;
+            }
+        };
+        let h0 = self.heading.to_radians();
+        let want = wrap(follow.to_radians() - h0) / h;
+        let v = (at - s.coupling) / h;
+        if let Some(v0) = s.coupling_v {
+            let raw = ((v - v0) / h).clamp_length_max(30.0);
+            s.accel += (raw - s.accel) * (h / 0.05).min(1.0);
+        }
+        s.coupling = at;
+        s.coupling_v = Some(v);
+        let def = &self.ty.def;
+        let mass = (def.mass_kg().max(500.0) + self.load_kg.max(0.0)) as f64;
+        // yaw takes the second value of `[momentofintertia]`, as the front's body
+        // (`RigidBody::from_definition`)
+        let moi = def.moment_of_inertia;
+        let unit = if moi[0] < 5000.0 { 1000.0 } else { 1.0 };
+        let inertia_cg = (moi[1] * unit).max(100.0) as f64;
+        let cog_y = def.cog.map(|c| c[1]).unwrap_or(0.0);
+        let arm_cg = ((self.coupling_front.y - cog_y) as f64).max(0.0);
+        let inertia = inertia_cg + mass * arm_cg * arm_cg;
+        let d = glam::DVec2::new(h0.sin(), h0.cos());
+        let right = glam::DVec2::new(d.y, -d.x);
+        if !s.rate.is_finite() {
+            s.rate = want;
+        }
+        // the coupling's acceleration turns the body about it: its centre of gravity behind
+        // the coupling lags the way the coupling goes (clockwise when that is to the right)
+        let torque = mass * arm_cg * s.accel.dot(right);
+        let free = s.rate + torque / inertia * h;
+        // the tyres' side force at the axle (positive: turning the part clockwise), what the
+        // wheels ask up to what they hold
+        let arm = (self.ground_arm as f64).max(0.5);
+        let on_joint = self.joint_load as f64 * (1.0 + self.load_kg.max(0.0) as f64 / mass);
+        let hold = mu.max(0.0) as f64 * (mass * 9.81 - on_joint).max(0.0);
+        let tyre = (inertia * (want - free) / (arm * h)).clamp(-hold, hold);
+        let rate = free + tyre * arm * h / inertia;
+        // what the joint pushes this part with across its axis: its mass's share of the
+        // coupling's acceleration and of its turning, less the tyres' share (which push it
+        // the other way at the axle); the part in front gets the reaction, half of it last
+        // frame's, as in OMSI
+        let across = mass * (s.accel.dot(right) - arm_cg * (rate - s.rate) / h) + tyre;
+        let reaction = -(right * across).as_vec2().extend(0.0);
+        self.joint_side = ((self.joint_side + reaction) * 0.5)
+            .clamp(Vec3::splat(-JOINT_FORCE_MAX), Vec3::splat(JOINT_FORCE_MAX));
+        s.rate = rate;
+        self.swing = Some(s);
+        ((h0 + rate * h).to_degrees() + 180.0).rem_euclid(360.0) - 180.0
+    }
+}
+
 /// The mesh animators of a part, their variables found by `var`.
-fn part_animators(ty: &VehicleType, var: &dyn Fn(&str) -> Option<omsi_script::VarId>) -> Vec<MeshAnimator> {
+fn part_animators(
+    ty: &VehicleType,
+    var: &dyn Fn(&str) -> Option<omsi_script::VarId>,
+) -> Vec<MeshAnimator> {
     let mut animators: Vec<MeshAnimator> = ty
         .meshes
         .iter()
@@ -262,7 +434,8 @@ impl TrailerPart {
         // AG300's, set ahead of its axle) followed it as if it were a fixed one (#322);
         // the stock GN92's line is its axle, a semitrailer's the middle of its axle group,
         // and rail cars name none.
-        let turning_line = (ty.def.rot_pnt_long != 0.0 && !ty.def.axles.is_empty()).then_some(ty.def.rot_pnt_long);
+        let turning_line =
+            (ty.def.rot_pnt_long != 0.0 && !ty.def.axles.is_empty()).then_some(ty.def.rot_pnt_long);
         let axle_long = if let Some(r) = turning_line {
             r
         } else if let Some(b) = ty.def.boogies {
@@ -282,32 +455,38 @@ impl TrailerPart {
             declared_coupling(&ty.def, reversed).y
         } else if body_reversed(&ty.def, reversed) {
             let a = ty.def.axles.iter().map(|a| a.long).fold(f32::MIN, f32::max);
-            if a == f32::MIN {
-                0.5
-            } else {
-                a
-            }
+            if a == f32::MIN { 0.5 } else { a }
         } else {
             let a = ty.def.axles.iter().map(|a| a.long).fold(f32::MAX, f32::min);
-            if a == f32::MAX {
-                -0.5
-            } else {
-                a
-            }
+            if a == f32::MAX { -0.5 } else { a }
         };
         let length = if ty.def.is_rail() {
             let len = (coupling_front.y - axle_long).abs();
             if len < 0.1 {
-                (coupling_front.y - declared_coupling(&ty.def, reversed).y).abs().max(0.5)
+                (coupling_front.y - declared_coupling(&ty.def, reversed).y)
+                    .abs()
+                    .max(0.5)
             } else {
                 len
             }
         } else {
             (coupling_front.y - axle_long).abs()
         };
-        let ground_arm = match turning_line {
-            Some(_) => ty.def.axles.iter().map(|a| (coupling_front.y - a.long).abs()).sum::<f32>() / ty.def.axles.len() as f32,
-            None => length,
+        let ground_arm = if ty.def.is_rail() {
+            length
+        } else if ty.def.axles.is_empty() {
+            length
+        } else {
+            // The body rests on every road axle, not just the one farthest from the joint
+            // (`length`): with a two-axle rear section that has no `[rot_pnt_long]`, sampling
+            // only at the last axle left the front one's spring unmoved by the road under it
+            // (#2945). Use the mean arm for the body's height and pitch in both cases.
+            ty.def
+                .axles
+                .iter()
+                .map(|a| (coupling_front.y - a.long).abs())
+                .sum::<f32>()
+                / ty.def.axles.len() as f32
         };
         let wheel_radius = ty
             .def
@@ -317,7 +496,11 @@ impl TrailerPart {
             .unwrap_or(0.5);
         let n = ty.meshes.len();
         let mut loads = crate::rigid::wheel_rest_loads(&ty.def);
-        let joint_load = if joint == 0 && !reversed { joint_load(&ty.def, coupling_front.y) } else { 0.0 };
+        let joint_load = if joint == 0 && !reversed {
+            joint_load(&ty.def, coupling_front.y)
+        } else {
+            0.0
+        };
         if let Some(l) = loads.first_mut().filter(|_| joint_load > 0.0) {
             *l -= joint_load / 2.0;
         }
@@ -354,6 +537,10 @@ impl TrailerPart {
             bank: 0.0,
             axle_z: None,
             axle_vz: 0.0,
+            drive_spin: 0.0,
+            drive_slipping: false,
+            rail_bogies: None,
+            sway: None,
             track: None,
             v_alpha: program.var(&format!("articulation_{joint}_alpha")),
             v_beta: program.var(&format!("articulation_{joint}_beta")),
@@ -378,13 +565,18 @@ impl TrailerPart {
             turned_put: 0.0,
             remote: false,
             reversed,
+            load_kg: 0.0,
             text_textures: Vec::new(),
             axle_ids: AxleVarIds::default(),
             skin_rest: Vec::new(),
             skin_plans: SkinPlans::default(),
             coupled_at: [true, false],
+            swing: None,
+            joint_side: Vec3::ZERO,
             runs_itself: super::car_run::uses_place_in_train(&ty),
             run: None,
+            saved: None,
+            script_textures: Vec::new(),
             ty,
         }
     }
@@ -396,6 +588,14 @@ impl TrailerPart {
         let own_front = if self.reversed { behind } else { ahead };
         let own_back = if self.reversed { ahead } else { behind };
         [own_front, own_back, self.reversed].map(|b| if b { 1.0 } else { 0.0 })
+    }
+
+    /// One frame of the part's own scripts and nothing else (`update_scripts_only`).
+    pub(super) fn run_scripts_only(&mut self, main: &mut VehicleInstance) {
+        let place = self.place_in_train();
+        if let Some(run) = self.run.as_deref_mut() {
+            run.frame(main, place, None, &mut self.script_textures);
+        }
     }
 
     /// Variable `name` of the part's own [`CarRun`](super::CarRun); None when it has none
@@ -442,12 +642,15 @@ impl TrailerPart {
             .collect();
     }
 
-    /// Re-render the text textures whose variable (of the leading vehicle) changed;
-    /// returns the indices with a pending image.
+    /// Re-render the text textures whose variable changed: the part's own, where it runs its
+    /// own scripts and they declare it (the NF6D's rear cab's IBIS), else the leading
+    /// vehicle's; returns the indices with a pending image.
     pub fn update_text_textures(&mut self, main: &VehicleInstance) -> Vec<usize> {
         let mut changed = Vec::new();
+        let run = self.run.as_deref();
         for (i, t) in self.text_textures.iter_mut().enumerate() {
-            if t.update(main.text_texture_str(&t.def.variable)) {
+            let own = run.and_then(|r| r.get_str(&t.def.variable));
+            if t.update(own.unwrap_or_else(|| main.text_texture_str(&t.def.variable))) {
                 changed.push(i);
             }
         }
@@ -457,7 +660,12 @@ impl TrailerPart {
     /// A trailer follows its tractor's heading; it pitches between the coupling and the
     /// ground under its axle, and leans as the vehicle does.
     pub fn body_rotation(&self) -> Mat4 {
-        body_rotation(self.heading, self.pitch, self.bank, body_reversed(&self.ty.def, self.reversed))
+        body_rotation(
+            self.heading,
+            self.pitch,
+            self.bank,
+            body_reversed(&self.ty.def, self.reversed),
+        )
     }
 
     pub fn body_heading(&self) -> f64 {
@@ -479,12 +687,18 @@ impl TrailerPart {
     /// Transform for mesh `i` relative to the part's position; a shadow blob lies on the
     /// ground under its axles (see `VehicleInstance::mesh_local_transform`).
     pub fn mesh_local_transform(&self, i: usize) -> Mat4 {
-        let xf = self.mesh_transforms.get(i).copied().unwrap_or(Mat4::IDENTITY);
+        let xf = self
+            .mesh_transforms
+            .get(i)
+            .copied()
+            .unwrap_or(Mat4::IDENTITY);
         if is_shadow_mesh(&self.ty, i) {
-            let lift = if self.ty.def.is_rail() { 0.0 } else { -self.ground_lift };
-            return self.body_rotation()
-                * onto_plane([lift, 0.0, 0.0])
-                * xf;
+            let lift = if self.ty.def.is_rail() {
+                0.0
+            } else {
+                -self.ground_lift
+            };
+            return self.body_rotation() * onto_plane([lift, 0.0, 0.0]) * xf;
         }
         self.body_rotation() * xf
     }
@@ -529,6 +743,7 @@ impl TrailerPart {
         self.axle_z = None;
         self.track = None;
         self.kappa = 0.0;
+        (self.drive_spin, self.drive_slipping) = (0.0, false);
     }
 
     /// Where this part couples to the part in front of it, in the world, with the leading
@@ -598,7 +813,11 @@ impl TrailerPart {
         if let Some(b) = self.ty.def.boogies.map(f32::abs).filter(|b| *b > 0.05) {
             return (b, -b);
         }
-        let turn = if body_reversed(&self.ty.def, self.reversed) { -1.0 } else { 1.0 };
+        let turn = if body_reversed(&self.ty.def, self.reversed) {
+            -1.0
+        } else {
+            1.0
+        };
         let longs = self.ty.def.axles.iter().map(|a| a.long * turn);
         let (lo, hi) = longs.fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
         if hi - lo > 0.5 {
@@ -608,7 +827,12 @@ impl TrailerPart {
         // track by its own middle
         if is_bogie_frame(&self.ty.def) {
             // (its own wheelbase: the model's length, not the distance between its couplings)
-            let half = self.ty.model_box().map(|(lo, hi)| (hi.y - lo.y) * 0.5).unwrap_or(0.9).clamp(0.5, 3.0);
+            let half = self
+                .ty
+                .model_box()
+                .map(|(lo, hi)| (hi.y - lo.y) * 0.5)
+                .unwrap_or(0.9)
+                .clamp(0.5, 3.0);
             return (half, -half);
         }
         let front = self.coupling_front.y * turn;
@@ -626,8 +850,10 @@ impl TrailerPart {
         lead: Option<(DVec3, Mat4, f64)>,
         (front, y_front): (DVec3, f32),
         (back, y_back): (DVec3, f32),
+        sway: Option<(Option<f32>, f32)>,
     ) {
-        self.axle_ids.refresh(main, self.first_axle, self.axle_count.max(self.rest.len()));
+        self.axle_ids
+            .refresh(main, self.first_axle, self.axle_count.max(self.rest.len()));
         let d = front - back;
         let run = d.truncate().length();
         if run > 1e-3 {
@@ -636,11 +862,15 @@ impl TrailerPart {
         }
         let span = (y_front - y_back).max(0.1) as f64;
         self.position = back + d * ((0.0 - y_back) as f64 / span);
-        self.bank = main.bank;
+        self.bank = match sway {
+            Some((twin, beside)) => self.sway_step(dt, main.physics.speed, twin, beside),
+            None => main.bank,
+        };
         // (its wheels roll as far as its rear end moved)
         if let Some(p) = self.pivot {
             let ds = (back - p).truncate().length() as f32;
-            self.odometer += ds * (main.physics.velocity_kmh().signum().max(0.0) * 2.0 - 1.0).max(-1.0);
+            self.odometer +=
+                ds * (main.physics.velocity_kmh().signum().max(0.0) * 2.0 - 1.0).max(-1.0);
         }
         self.pivot = Some(back);
         self.track = Some(back);
@@ -650,8 +880,14 @@ impl TrailerPart {
         self.update_visuals_only(main, dt, lead);
     }
 
-    pub(super) fn update(&mut self, main: &mut VehicleInstance, dt: f32, lead: Option<(DVec3, Mat4, f64)>) {
-        self.axle_ids.refresh(main, self.first_axle, self.axle_count.max(self.rest.len()));
+    pub(super) fn update(
+        &mut self,
+        main: &mut VehicleInstance,
+        dt: f32,
+        lead: Option<(DVec3, Mat4, f64)>,
+    ) {
+        self.axle_ids
+            .refresh(main, self.first_axle, self.axle_count.max(self.rest.len()));
         if self.remote {
             // Another game's rear section stands where that game says, leaning onto the
             // coupling (`set_remote_pose`). Walked on behind the coupling here as well, it
@@ -668,7 +904,10 @@ impl TrailerPart {
         let c = lead_pos + lead_rot.transform_point3(self.coupling_back).as_dvec3();
         // (a pivot at NaN never came back: every step after took its way from it, and the
         // rear section stayed at NaN for good while the front drove on - it starts again)
-        if self.pivot.is_some_and(|p| !p.is_finite()) || self.axle_z.is_some_and(|z| !z.is_finite()) || !self.axle_vz.is_finite() {
+        if self.pivot.is_some_and(|p| !p.is_finite())
+            || self.axle_z.is_some_and(|z| !z.is_finite())
+            || !self.axle_vz.is_finite()
+        {
             self.pivot = None;
             self.axle_z = None;
             self.axle_vz = 0.0;
@@ -689,7 +928,15 @@ impl TrailerPart {
             dir = glam::DVec2::new(h.sin(), h.cos());
         }
         let mut dir = dir.normalize();
-        let mut heading = dir.x.atan2(dir.y).to_degrees();
+        // the heading its wheels ask, and the one it turns to as a body on them
+        let follow = dir.x.atan2(dir.y).to_degrees();
+        let grip = main.rigid.as_ref().map(|rb| rb.friction);
+        let h0 = self.heading;
+        let mut heading = self.swing_heading(c, pivot, follow, dt, grip);
+        if heading != follow {
+            let h = heading.to_radians();
+            dir = glam::DVec2::new(h.sin(), h.cos());
+        }
         // `[coupling_front_character]`: a bus joint (type != 0) stops hard at its max
         // alpha (Omsi.exe 0x7e0848); the rear section's axle is dragged sideways there
         // instead of jackknifing through the part in front.
@@ -705,15 +952,29 @@ impl TrailerPart {
             }
         }
         self.heading = heading;
+        let new_pivot = c - DVec3::new(dir.x, dir.y, 0.0) * self.length as f64;
+        if let Some(s) = self.swing.as_mut() {
+            // (the turning it really did, the joint's stop included, and the pivot it left)
+            if s.rate.is_finite() && dt > 0.0 {
+                s.rate =
+                    ((heading - h0 + 540.0).rem_euclid(360.0) - 180.0).to_radians() / dt as f64;
+            }
+            s.pivot = new_pivot;
+        }
         // the bend the part's turning line runs on, from the part in front's and the joint
         // angle as they stand (no difference between frames, which a creeping bus or the
         // joint at its stop made jump)
         if !self.ty.def.is_rail() && !self.reversed {
             let (k_lead, line_lead) = self.lead_turn;
-            let alpha = (((lead_heading - heading + 540.0).rem_euclid(360.0) - 180.0) as f32).to_radians();
-            self.kappa = coupled_curvature(k_lead, self.coupling_back.y - line_lead, alpha, self.coupling_front.y - self.axle_long);
+            let alpha =
+                (((lead_heading - heading + 540.0).rem_euclid(360.0) - 180.0) as f32).to_radians();
+            self.kappa = coupled_curvature(
+                k_lead,
+                self.coupling_back.y - line_lead,
+                alpha,
+                self.coupling_front.y - self.axle_long,
+            );
         }
-        let new_pivot = c - DVec3::new(dir.x, dir.y, 0.0) * self.length as f64;
         let axle_at = c - DVec3::new(dir.x, dir.y, 0.0) * self.ground_arm as f64;
         let ds = (new_pivot - pivot).truncate().length() as f32;
         self.odometer += ds * (main.physics.velocity_kmh().signum().max(0.0) * 2.0 - 1.0).max(-1.0);
@@ -728,8 +989,9 @@ impl TrailerPart {
         // the height of the part's origin over its axle (where the ground has none: level
         // with the coupling, as before)
         let level = c.z - self.coupling_front.z as f64;
-        // the ground under its axle: what the wheels stand on where the world says, else the
-        // plain height sampler
+        // the ground under its axles: what the wheels stand on where the world says, else the
+        // plain height sampler. Every axle contributes, so a bump under the front one of a
+        // two-axle rear section moves the body as one under the back one does (#2945).
         let ground_z = match (on_track, &main.contact, &main.ground) {
             (Some(_), _, _) => None,
             (None, Some(g), _) => {
@@ -739,9 +1001,39 @@ impl TrailerPart {
                 // ever found the ground beneath and hung there under the bridge while the
                 // front section drove on above (#135).
                 let top = self.position.z.max(level) + 1.5;
-                g.probe(axle_at.x, axle_at.y, top).below
+                let mut sum = 0.0;
+                let mut found = 0;
+                for axle in &self.ty.def.axles {
+                    let arm = (self.coupling_front.y - axle.long).abs() as f64;
+                    let at = c - DVec3::new(dir.x, dir.y, 0.0) * arm;
+                    if let Some(z) = g.probe(at.x, at.y, top).below {
+                        sum += z;
+                        found += 1;
+                    }
+                }
+                if found == 0 {
+                    g.probe(axle_at.x, axle_at.y, top).below
+                } else {
+                    Some(sum / found as f64)
+                }
             }
-            (None, None, Some(g)) => g(axle_at.x, axle_at.y),
+            (None, None, Some(g)) => {
+                let mut sum = 0.0;
+                let mut found = 0;
+                for axle in &self.ty.def.axles {
+                    let arm = (self.coupling_front.y - axle.long).abs() as f64;
+                    let at = c - DVec3::new(dir.x, dir.y, 0.0) * arm;
+                    if let Some(z) = g(at.x, at.y) {
+                        sum += z;
+                        found += 1;
+                    }
+                }
+                if found == 0 {
+                    g(axle_at.x, axle_at.y)
+                } else {
+                    Some(sum / found as f64)
+                }
+            }
             _ => None,
         };
         // A height far from where the coupling holds the part is another level's: the AI's
@@ -751,7 +1043,13 @@ impl TrailerPart {
         // it (#140). Level with the coupling instead. With the world's faces the part may
         // stand lower than the coupling on a grade, but never metres under it: that is the
         // road under a bridge seen through a gap in the deck (#135).
-        let ground_z = ground_z.filter(|z| if main.contact.is_some() { z + lift - level > -3.0 } else { (z + lift - level).abs() < 1.5 });
+        let ground_z = ground_z.filter(|z| {
+            if main.contact.is_some() {
+                z + lift - level > -3.0
+            } else {
+                (z + lift - level).abs() < 1.5
+            }
+        });
         let axle_z = if let Some(z) = on_track {
             // Rail vehicles (vehtype == 3) bypass terrain raycasts and suspension height relaxation
             // entirely: vertical coordinate z is locked rigidly to the rail track spline geometry.
@@ -804,9 +1102,15 @@ impl TrailerPart {
                     let f = lead_rot.transform_vector3(Vec3::Y);
                     let h = lead_heading.to_radians();
                     let along = f.x as f64 * h.sin() + f.y as f64 * h.cos();
-                    (f.z as f64).atan2(along.abs().max(1e-6) * along.signum()).to_degrees() as f32
+                    (f.z as f64)
+                        .atan2(along.abs().max(1e-6) * along.signum())
+                        .to_degrees() as f32
                 };
-                let lead_pitch = if lead_pitch.abs() > 90.0 { lead_pitch - 180.0 * lead_pitch.signum() } else { lead_pitch };
+                let lead_pitch = if lead_pitch.abs() > 90.0 {
+                    lead_pitch - 180.0 * lead_pitch.signum()
+                } else {
+                    lead_pitch
+                };
                 let rel = lead_pitch - pitch;
                 if rel.abs() > bmax {
                     pitch = lead_pitch - rel.clamp(-bmax, bmax);
@@ -847,16 +1151,27 @@ impl TrailerPart {
         self.update_visuals_only(main, dt, lead);
     }
 
-    pub(super) fn update_visuals_only(&mut self, main: &mut VehicleInstance, dt: f32, lead: Option<(DVec3, Mat4, f64)>) {
+    pub(super) fn update_visuals_only(
+        &mut self,
+        main: &mut VehicleInstance,
+        dt: f32,
+        lead: Option<(DVec3, Mat4, f64)>,
+    ) {
         let (_lead_pos, lead_rot, lead_heading) =
             lead.unwrap_or((main.position, main.body_rotation(), main.heading));
         let lead_pitch = {
             let f = lead_rot.transform_vector3(Vec3::Y);
             let h = lead_heading.to_radians();
             let along = f.x as f64 * h.sin() + f.y as f64 * h.cos();
-            (f.z as f64).atan2(along.abs().max(1e-6) * along.signum()).to_degrees()
+            (f.z as f64)
+                .atan2(along.abs().max(1e-6) * along.signum())
+                .to_degrees()
         };
-        let lead_pitch = if lead_pitch.abs() > 90.0 { lead_pitch - 180.0 * lead_pitch.signum() } else { lead_pitch };
+        let lead_pitch = if lead_pitch.abs() > 90.0 {
+            lead_pitch - 180.0 * lead_pitch.signum()
+        } else {
+            lead_pitch
+        };
         let alpha = ((lead_heading - self.heading + 540.0) % 360.0) - 180.0;
         let beta = lead_pitch - self.pitch as f64;
         if let Some(id) = self.v_alpha {
@@ -865,16 +1180,45 @@ impl TrailerPart {
         if let Some(id) = self.v_beta {
             main.state.vars[id as usize] = beta as f32;
         }
-        let rpm =
-            main.physics.velocity_kmh() / 3.6 / (2.0 * std::f32::consts::PI * self.wheel_radius)
-                * 60.0;
+        // A road part rolls at the speed of the vehicle times the cosine of the joint's
+        // angle, a train's car at the leading one's, and each axle's wheels turn by that over
+        // their own size: Omsi.exe 0x7de798 gives a coupled road part that speed (+0x30c),
+        // 0x7def5c a train's car the head's, then 0x7debb0 the wheels 2·v/d. (They all
+        // turned at the vehicle's speed over the part's first axle.)
+        let lead_speed = main.physics.velocity_kmh() / 3.6;
+        let speed = if main.ty.def.is_rail() {
+            lead_speed
+        } else {
+            part_speed(lead_speed, alpha as f32)
+        };
+        // (turned round, its wheels turn the other way, +0x4e0)
+        let speed = if self.reversed { -speed } else { speed };
         let turned = self.odometer / self.wheel_radius;
-        let step = turned - self.turned_put;
+        let rolled = (turned - self.turned_put) * self.wheel_radius;
+        let rolled = if self.reversed { -rolled } else { rolled };
         self.turned_put = turned;
+        // the driven wheels spinning on the road turn as fast as they spin
+        let spinning = self.drive_slipping.then_some(self.drive_spin);
         for a in 0..self.axle_count {
             let steer = self.axle_steer(a);
+            let diameter = self
+                .ty
+                .def
+                .axles
+                .get(a)
+                .map_or(2.0 * self.wheel_radius, |x| x.wheel_diameter.max(0.2));
+            let rpm = super::update::ai_wheel_rpm(speed, diameter);
+            let step = rolled / (diameter / 2.0);
+            let (step, rpm) = match spinning {
+                Some(w) if self.ty.def.axles.get(a).is_some_and(|x| x.driven) => {
+                    (w * dt, w * 60.0 / std::f32::consts::TAU)
+                }
+                _ => (step, rpm),
+            };
             for side in 0..2 {
-                if let (Some(Some(id)), Some(s)) = (self.axle_ids.steering.get(a).map(|s| s[side]), steer) {
+                if let (Some(Some(id)), Some(s)) =
+                    (self.axle_ids.steering.get(a).map(|s| s[side]), steer)
+                {
                     main.state.vars[id as usize] = s;
                 }
                 if let Some(id) = self.axle_ids.rotation[a][side] {
@@ -888,14 +1232,24 @@ impl TrailerPart {
         // a car that reads its place in the train runs its own scripts first, and its
         // meshes show its values (see `car_run`)
         let place = self.place_in_train();
-        let (ahead, behind) = (&self.ty.def.control_cable_front, &self.ty.def.control_cable_back);
-        let plugs = if self.reversed { [behind.as_slice(), ahead.as_slice()] } else { [ahead.as_slice(), behind.as_slice()] };
         let probe = main.height_probe_at(self.position, self.body_rotation());
         match self.run.as_deref_mut() {
-            Some(run) => run.frame(main, place, plugs, probe),
+            Some(run) => run.frame(main, place, probe, &mut self.script_textures),
             None if self.runs_itself => {
-                let run = super::CarRun::start(&self.ty, main, place);
-                let slot_of = |n: &str| omsi_script::compile::with_lower(n, |k| run.names.get(k).copied());
+                if !self.ty.def.script_share {
+                    self.script_textures = self
+                        .ty
+                        .model
+                        .script_textures
+                        .iter()
+                        .map(|(w, h)| crate::scripttex::ScriptTexture::new(*w, *h))
+                        .collect();
+                }
+                let mut run =
+                    super::CarRun::start(&self.ty, main, place, &mut self.script_textures);
+                super::car_state::take_saved(&mut self.saved, &mut run);
+                let slot_of =
+                    |n: &str| omsi_script::compile::with_lower(n, |k| run.names.get(k).copied());
                 self.animators = part_animators(&self.ty, &slot_of);
                 self.skin_rest = Vec::new();
                 self.props_plan = PropsPlan::default();
@@ -903,13 +1257,41 @@ impl TrailerPart {
             }
             None => {}
         }
-        let (vars, index) = self.run.as_deref().map_or((&main.state.vars, &main.var_index), |r| (&r.state.vars, &r.names));
-        for (transform, animator) in self.mesh_transforms.iter_mut().zip(self.animators.iter_mut()) {
+        let (vars, index) = self
+            .run
+            .as_deref()
+            .map_or((&main.state.vars, &main.var_index), |r| {
+                (&r.state.vars, &r.names)
+            });
+        for (transform, animator) in self
+            .mesh_transforms
+            .iter_mut()
+            .zip(self.animators.iter_mut())
+        {
             *transform = animator.update(dt, vars);
         }
         crate::anim::apply_parents(&self.animators, &mut self.mesh_transforms);
         self.props_plan.refresh(&self.ty, index);
         self.props_plan.apply(vars, &mut self.mesh_props);
+        self.props_plan
+            .apply_emission(dt, vars, &mut self.mesh_props);
+        // (its own dirt overlay goes where the road dirt takes its place, as the leading
+        // vehicle's does: `road_dirt::procedural_for`)
+        if super::road_dirt::procedural_for(
+            &self.ty.def,
+            main.road_dirt_drawn
+                .load(std::sync::atomic::Ordering::Relaxed),
+        ) {
+            for &(i, slot, _) in &self.props_plan.dirt {
+                if let Some(a) = self
+                    .mesh_props
+                    .get_mut(i)
+                    .and_then(|p| p.slot_alpha.get_mut(slot))
+                {
+                    *a = 0.0;
+                }
+            }
+        }
     }
 }
 
@@ -926,7 +1308,11 @@ impl TrailerPart {
             return None;
         }
         let axle = self.ty.def.axles.get(a)?;
-        Some(((axle.long - self.axle_long) * self.kappa).atan().clamp(-1.05, 1.05))
+        Some(
+            ((axle.long - self.axle_long) * self.kappa)
+                .atan()
+                .clamp(-1.05, 1.05),
+        )
     }
 
     /// `Axle_Suspension_*` of the part's sprung axles from the ground under each wheel, the
@@ -945,15 +1331,24 @@ impl TrailerPart {
             if !self.ty.suspension_axles.contains(&axle) {
                 continue;
             }
-            let Some(def) = self.ty.def.axles.get(a) else { continue };
+            let Some(def) = self.ty.def.axles.get(a) else {
+                continue;
+            };
             let r = (def.wheel_diameter / 2.0).max(0.15);
             let hub = r - offset;
             let outer = (def.max_width / 2.0).max(0.3);
-            let across = if def.min_width > 0.0 && def.min_width < def.max_width { (def.max_width + def.min_width) / 4.0 } else { outer * 0.85 };
+            let across = if def.min_width > 0.0 && def.min_width < def.max_width {
+                (def.max_width + def.min_width) / 4.0
+            } else {
+                outer * 0.85
+            };
             let mut sides = [None, None];
             for (si, x) in [-across, across].into_iter().enumerate() {
-                let p = self.position + rot.transform_point3(Vec3::new(x, def.long, hub)).as_dvec3();
-                let Some(g) = probe(p.x, p.y, p.z + 1.0) else { continue };
+                let p =
+                    self.position + rot.transform_point3(Vec3::new(x, def.long, hub)).as_dvec3();
+                let Some(g) = probe(p.x, p.y, p.z + 1.0) else {
+                    continue;
+                };
                 // how far the wheel is pushed up into its arch (never below where it hangs
                 // unloaded, never past the bump stop)
                 sides[si] = Some(((g + r as f64 - p.z) as f32).clamp(0.0, crate::rigid::BUMP));
@@ -988,4 +1383,11 @@ impl TrailerPart {
   self.position=DVec3::from_array(s.position);self.heading=s.heading;self.pivot=s.pivot.map(DVec3::from_array);self.kappa=s.kappa;self.lead_turn=s.lead_turn;self.odometer=s.odometer;self.pitch=s.pitch;self.bank=s.bank;self.axle_z=s.axle_z;self.axle_vz=s.axle_vz;self.remote=s.remote;
   if let (Some(r),Some(s))=(self.run.as_mut(),s.run.as_ref()){r.import_handover(s);}
  }
+}
+
+/// The speed (m/s) a coupled road part rolls at: the vehicle's `speed` times the cosine of
+/// the joint's angle `alpha_deg` (Omsi.exe 0x7de798 sets the part's +0x30c so, which its
+/// wheels then turn by, 0x7debb0).
+pub(super) fn part_speed(speed: f32, alpha_deg: f32) -> f32 {
+    speed * alpha_deg.to_radians().cos()
 }

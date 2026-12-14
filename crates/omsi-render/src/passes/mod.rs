@@ -10,9 +10,9 @@ mod effects;
 mod ground;
 mod headlamp_shadow;
 mod main_pass;
-mod temporal;
 mod post;
 mod precip_map;
+mod temporal;
 pub(crate) use precip_map::*;
 mod prepass;
 mod setup;
@@ -22,7 +22,11 @@ mod submit;
 
 pub(crate) use batch::DrawPlan;
 pub(crate) use ground::GroundPlan;
-pub(crate) use headlamp_shadow::{headlamp_shadow, own_headlamp, VehicleBox, HEADLAMP_SHADOW_REACH};
+pub(crate) use headlamp_shadow::{
+    HEADLAMP_SHADOW_REACH, VehicleBox, headlamp_shadow, own_headlamp,
+};
+#[cfg(test)]
+pub(crate) use setup::glass_picture_needed;
 pub(crate) use shadow::{CabinMotion, LampTiles};
 pub(crate) use shadow_plan::ShadowPlan;
 
@@ -130,6 +134,9 @@ pub(crate) struct FrameArgs<'a> {
     pub exclude_texture: Option<TextureId>,
     pub projection: Option<Mat4>,
     pub second_eye: bool,
+    /// The window's own view (including a triple screen's panels), not a mirror, an off-screen
+    /// picture or a headset eye: only such a frame may use the nightmap glow setting.
+    pub main_view: bool,
 }
 
 /// What every phase of a frame shares: the view drawn, the frame's mode switches and its
@@ -143,6 +150,7 @@ pub(crate) struct FrameCtx<'a> {
     pub exclude_texture: Option<TextureId>,
     pub projection: Option<Mat4>,
     pub second_eye: bool,
+    pub main_view: bool,
     /// the render origin
     pub ro: DVec3,
     /// the window's width (the HUD is drawn at the window's size)
@@ -153,6 +161,8 @@ pub(crate) struct FrameCtx<'a> {
     pub width: u32,
     pub height: u32,
     pub vanilla_fxaa: bool,
+    /// Driving motion blur of this frame (0 off .. 1 at full strength).
+    pub motion_blur: f32,
     pub glass_on: bool,
     pub scaled: bool,
     pub scene_target: Option<(wgpu::TextureView, wgpu::BindGroup)>,
@@ -181,7 +191,10 @@ pub(crate) struct FrameCtx<'a> {
 impl FrameCtx<'_> {
     /// where the 3D picture is drawn: the scaled target, or the window's own
     pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
-        self.scene_target.as_ref().map(|t| &t.0).unwrap_or(self.target)
+        self.scene_target
+            .as_ref()
+            .map(|t| &t.0)
+            .unwrap_or(self.target)
     }
 }
 
@@ -201,7 +214,10 @@ pub(crate) struct StageClock {
 
 impl StageClock {
     pub(crate) fn new(with_overlays: bool) -> StageClock {
-        StageClock { t: std::time::Instant::now(), with_overlays }
+        StageClock {
+            t: std::time::Instant::now(),
+            with_overlays,
+        }
     }
 
     pub(crate) fn stage(&mut self, r: &Renderer, window: &'static str, mirror: &'static str) {

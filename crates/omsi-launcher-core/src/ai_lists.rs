@@ -7,9 +7,15 @@
 //! `ailists_#user.cfg` (see `omsi_map::ailists::USER_LISTS_FILE`) and a line's rule as a
 //! `car_use` record (`[onlytypes]`, or `[types_prefered]` with its probability). Resetting is
 //! deleting them.
+//!
+//! The groups may also be changed for one scenario of the map's `Chrono` folder alone (#3523):
+//! then they are kept in that scenario's folder (of the content folder), and hold only on the
+//! dates it runs.
 
 use super::*;
-use omsi_map::ailists::{AiGroup, AiLists, AiTypGroup, AiVehicleEntry, DepotEntry, USER_LISTS_FILE};
+use omsi_map::ailists::{
+    AiGroup, AiLists, AiTypGroup, AiVehicleEntry, DepotEntry, USER_LISTS_FILE,
+};
 use omsi_timetable::CarUse;
 
 /// The names of the rule files made here; the `!` sorts them before the map's own records,
@@ -62,13 +68,30 @@ impl From<&AiGroup> for GroupJson {
             name: g.name.clone(),
             depot: g.is_depot,
             hof: g.hof.clone(),
-            vehicles: g.vehicles.iter().map(|v| VehicleJson { file: v.file.clone(), weight: v.weight }).collect(),
+            vehicles: g
+                .vehicles
+                .iter()
+                .map(|v| VehicleJson {
+                    file: v.file.clone(),
+                    weight: v.weight,
+                })
+                .collect(),
             typgroups: g
                 .typgroups
                 .iter()
                 .map(|t| TypGroupJson {
                     file: t.file.clone(),
-                    entries: t.entries.iter().map(|e| EntryJson { number: e.number.clone(), registration: e.registration.clone(), paint: e.paint.clone(), from: e.from, to: e.to }).collect(),
+                    entries: t
+                        .entries
+                        .iter()
+                        .map(|e| EntryJson {
+                            number: e.number.clone(),
+                            registration: e.registration.clone(),
+                            paint: e.paint.clone(),
+                            from: e.from,
+                            to: e.to,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -79,7 +102,16 @@ impl GroupJson {
     fn to_group(&self) -> AiGroup {
         AiGroup {
             name: self.name.clone(),
-            vehicles: self.vehicles.iter().map(|v| AiVehicleEntry { file: v.file.clone(), weight: v.weight.max(0.0), number: None, registration: None }).collect(),
+            vehicles: self
+                .vehicles
+                .iter()
+                .map(|v| AiVehicleEntry {
+                    file: v.file.clone(),
+                    weight: v.weight.max(0.0),
+                    number: None,
+                    registration: None,
+                })
+                .collect(),
             hof: self.hof.clone().filter(|h| !h.trim().is_empty()),
             is_depot: self.depot,
             typgroups: self
@@ -87,7 +119,17 @@ impl GroupJson {
                 .iter()
                 .map(|t| AiTypGroup {
                     file: t.file.clone(),
-                    entries: t.entries.iter().map(|e| DepotEntry { number: e.number.clone(), registration: e.registration.clone(), paint: e.paint.clone(), from: e.from, to: e.to }).collect(),
+                    entries: t
+                        .entries
+                        .iter()
+                        .map(|e| DepotEntry {
+                            number: e.number.clone(),
+                            registration: e.registration.clone(),
+                            paint: e.paint.clone(),
+                            from: e.from,
+                            to: e.to,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -131,13 +173,27 @@ struct Place {
 
 fn place(map: &str) -> Result<Place> {
     let global = resolve_content(map)?;
-    let map_dir = global.parent().map(Path::to_path_buf).with_context(|| format!("{map} is not a map file"))?;
-    let rel = PathBuf::from(map.replace('\\', "/")).parent().map(Path::to_path_buf).unwrap_or_default();
-    if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+    let map_dir = global
+        .parent()
+        .map(Path::to_path_buf)
+        .with_context(|| format!("{map} is not a map file"))?;
+    let rel = PathBuf::from(map.replace('\\', "/"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    if rel.as_os_str().is_empty()
+        || !rel
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
         return Err(anyhow!("{map} is not a map file"));
     }
     let content = content_dir().context("no content folder")?;
-    Ok(Place { content, map_dir, rel })
+    Ok(Place {
+        content,
+        map_dir,
+        rel,
+    })
 }
 
 impl Place {
@@ -147,14 +203,80 @@ impl Place {
     fn rules_dir(&self) -> PathBuf {
         self.content.join(&self.rel).join("car_use")
     }
+    fn chrono_root(&self) -> PathBuf {
+        omsi_cfg::resolve_path(&self.map_dir, "Chrono")
+    }
+    /// The player's file of the scenario `layer` (its folder below `Chrono`, `/` between).
+    fn chrono_file(&self, layer: &str) -> Result<PathBuf> {
+        let rel = Path::new(layer);
+        if !rel
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(anyhow!("{layer} is not a scenario"));
+        }
+        let root = self.chrono_root();
+        let name = root.file_name().unwrap_or(std::ffi::OsStr::new("Chrono"));
+        Ok(self
+            .content
+            .join(&self.rel)
+            .join(name)
+            .join(rel)
+            .join(USER_LISTS_FILE))
+    }
+    /// The active scenarios by their folder below `Chrono`, as the page names them.
+    fn chrono_names(&self, chrono: &[PathBuf]) -> Vec<(String, PathBuf)> {
+        let root = self.chrono_root();
+        chrono
+            .iter()
+            .filter_map(|d| {
+                let rel = d.strip_prefix(&root).ok()?;
+                Some((rel.to_string_lossy().replace('\\', "/"), d.clone()))
+            })
+            .collect()
+    }
+    /// The lists below the layer edited (`layer` empty: the map on every date, else one of
+    /// the scenarios active on the date), the layer's own groups and the file they are in.
+    fn layered(
+        &self,
+        chrono: &[PathBuf],
+        layer: &str,
+        mut below: AiLists,
+    ) -> Result<(AiLists, AiLists, PathBuf)> {
+        let layer = layer.trim();
+        if layer.is_empty() {
+            return Ok((below, AiLists::user_edits(&self.map_dir), self.lists_file()));
+        }
+        let names = self.chrono_names(chrono);
+        let (_, dir) = names
+            .iter()
+            .find(|(n, _)| n.as_str() == layer)
+            .with_context(|| {
+                i18n::trf(
+                    "The scenario {name} does not run on this date",
+                    &[("name", &layer)],
+                )
+            })?;
+        below.update(AiLists::user_edits(&self.map_dir));
+        for d in chrono.iter().take_while(|d| *d != dir) {
+            below.update(AiLists::user_edits(d));
+        }
+        Ok((below, AiLists::user_edits(dir), self.chrono_file(layer)?))
+    }
 }
 
 fn files_of(dir: &Path, prefix: &str) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut v: Vec<PathBuf> = rd
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ocu")) && p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with(prefix)))
+        .filter(|p| {
+            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ocu"))
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with(prefix))
+        })
         .collect();
     v.sort();
     v
@@ -176,12 +298,19 @@ pub fn vehicles(refresh: bool) -> Result<Vec<AiVehicle>> {
         list.sort();
         for (n, is_dir) in list {
             let name = n.to_string_lossy().to_string();
-            let r = if rel.is_empty() { name.clone() } else { format!("{rel}\\{name}") };
+            let r = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}\\{name}")
+            };
             if is_dir {
                 if depth > 0 && !name.starts_with('.') {
                     walk(&d.join(&n), &r, depth - 1, out);
                 }
-            } else if Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("bus") || e.eq_ignore_ascii_case("ovh")) {
+            } else if Path::new(&name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("bus") || e.eq_ignore_ascii_case("ovh"))
+            {
                 out.push((r, d.join(&n)));
             }
         }
@@ -206,8 +335,16 @@ pub fn vehicles(refresh: bool) -> Result<Vec<AiVehicle>> {
                     }
                     let air = matches!(v.kind, omsi_vehicle::vehicle::VehicleKind::Other(3));
                     let named = format!("{} {}", v.manufacturer.trim(), v.type_name.trim());
-                    let stem = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                    let name = if named.trim().is_empty() { display_bus_name(&stem) } else { display_bus_name(&named) };
+                    let stem = f
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    let name = if named.trim().is_empty() {
+                        display_bus_name(&stem)
+                    } else {
+                        display_bus_name(&named)
+                    };
                     // (what OMSI offers the player to drive has a `[friendlyname]`; the rest is the
                     // AI's own: cars, lorries and the buses made for the traffic)
                     let kind = if air {
@@ -217,13 +354,23 @@ pub fn vehicles(refresh: bool) -> Result<Vec<AiVehicle>> {
                     } else {
                         "ai"
                     };
-                    Some(AiVehicle { file: format!("Vehicles\\{folder}\\{r}"), name, folder: folder.clone(), kind: kind.into() })
+                    Some(AiVehicle {
+                        file: format!("Vehicles\\{folder}\\{r}"),
+                        name,
+                        folder: folder.clone(),
+                        kind: kind.into(),
+                    })
                 })
                 .collect()
         })
         .collect();
     let mut out: Vec<AiVehicle> = lists.drain(..).flatten().collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.file.cmp(&b.file)));
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.file.cmp(&b.file))
+    });
     *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(out.clone());
     Ok(out)
 }
@@ -232,7 +379,7 @@ pub fn vehicles(refresh: bool) -> Result<Vec<AiVehicle>> {
 pub fn paints(file: &str) -> Result<Vec<String>> {
     let path = resolve_content(&file.replace('\\', "/"))?;
     let v = omsi_vehicle::Vehicle::load(&path).map_err(|e| anyhow!("{file}: {e}"))?;
-    Ok(paint_schemes(&v).0)
+    Ok(paint_schemes(&v).names)
 }
 
 fn rule_of(c: &CarUse) -> Option<RuleJson> {
@@ -242,25 +389,44 @@ fn rule_of(c: &CarUse) -> Option<RuleJson> {
         let (f, l) = c.types_prefered.clone()?;
         ("prefer", f, l)
     };
-    Some(RuleJson { line: c.line.trim().to_string(), mode: mode.into(), factor, types })
+    Some(RuleJson {
+        line: c.line.trim().to_string(),
+        mode: mode.into(),
+        factor,
+        types,
+    })
 }
 
-/// Everything the page shows of one map on `date`.
-pub fn view(map: &str, date: &str) -> Result<Value> {
+/// Everything the page shows of one map on `date`, with the groups as `layer` has them (the
+/// map, or one of the scenarios that run on `date`).
+pub fn view(map: &str, date: &str, layer: &str) -> Result<Value> {
     let p = place(map)?;
-    let date = if date.trim().is_empty() { DEFAULT_DATE } else { date.trim() };
-    let code = omsi_map::date_code(date).with_context(|| i18n::trf("'{date}' is not a date (YYYY-MM-DD)", &[("date", &date)]))?;
+    let date = if date.trim().is_empty() {
+        DEFAULT_DATE
+    } else {
+        date.trim()
+    };
+    let code = omsi_map::date_code(date)
+        .with_context(|| i18n::trf("'{date}' is not a date (YYYY-MM-DD)", &[("date", &date)]))?;
     let chrono = omsi_map::active_chrono_dirs(&p.map_dir, code);
     let base = omsi_map::ailists::ailists_with_chrono_base(&p.map_dir, &chrono);
-    let user = AiLists::user_edits(&p.map_dir);
+    let (base, user, _) = p.layered(&chrono, layer, base)?;
     let mut effective = base.clone();
     effective.update(user.clone());
     // the groups the random traffic is made of: those `unsched_vehgroups.txt` names, else
     // the default group alone (as the game reads them)
-    let unscheduled: Option<Vec<String>> = omsi_cfg::CfgFile::read(&omsi_cfg::resolve_path(&p.map_dir, "unsched_vehgroups.txt"))
-        .ok()
-        .map(|f| omsi_map::ailists::parse_unsched_vehgroups(&f).into_iter().map(|(n, _)| n.trim().to_ascii_lowercase()).collect());
-    let same = |a: &AiGroup, b: &AiGroup| a.is_depot == b.is_depot && a.name.trim().eq_ignore_ascii_case(b.name.trim());
+    let unscheduled: Option<Vec<String>> =
+        omsi_cfg::CfgFile::read(&omsi_cfg::resolve_path(&p.map_dir, "unsched_vehgroups.txt"))
+            .ok()
+            .map(|f| {
+                omsi_map::ailists::parse_unsched_vehgroups(&f)
+                    .into_iter()
+                    .map(|(n, _)| n.trim().to_ascii_lowercase())
+                    .collect()
+            });
+    let same = |a: &AiGroup, b: &AiGroup| {
+        a.is_depot == b.is_depot && a.name.trim().eq_ignore_ascii_case(b.name.trim())
+    };
     let groups: Vec<Value> = effective
         .groups
         .iter()
@@ -282,7 +448,11 @@ pub fn view(map: &str, date: &str) -> Result<Value> {
     // the lines and the groups of their tours
     let off = omsi_map::chrono_deactivated_lines(&chrono);
     let data = omsi_timetable::TimetableData::load_with_chrono(&p.map_dir, &chrono, &off);
-    let ours: Vec<RuleJson> = files_of(&p.rules_dir(), RULE_PREFIX).iter().filter_map(|f| CarUse::load(f).ok()).filter_map(|c| rule_of(&c)).collect();
+    let ours: Vec<RuleJson> = files_of(&p.rules_dir(), RULE_PREFIX)
+        .iter()
+        .filter_map(|f| CarUse::load(f).ok())
+        .filter_map(|c| rule_of(&c))
+        .collect();
     let all_rules = CarUse::load_dir(&p.map_dir);
     let lines: Vec<Value> = data
         .lines
@@ -309,23 +479,47 @@ pub fn view(map: &str, date: &str) -> Result<Value> {
         "defaults": defaults,
         "default_group": effective.default_group,
         "lines": lines,
-        "edited": !user.groups.is_empty() || !ours.is_empty(),
+        "layer": layer.trim(),
+        "chrono": p.chrono_names(&chrono).into_iter().map(|(n, _)| n).collect::<Vec<_>>(),
+        "edited": !user.groups.is_empty() || (layer.trim().is_empty() && !ours.is_empty()),
     }))
 }
 
 /// Keep the player's version of the AI lists of `map`: of the groups given, the ones that
 /// differ from what the map gives on `date` are written; the lines' rules replace the old
-/// ones. Nothing differing and no rule: the player's files are gone, the map as it was.
-pub fn save(map: &str, date: &str, groups: &[GroupJson], rules: &[RuleJson]) -> Result<Value> {
+/// ones. Nothing differing and no rule: the player's files are gone, the map as it was. With
+/// a scenario as `layer`, the groups are kept for it alone (compared with what the map and
+/// the player's other changes give).
+pub fn save(
+    map: &str,
+    date: &str,
+    layer: &str,
+    groups: &[GroupJson],
+    rules: &[RuleJson],
+) -> Result<Value> {
     let p = place(map)?;
-    let date = if date.trim().is_empty() { DEFAULT_DATE } else { date.trim() };
-    let code = omsi_map::date_code(date).with_context(|| i18n::trf("'{date}' is not a date (YYYY-MM-DD)", &[("date", &date)]))?;
-    let base = omsi_map::ailists::ailists_with_chrono_base(&p.map_dir, &omsi_map::active_chrono_dirs(&p.map_dir, code));
+    let date = if date.trim().is_empty() {
+        DEFAULT_DATE
+    } else {
+        date.trim()
+    };
+    let code = omsi_map::date_code(date)
+        .with_context(|| i18n::trf("'{date}' is not a date (YYYY-MM-DD)", &[("date", &date)]))?;
+    let chrono = omsi_map::active_chrono_dirs(&p.map_dir, code);
+    let base = omsi_map::ailists::ailists_with_chrono_base(&p.map_dir, &chrono);
+    let (base, _, lists_file) = p.layered(&chrono, layer, base)?;
     let mut text = String::new();
     let mut changed = 0;
     for g in groups {
         let own = g.to_group();
-        let same_as_map = base.groups.iter().find(|b| b.is_depot == own.is_depot && b.name.trim().eq_ignore_ascii_case(own.name.trim())).map(GroupJson::from).is_some_and(|b| b == *g);
+        let same_as_map = base
+            .groups
+            .iter()
+            .find(|b| {
+                b.is_depot == own.is_depot && b.name.trim().eq_ignore_ascii_case(own.name.trim())
+            })
+            .map(GroupJson::from)
+            .is_some_and(|b| b == *g);
         if !same_as_map {
             text.push_str(&own.to_cfg());
             changed += 1;
@@ -345,17 +539,35 @@ pub fn save(map: &str, date: &str, groups: &[GroupJson], rules: &[RuleJson]) -> 
     let mut made = 0;
     let written = (|| -> Result<()> {
         if !text.is_empty() {
-            stage(p.lists_file(), text)?;
+            stage(lists_file.clone(), text)?;
         }
-        for r in rules.iter().filter(|r| !r.line.trim().is_empty() && !r.types.is_empty() && (r.mode == "only" || r.mode == "prefer")) {
-            let types: String = r.types.iter().map(|t| format!("{}\r\n", clean(t))).collect();
+        for r in rules.iter().filter(|r| {
+            !r.line.trim().is_empty()
+                && !r.types.is_empty()
+                && (r.mode == "only" || r.mode == "prefer")
+        }) {
+            let types: String = r
+                .types
+                .iter()
+                .map(|t| format!("{}\r\n", clean(t)))
+                .collect();
             let body = if r.mode == "only" {
                 format!("[onlytypes]\r\n{types}[end]\r\n")
             } else {
-                format!("[types_prefered]\r\n{}\r\n{types}[end]\r\n", r.factor.clamp(0.0, 1.0))
+                format!(
+                    "[types_prefered]\r\n{}\r\n{types}[end]\r\n",
+                    r.factor.clamp(0.0, 1.0)
+                )
             };
-            let text = format!("[valid]\r\n10000101\r\n99991231\r\n\r\n[line]\r\n{}\r\n\r\n{body}", clean(&r.line));
-            stage(p.rules_dir().join(format!("{RULE_PREFIX}{:03}.ocu", made + 1)), text)?;
+            let text = format!(
+                "[valid]\r\n10000101\r\n99991231\r\n\r\n[line]\r\n{}\r\n\r\n{body}",
+                clean(&r.line)
+            );
+            stage(
+                p.rules_dir()
+                    .join(format!("{RULE_PREFIX}{:03}.ocu", made + 1)),
+                text,
+            )?;
             made += 1;
         }
         Ok(())
@@ -367,8 +579,8 @@ pub fn save(map: &str, date: &str, groups: &[GroupJson], rules: &[RuleJson]) -> 
         return Err(e);
     }
     // in place: the old files go, the new ones come
-    if !staged.iter().any(|(_, to)| *to == p.lists_file()) {
-        let _ = std::fs::remove_file(p.lists_file());
+    if !staged.iter().any(|(_, to)| *to == lists_file) {
+        let _ = std::fs::remove_file(&lists_file);
     }
     for old in files_of(&p.rules_dir(), RULE_PREFIX) {
         let _ = std::fs::remove_file(old);
@@ -380,9 +592,15 @@ pub fn save(map: &str, date: &str, groups: &[GroupJson], rules: &[RuleJson]) -> 
     Ok(json!({ "groups": changed, "rules": made }))
 }
 
-/// Back to what the map gives: the player's lists and rules of `map` deleted.
-pub fn reset(map: &str) -> Result<()> {
+/// Back to what the map gives: the player's lists and rules of `map` deleted; with a scenario
+/// as `layer`, only the player's lists of that scenario.
+pub fn reset(map: &str, layer: &str) -> Result<()> {
     let p = place(map)?;
+    if !layer.trim().is_empty() {
+        let _ = std::fs::remove_file(p.chrono_file(layer.trim())?);
+        omsi_cfg::content_changed();
+        return Ok(());
+    }
     let _ = std::fs::remove_file(p.lists_file());
     for f in files_of(&p.rules_dir(), RULE_PREFIX) {
         let _ = std::fs::remove_file(f);
@@ -401,16 +619,35 @@ mod tests {
             name: "Busses".into(),
             hof: Some("Grundorf".into()),
             is_depot: true,
-            typgroups: vec![AiTypGroup { file: "Vehicles\\a\\b.bus".into(), entries: vec![DepotEntry { number: "1".into(), registration: "X".into(), paint: "red".into(), from: Some(19900101), to: None }] }],
+            typgroups: vec![AiTypGroup {
+                file: "Vehicles\\a\\b.bus".into(),
+                entries: vec![DepotEntry {
+                    number: "1".into(),
+                    registration: "X".into(),
+                    paint: "red".into(),
+                    from: Some(19900101),
+                    to: None,
+                }],
+            }],
             ..Default::default()
         };
-        assert_eq!(GroupJson::from(&GroupJson::from(&g).to_group()), GroupJson::from(&g));
+        assert_eq!(
+            GroupJson::from(&GroupJson::from(&g).to_group()),
+            GroupJson::from(&g)
+        );
     }
 
     #[test]
     fn rules_read_back() {
-        let c = CarUse { line: " 5 ".into(), types_prefered: Some((0.5, vec!["Vehicles\\a\\b.bus".into()])), ..Default::default() };
+        let c = CarUse {
+            line: " 5 ".into(),
+            types_prefered: Some((0.5, vec!["Vehicles\\a\\b.bus".into()])),
+            ..Default::default()
+        };
         let r = rule_of(&c).unwrap();
-        assert_eq!((r.line.as_str(), r.mode.as_str(), r.factor), ("5", "prefer", 0.5));
+        assert_eq!(
+            (r.line.as_str(), r.mode.as_str(), r.factor),
+            ("5", "prefer", 0.5)
+        );
     }
 }

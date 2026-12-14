@@ -283,7 +283,11 @@ impl PeopleSim {
         // every standing spot. Clear the real wheelchair envelope, not the
         // model's wide decorative hitbox, so passengers can yield into a
         // standing spot outside the actual travel path.
-        let corridor=|at:Vec3|corridor_contains(&path,at,0.66);
+        let corridor = |at: Vec3| {
+            corridor_contains(&path, at, 0.66)
+                || ((at.z - profile.bay.z).abs() < 0.72
+                    && (at - profile.bay).truncate().length() < 0.85)
+        };
         let movers:Vec<_>=self.people.iter().enumerate().filter_map(|(i,p)| {
             let State::Pax(x)=&p.state else{return None};
             if p.id==id||p.remote||p.puppet.is_some()||self.wheelchairs.is_chair(p.id)||x.inspector||x.responder_hold{return None;}
@@ -296,7 +300,7 @@ impl PeopleSim {
             let fold=profile.fold.is_some()&&(at-profile.bay).truncate().length()<1.0;
             let ground=x.inside.is_none()&&matches!(x.task,Task::WaitingForBus|Task::Nothing)&&x.st==0
                 &&(p.position-bn.world(journey.local)).length_squared()<25.0;
-            ((inside&&(!seated||fold)||ground)&&(corridor(at)||self.wheelchairs.crowd_targets.contains_key(&p.id))).then_some((i,at,!inside))
+            ((inside&&(!seated||fold||self.wheelchairs.crowd_targets.contains_key(&p.id))||ground)&&(corridor(at)||self.wheelchairs.crowd_targets.contains_key(&p.id))).then_some((i,at,!inside))
         }).collect();
         let yielding:HashSet<_>=movers.iter().map(|(i,_,_)|self.people[*i].id).collect();
         self.wheelchairs.crowd_targets.retain(|pid,_|yielding.contains(pid));
@@ -310,27 +314,47 @@ impl PeopleSim {
                         q.z=bn.to_local(DVec3::new(to.x,to.y,z)).z;Some((q,None))
                     }).next()
                 }else{
-                    // Yield into a genuinely free standing place. An occupied
-                    // target is not a solution to an occupied wheelchair bay.
-                    let taken=self.seats.get(&BusId::Player);
-                    bn.cabin.seats.iter().enumerate().filter(|(k,s)|!s.seated&&s.floor.is_finite()&&!corridor(s.floor)&&!bn.places_off.get(*k).copied().unwrap_or(false)&&(s.floor.z-at.z).abs()<0.35&&!self.wheelchairs.riders.values().any(|r|(s.floor-r.profile.bay).truncate().length()<0.9))
-                    .filter(|(k,s)| !taken.and_then(|t|t.get(*k)).copied().unwrap_or(false)
-                        && !self.wheelchairs.crowd_targets.values().any(|(t,g)| !*g&&(*t-s.floor).length()<0.35)
-                        && !self.people.iter().any(|p|p.id!=pid && {
-                            let q=bn.to_local(p.position);
-                            (q.z-s.floor.z).abs()<0.72&&(q.truncate()-s.floor.truncate()).length()<0.35
-                        }))
-                    .min_by(|(ka,a),(kb,b)| {
-                        let score=|k:usize,q:Vec3|(q-at).length_squared()+if taken.and_then(|t|t.get(k)).copied().unwrap_or(false){100.0}else{0.0}+if self.wheelchairs.crowd_targets.values().any(|(t,g)|!*g&&(*t-q).length()<0.35){20.0}else{0.0};
-                        score(*ka,a.floor).total_cmp(&score(*kb,b.floor))
-                    }).map(|(k,s)|(s.floor,Some(k)))
+                    // MAN NL/NG has just six standing slots, all around the bay.
+                    // Prefer another standing slot, then an empty fixed seat.
+                    // When both are full, yield at a free interior path point.
+                    let old = self.pax(i).and_then(|x| x.seat);
+                    let group = old.and_then(|k| bn.cabin.seats.get(k)).map_or(0, |s| s.group);
+                    let taken = self.seats.get(&BusId::Player);
+                    let clear = |q: Vec3| {
+                        q.is_finite() && (q.z - at.z).abs() < 0.35 && !corridor(q)
+                            && !self.wheelchairs.riders.values().any(|r| (q-r.profile.bay).truncate().length() < 0.9)
+                            && !self.wheelchairs.crowd_targets.values().any(|(t,g)| !*g && (*t-q).truncate().length() < 0.39)
+                            && !self.people.iter().any(|p| {
+                                let pos = bn.to_local(p.position);
+                                p.id != pid && (pos.z-q.z).abs() < 0.72 && (pos-q).truncate().length() < 0.39
+                            })
+                    };
+                    bn.cabin.seats.iter().enumerate()
+                        .filter(|(k,s)| s.group == group && !bn.places_off.get(*k).copied().unwrap_or(false)
+                            && !taken.and_then(|t| t.get(*k)).copied().unwrap_or(false)
+                            && clear(s.floor) && (!s.seated || !corridor(s.pos)))
+                        .min_by(|(_,a),(_,b)| a.seated.cmp(&b.seated).then_with(||
+                            a.floor.distance_squared(at).total_cmp(&b.floor.distance_squared(at))))
+                        .map(|(k,s)| (s.floor, Some(k)))
+                        .or_else(|| {
+                            bn.cabin.graph.points.iter().enumerate()
+                                .filter(|(k,q)| bn.cabin.point_group.get(*k).copied() == Some(group)
+                                    && q.x.abs() < 0.4 && (q.y-at.y).abs() < 4.5
+                                    && !bn.cabin.entries.iter().chain(&bn.cabin.exits)
+                                        .any(|door| door.in_doorway(**q) || (door.inside.y-q.y).abs() < 0.85)
+                                    && clear(**q))
+                                .min_by(|(_,a),(_,b)| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
+                                .map(|(_,q)| (*q, None))
+                        })
                 };
                 let Some((target,seat))=target else{continue};
-                if let Some(k)=seat {
+                if !ground {
                     if let Some(old)=self.pax(i).and_then(|x|x.seat){self.free_seat(BusId::Player,old);}
-                    let taken=self.seats.entry(BusId::Player).or_default();
-                    taken.resize(bn.cabin.seats.len(),false);taken[k]=true;
-                    if let Some(x)=self.pax_mut(i){x.seat=Some(k);x.seat_h=0.0;}
+                    if let Some(k) = seat {
+                        let taken=self.seats.entry(BusId::Player).or_default();
+                        taken.resize(bn.cabin.seats.len(),false);taken[k]=true;
+                    }
+                    if let Some(x)=self.pax_mut(i){x.seat=seat;x.seat_h=0.0;}
                 }
                 self.wheelchairs.crowd_targets.insert(pid,(target,ground));
                 log::info!("WHEELCHAIR make_room person={pid} ground={ground} from={at:?} target={target:?}");
@@ -340,7 +364,22 @@ impl PeopleSim {
             let reached=(next-target).length()<0.005;
             if let Some(x)=self.pax_mut(i){x.pos=if ground{new_world}else{next.as_dvec3()};x.pax_state=if reached{0.0}else{1.0};}
             self.people[i].position=new_world;if !ground{self.people[i].place=Place::Bus(BusId::Player,next);}
-            if reached{self.wheelchairs.crowd_targets.remove(&pid);}
+            if reached {
+                self.wheelchairs.crowd_targets.remove(&pid);
+                if !ground {
+                    let height = self.people[i].ty.def.seat_height;
+                    if let Some(x) = self.pax_mut(i) {
+                        if let Some(s) = x.seat.and_then(|k| bn.cabin.seats.get(k)) {
+                            x.yaw = (s.rot as f64).to_radians();
+                            if s.seated {
+                                x.seat_h = s.height;
+                                x.pos = (s.pos - Vec3::Z * height).as_dvec3();
+                                x.pax_state = 2.0;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

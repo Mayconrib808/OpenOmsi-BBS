@@ -43,6 +43,12 @@ pub(crate) struct VrState {
     pub(crate) vr_zoom_active: bool,
 }
 
+/// The bus path the host check last saw.
+#[derive(Default)]
+pub(crate) struct HostBusCheck {
+    pub(crate) path: Option<std::path::PathBuf>,
+}
+
 /// The multiplayer session: the LAN or server connection and the other players seen in it.
 /// (none at the start)
 #[derive(Default)]
@@ -65,6 +71,20 @@ pub(crate) struct NetState {
     /// Set only by the dedicated server's teleport capability response.
     /// None means an older server or a player-hosted LAN session.
     pub(crate) dedicated_teleport: Option<bool>,
+    /// The buses the session we host drives, from `--session-buses` (#1464), parsed once:
+    /// empty, every bus.
+    pub(crate) session_buses: Option<Vec<String>>,
+    /// Peers whose vehicle has already been checked against `session_buses` (#1464).
+    pub(crate) session_buses_checked: std::collections::HashMap<u32, String>,
+    /// The host's own vehicle checked against `session_buses` (#1464), so a path is read only
+    /// when the vehicle changes.
+    pub(crate) host_bus_checked: Option<HostBusCheck>,
+    /// Who of the other players serves our bus's cash desk (#2859): the conductor we named.
+    pub(crate) crew: omsi_lan::crew::Crew,
+    /// Whose bus another player is the conductor of, as each bus's driver announces it
+    /// (#2859): the bus owner's number -> the conductor's.
+    pub(crate) conductors: std::collections::HashMap<u32, u32>,
+
     pub(crate) mods_server: Option<omsi_lan::mods::Server>,
     pub(crate) remotes: lan::LanGame,
     /// The shared world: the host's traffic and people, sent (host) or mirrored (client).
@@ -76,7 +96,7 @@ pub(crate) struct NetState {
 pub(crate) struct Integrations {
     pub(crate) bcs_events: crate::bcs_events::Incidents,
     /// Keys pressed (true) and let go since the Lua plugins' last frame.
-    pub(crate) plugin_keys: Vec<(String, bool)>,
+    pub(crate) plugin_keys: Vec<omsi_plugin::KeyEvent>,
     /// What happened since the Lua plugins' last frame: crashes, people knocked down,
     /// stops skipped, services and moves of the bus, trips ended, jolts, tickets sold (see
     /// `plugins::queue_event`).
@@ -98,7 +118,9 @@ pub(crate) struct Integrations {
     /// The Lua plugins' panels and notifications on the screen (`omsi.ui`).
     pub(crate) plugin_panels: crate::plugin_ui::PluginPanels,
     /// Discord's "Playing openOMSI" status, and when it was last brought up to date.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) discord: Option<crate::discord::Discord>,
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) discord_t: f32,
     pub(crate) discord_max: crate::discord::ServerLimit,
     // Steamworks API layer and it's last updated time
@@ -122,6 +144,13 @@ pub(crate) struct Integrations {
 /// the log.
 pub(crate) struct PerfState {
     pub(crate) fps: f32,
+    /// Frame generation: its count when the last second ended, and the frames it made in that second.
+    pub(crate) generated: (u64, f32),
+    /// Frame rate readings in a row with frame generation on and under 30 drawn frames a second;
+    /// at `GENERATION_SLOW_READINGS` it is off for the drive.
+    pub(crate) generation_too_slow: u8,
+    /// When frame generation made its first frame this drive (None: it has made none).
+    pub(crate) generation_since: Option<Instant>,
     /// Per-stage frame time accumulators (OMSI_PROFILE), seconds.
     pub(crate) profile: crate::profile_keys::ProfileTimes,
     /// `profile` as it was at the start of the last frame: what a slow frame spent where.
@@ -176,6 +205,9 @@ impl PerfState {
     pub(crate) fn new(input_script: Vec<(f32, String)>, fps_t: Instant) -> PerfState {
         PerfState {
             fps: 0.0,
+            generated: (0, 0.0),
+            generation_too_slow: 0,
+            generation_since: None,
             profile: Default::default(),
             profile_prev: Default::default(),
             total_frames: 0,
@@ -209,7 +241,11 @@ impl PerfState {
 /// bus mirrors, the window's visibility and what stands in for it, and the view sync's
 /// state.
 pub(crate) struct GfxState {
-    pub(crate) instance: wgpu::Instance,
+    pub(crate) instance: Option<wgpu::Instance>,
+    pub(crate) bootstrap: Option<super::WindowBootstrap>,
+    pub(crate) loading: omsi_loading::LoadingScreenController,
+    pub(crate) map_opening: Option<super::MapOpening>,
+    pub(crate) session_build: Option<super::SessionBuild>,
     pub(crate) surface: Option<SurfaceState<'static>>,
     /// Tile streaming around the camera (the window's default).
     pub(crate) streamer: Option<tiles::Streamer>,
@@ -221,6 +257,9 @@ pub(crate) struct GfxState {
     pub(crate) mirror_dt: f32,
     pub(crate) mirrors_seen: usize,
     pub(crate) mirror_turn: usize,
+    /// Pictures still owed after a turn drew the mirrors one of them shows (#4341): they count
+    /// against the next frames' redraw budget, not just the mirror that took the turn.
+    pub(crate) mirror_debt: usize,
     /// The mirrors the panels show, drawn every frame (kept for its room).
     pub(crate) mirror_panel_cams: Vec<usize>,
     /// With no real-time reflections: the bus whose mirrors are frozen (see
@@ -234,6 +273,8 @@ pub(crate) struct GfxState {
     pub(crate) route_arrows: crate::route_arrows::RouteArrows,
     /// The plugins' cables in the scene (`omsi.cable`).
     pub(crate) plugin_cables: omsi_scene::plugin_cables::PluginCables,
+    /// The plugins' own meshes in the world (`omsi.mesh`).
+    pub(crate) plugin_meshes: omsi_scene::plugin_meshes::PluginMeshes,
     /// Frames the window was hidden for (they are not drawn).
     pub(crate) hidden_frames: u32,
     /// Stand-in for the window's frame while the window is hidden (OMSI_RENDER_OCCLUDED).
@@ -312,6 +353,11 @@ pub(crate) struct InputState {
     /// Door trigger groups currently held by the Shift+number shortcut. Keeping the
     /// release until physical key-up prevents latched button states and door chatter.
     pub(crate) door_key_triggers: hashbrown::HashMap<KeyCode, Vec<String>>,
+    /// The key or mouse button held for the momentary high-beam flash (#2184). Its release
+    /// ends the flash even when the chord has changed since the press.
+    pub(crate) headlight_flash_scan: Option<i32>,
+    /// Whether a full-beam flash is held, by a key, a button or a controller (#2184).
+    pub(crate) headlight_flash_active: bool,
     pub(crate) mouse_look: bool,
     /// The left and right mouse buttons held.
     pub(crate) buttons_held: (bool, bool),
@@ -435,6 +481,7 @@ pub(crate) struct MenuState {
     pub(crate) list_dirty: bool,
     /// Original graphics values until the player confirms or cancels.
     pub(crate) graphics_before: Option<crate::game_lists::GraphicsBefore>,
+    pub(crate) graphics_apply: Option<crate::game_lists::GraphicsApply>,
     /// The open settings window's page titles, kept for a moment (asked every frame, see
     /// `game_lists::page_titles`).
     pub(crate) page_titles: std::cell::RefCell<crate::game_lists::TitlesCache>,
@@ -442,6 +489,8 @@ pub(crate) struct MenuState {
     pub(crate) online_weather: std::cell::OnceCell<Vec<(String, String)>>,
     /// (manufacturer, type) of each vehicle of `vehicle_list`, by its path.
     pub(crate) vehicle_meta: std::collections::HashMap<String, (String, String)>,
+    /// (description, standard paint's name) of each vehicle of `vehicle_list`, by its path.
+    pub(crate) vehicle_about: std::collections::HashMap<String, (String, String)>,
     pub(crate) hud: Option<hud::Hud>,
     /// The route navigator (ETS2-style map in a corner).
     pub(crate) navigator: Option<navigator::Navigator>,
@@ -470,7 +519,11 @@ pub(crate) struct MenuState {
     pub(crate) pane_scroll: Option<(usize, usize)>,
     /// The digits of a time being typed in the world page of the game menu (None: not typing).
     pub(crate) menu_edit: Option<String>,
+    /// (loaded at the start of the next frame, where the event loop can end this session)
+    pub(crate) load_request: Option<std::path::PathBuf>,
     pub(crate) menu_edit_icao: bool,
+    /// The WebSocket host allow-list being edited in the game options (0..2).
+    pub(crate) menu_edit_ws_host: Option<usize>,
     /// The fleet number being edited in the vehicle page
     pub(crate) menu_edit_number: bool,
     /// The plate being edited in the vehicle page
@@ -484,6 +537,8 @@ pub(crate) struct MenuState {
     /// (the game menu's "Swap for another vehicle", #728).
     pub(crate) swap_pending: bool,
     pub(crate) swapped_in: Option<u64>,
+    /// The taking of a server's parked bus under way (`on_foot::parked`).
+    pub(crate) parked_transfer: Option<crate::on_foot::ParkedTransfer>,
     /// The vehicle chosen being read on a worker thread (see `App::place_vehicle`).
     pub(crate) pending_placement: Option<crate::spawn::PendingPlacement>,
     /// The line of the open list whose slider the mouse button holds (it follows the cursor).
@@ -531,8 +586,6 @@ pub(crate) struct MenuState {
     pub(crate) notices: Vec<crate::ui::Notice>,
     /// What the game tells the driver to do, turned into notifications when it starts.
     pub(crate) note_watch: crate::ui::NoteWatch,
-    /// The loading screen at the session's start, and its fade over the first pictures.
-    pub(crate) loading: crate::ui::Loading,
 }
 
 /// The simulated session besides the map, the player's bus and the clock: the other

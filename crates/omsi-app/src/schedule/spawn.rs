@@ -2,12 +2,44 @@
 
 use super::*;
 
-/// A bus slower than this (m/s) within this far (m) of a layover bus's stand, on the
-/// stand's lanes, has the stand.
-const STAND_STILL: f32 = 0.5;
-const STAND_REACH: f64 = 30.0;
+/// Why a plugin's on-demand trip did not get a bus.
+fn placement_error(placed: Placed) -> &'static str {
+    match placed {
+        Placed::Spawned => "the bus is on the road",
+        Placed::Early => "the trip cannot start here",
+        Placed::Wait => "the trip's route is not loaded here yet",
+        Placed::Drop => "the trip has no route or vehicle",
+        Placed::Busy => "there is no clear place to put the bus",
+    }
+}
 
 impl Schedule {
+    /// Put an extra bus on a trip of a timetable line and tour at `day_time`, as a plugin's
+    /// on-demand departure. Its vehicle, route, stops and lights are the tour's own; it is
+    /// not handed on to the tour's next trip.
+    pub fn spawn_plugin_trip(
+        &mut self,
+        world: &World,
+        traffic: &mut Traffic,
+        day_time: f64,
+        line: &str,
+        tour: &str,
+        trip: usize,
+    ) -> Result<u64, String> {
+        let i = self.sim.extra_departure(line, tour, trip, day_time)?;
+        let result = match self.spawn_departure(i, world, traffic, day_time, None) {
+            Placed::Spawned => self
+                .sim
+                .car_of_departure(i)
+                .ok_or_else(|| "the bus did not enter the timetable".to_string()),
+            placed => Err(placement_error(placed).to_string()),
+        };
+        if result.is_err() {
+            self.sim.discard_extra_departure(i);
+        }
+        result
+    }
+
     /// Put departure `i` on the road where its bus is at `day_time`: on the part of the route
     /// the loaded tiles have, which is carried on as more tiles come.
     ///
@@ -24,7 +56,10 @@ impl Schedule {
     ) -> Placed {
         let profile = omsi_cfg::flags::OMSI_PROFILE.is_set();
         let t_spawn = std::time::Instant::now();
-        let p = match self.sim.place_departure(i, &*world.data(), &mut traffic.sim, day_time, onto) {
+        let p = match self
+            .sim
+            .place_departure(i, &*world.data(), &mut traffic.sim, day_time, onto)
+        {
             Ok(p) => p,
             Err(placed) => return placed,
         };
@@ -55,7 +90,12 @@ impl Schedule {
         let reverse = self.sim.trip_of(i).train_reverse;
         if traffic.cars[ci].is_rail() && traffic.cars[ci].consist_reversed != reverse {
             let c = &traffic.cars[ci];
-            let tail = c.vehicle.trailers.last().map(|t| t.position).unwrap_or(c.vehicle.position);
+            let tail = c
+                .vehicle
+                .trailers
+                .last()
+                .map(|t| t.position)
+                .unwrap_or(c.vehicle.position);
             let net = &traffic.net;
             let found = section
                 .iter()
@@ -69,16 +109,49 @@ impl Schedule {
                 }
                 _ => {
                     if omsi_cfg::flags::OMSI_DEBUG_TRAFFIC.is_set() {
-                        log::info!("trip {trip_name}: train {} would turn round, but its last car at ({:.1}, {:.1}) is not on the trip's way (nearest {:?}); its front at ({:.1}, {:.1}) on lane {}", c.id, tail.x, tail.y, found.map(|f| (f.0, f.1, f.2, f.3)), c.vehicle.position.x, c.vehicle.position.y, c.state.lane);
+                        log::info!(
+                            "trip {trip_name}: train {} would turn round, but its last car at ({:.1}, {:.1}) is not on the trip's way (nearest {:?}); its front at ({:.1}, {:.1}) on lane {}",
+                            c.id,
+                            tail.x,
+                            tail.y,
+                            found.map(|f| (f.0, f.1, f.2, f.3)),
+                            c.vehicle.position.x,
+                            c.vehicle.position.y,
+                            c.state.lane
+                        );
                         for &l in section.iter().take(4).chain(std::iter::once(&c.state.lane)) {
                             let ln = &net.lanes[l];
-                            log::info!("  lane {l} {:?} len {:.1} ({:.1}, {:.1}) -> ({:.1}, {:.1}) next {:?} rev {}", ln.key, ln.length(), ln.start().x, ln.start().y, ln.end().x, ln.end().y, ln.next, ln.reversed);
+                            log::info!(
+                                "  lane {l} {:?} len {:.1} ({:.1}, {:.1}) -> ({:.1}, {:.1}) next {:?} rev {}",
+                                ln.key,
+                                ln.length(),
+                                ln.start().x,
+                                ln.start().y,
+                                ln.end().x,
+                                ln.end().y,
+                                ln.next,
+                                ln.reversed
+                            );
                         }
                     }
                 }
             }
         }
-        self.sim.take_trip_on(i, ci, p, &mut traffic.sim, day_time)
+        // a bus with no way to its next trip but across a stand is put at its start only
+        // where nobody sees it jump there; looked for only then, as the sight tests cost
+        // and a hand-over has a way almost always (#3955 review)
+        let way = omsi_sim::timetable_run::tour_way(&traffic.sim, ci, &p.section);
+        let seen = match way {
+            omsi_sim::timetable_run::TourWay::Hop(_, to) => {
+                let c = &traffic.cars[ci];
+                let r = (c.state.front + c.state.rear).abs().max(4.0) as f64 + 2.0;
+                let from = c.vehicle.position;
+                !(traffic.hidden(world, from, r) && traffic.hidden(world, to, r))
+            }
+            _ => false,
+        };
+        self.sim
+            .take_trip_on(i, ci, p, &mut traffic.sim, day_time, way, seen)
     }
 
     /// A new bus for departure `i`, put on the road where the trip is now.
@@ -94,7 +167,25 @@ impl Schedule {
         t_spawn: std::time::Instant,
         t_route: std::time::Duration,
     ) -> Placed {
-        let Placing { trip_name, stations, departure, leave, steps, station_steps, slots, leg, frac, at, start, end, section, start_index, mut s, mut stops, served } = p;
+        let Placing {
+            trip_name,
+            stations,
+            departure,
+            leave,
+            steps,
+            station_steps,
+            slots,
+            leg,
+            frac,
+            at,
+            start,
+            end,
+            section,
+            start_index,
+            mut s,
+            mut stops,
+            served,
+        } = p;
         let Some(choice) = self.sim.choose(i, &*world.data()) else {
             log::warn!(
                 "trip {trip_name}: no vehicles for AI group '{}'",
@@ -107,9 +198,16 @@ impl Schedule {
             log::debug!("trip {trip_name}: its vehicle is being read ahead");
             return Placed::Busy;
         }
-        let Choice { ty, number, hof, scheme, train } = choice;
+        let Choice {
+            ty,
+            number,
+            hof,
+            scheme,
+            train,
+        } = choice;
         self.next_number += 1;
-        let rail = traffic.net.lanes[section[start_index]].kind == omsi_sim::traffic::LaneKind::Rail;
+        let rail =
+            traffic.net.lanes[section[start_index]].kind == omsi_sim::traffic::LaneKind::Rail;
         // every further car of the train with the cars of its unit, as Omsi.exe creates
         // each car of a `.zug` (the first has its own with `create_car`): the ones before it
         // (towards the front of the train), the car, the ones behind it
@@ -125,18 +223,26 @@ impl Schedule {
             rest
         });
         // a trip that runs the train turned round (`[trainreverse]`): its last car leads
-        let turned: Option<Vec<(Arc<VehicleType>, bool)>> = (self.sim.trip_of(i).train_reverse
-            && rail)
-            .then(|| {
+        let turned: Option<Vec<(Arc<VehicleType>, bool)>> =
+            (self.sim.trip_of(i).train_reverse && rail).then(|| {
                 let mut all = vec![(ty.clone(), false)];
                 all.extend(traffic.trailer_chain(&ty));
                 all.extend(rest.clone().unwrap_or_default());
                 all.into_iter().rev().map(|(t, r)| (t, !r)).collect()
             });
         // where the one that leads comes to rest at a station
-        let lead_ty = turned.as_ref().map(|t| t[0].0.clone()).unwrap_or_else(|| ty.clone());
+        let lead_ty = turned
+            .as_ref()
+            .map(|t| t[0].0.clone())
+            .unwrap_or_else(|| ty.clone());
         place_stops(&traffic.net, &section, 0, &mut stops, &lead_ty, rail);
-        log::debug!("spawn trip {trip_name}: departure {:.2} min, now {:.2} min, leg {leg} at {:.0} %, step {at} of {}, start {s:.0} m into its lane", departure / 60.0, day_time / 60.0, frac * 100.0, steps.len());
+        log::debug!(
+            "spawn trip {trip_name}: departure {:.2} min, now {:.2} min, leg {leg} at {:.0} %, step {at} of {}, start {s:.0} m into its lane",
+            departure / 60.0,
+            day_time / 60.0,
+            frac * 100.0,
+            steps.len()
+        );
         // the bus starts on its step's lane; the stops behind it are dropped
         let mut start_index = start_index;
         while start_index + 1 < section.len()
@@ -180,21 +286,16 @@ impl Schedule {
         }
         // A bus on its layover waits at the stand only when no other bus stands there;
         // otherwise it tries again in a while, and comes at its departure time at the latest.
-        // (A stand shared by four lines had five buses queueing in the road for a quarter of
-        // an hour, and every bus serving the stop and every car behind them waiting as
-        // well.) Only a bus standing at the stand counts - on the stand's own lanes, at a
-        // standstill - not one driving past or one on the other side of the road: with
-        // those counted a busy terminus never had its buses before they left (#2593).
-        let near_lanes = &section[start_index.saturating_sub(1)..(start_index + 3).min(section.len())];
-        if departure > day_time + 30.0
-            && traffic.cars.iter().any(|c| {
-                c.is_bus()
-                    && !c.gone
-                    && c.state.speed.abs() < STAND_STILL
-                    && near_lanes.contains(&c.state.lane)
-                    && (c.vehicle.position - at_pos).length() < STAND_REACH
-            })
-        {
+        // Only a bus standing at the stand counts - on the stand's own lanes, at a
+        // standstill, for the same stop - not one driving past, one on the other side of the
+        // road or one of another line at its own stop nearby (`stand_taken`: #2593, #3484).
+        let first_stop = stops
+            .iter()
+            .find(|st| st.0 > start_index || (st.0 == start_index && st.1 > s))
+            .map(|st| st.4);
+        let near_lanes =
+            &section[start_index.saturating_sub(1)..(start_index + 3).min(section.len())];
+        if departure > day_time + 30.0 && traffic.stand_taken(near_lanes, at_pos, first_stop) {
             log::debug!("trip {trip_name}: a bus stands at its stand, it tries again in a while");
             self.sim.stand_taken(i, day_time);
             return Placed::Drop;
@@ -206,8 +307,12 @@ impl Schedule {
         // the player watched never had its buses, every one of them kept back until the
         // player had driven a stop or two away, while in OMSI 2 they stand there and leave on
         // time (#2235)
-        let due_at_start = leg == 0 && frac < 0.01 && (-30.0..=60.0).contains(&(departure - day_time));
-        if !(self.sim.queued_at_startup(i) && traffic.loading_phase()) && !due_at_start && !traffic.may_appear(world, at_pos) {
+        let due_at_start =
+            leg == 0 && frac < 0.01 && (-30.0..=60.0).contains(&(departure - day_time));
+        if !(self.sim.queued_at_startup(i) && traffic.loading_phase())
+            && !due_at_start
+            && !traffic.may_appear(world, at_pos)
+        {
             log::debug!("trip {trip_name}: the bus would appear in view");
             return Placed::Busy;
         }
@@ -244,9 +349,36 @@ impl Schedule {
             traffic.attach_cars(ci, rest);
         }
         if train.is_some() {
-            log::info!("train: {}", std::iter::once(traffic.cars[ci].vehicle.ty.def.path.file_stem().unwrap_or_default().to_string_lossy().to_string()).chain(traffic.cars[ci].vehicle.trailers.iter().map(|t| format!("{}{}", t.ty.def.path.file_stem().unwrap_or_default().to_string_lossy(), if t.reversed { " (turned)" } else { "" }))).collect::<Vec<_>>().join(" + "));
+            log::info!(
+                "train: {}",
+                std::iter::once(
+                    traffic.cars[ci]
+                        .vehicle
+                        .ty
+                        .def
+                        .path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string()
+                )
+                .chain(traffic.cars[ci].vehicle.trailers.iter().map(|t| {
+                    format!(
+                        "{}{}",
+                        t.ty.def
+                            .path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
+                        if t.reversed { " (turned)" } else { "" }
+                    )
+                }))
+                .collect::<Vec<_>>()
+                .join(" + ")
+            );
             traffic.cars[ci].state.max_speed_kmh = 90.0;
-            traffic.cars[ci].state.length = 20.0 * (1 + traffic.cars[ci].vehicle.trailers.len()) as f32;
+            traffic.cars[ci].state.length =
+                20.0 * (1 + traffic.cars[ci].vehicle.trailers.len()) as f32;
         }
         let names = self.sim.trip_stop_names(self.sim.trip_index(i));
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -257,7 +389,10 @@ impl Schedule {
         // may lie on a part of the track that is not loaded): it waits there for its departure
         if let Some(b) = car.bus.as_mut() {
             b.layover = departure > day_time
-                && b.stops.front().map(|st| st.ri == 0 && (st.s - s).abs() < 2.0).unwrap_or(false);
+                && b.stops
+                    .front()
+                    .map(|st| st.ri == 0 && (st.s - s).abs() < 2.0)
+                    .unwrap_or(false);
             b.put_out = b.layover;
             b.route_open = end < slots.len();
             b.terminus = terminus.clone();
@@ -271,9 +406,31 @@ impl Schedule {
             car.vehicle.state.str_vars[i as usize] = line.clone();
         }
         set_ai_destination(&mut car.vehicle, hof.as_deref(), &line, &terminus, &names);
-        log::info!("scheduled bus: line {line} tour {tour} trip {trip_name} {} #{:?} at {:.1} min, {} stops, at ({:.1}, {:.1}) heading {:.0}{}", ty.def.type_name, number.as_ref().map(|n| format!("{} plate {:?} paint {:?}", n.0, n.1, scheme.and_then(|i| ty.paint_schemes.get(i)).map(|p| p.name.as_str()))), day_time / 60.0, car.bus.as_ref().map(|b| b.stops.len()).unwrap_or(0), car.vehicle.position.x, car.vehicle.position.y, car.vehicle.heading, if end < slots.len() { format!(", route {} of {} steps so far", end - start, steps.len()) } else { String::new() });
+        log::info!(
+            "scheduled bus: line {line} tour {tour} trip {trip_name} {} #{:?} at {:.1} min, {} stops, at ({:.1}, {:.1}) heading {:.0}{}",
+            ty.def.type_name,
+            number.as_ref().map(|n| format!(
+                "{} plate {:?} paint {:?}",
+                n.0,
+                n.1,
+                scheme
+                    .and_then(|i| ty.paint_schemes.get(i))
+                    .map(|p| p.name.as_str())
+            )),
+            day_time / 60.0,
+            car.bus.as_ref().map(|b| b.stops.len()).unwrap_or(0),
+            car.vehicle.position.x,
+            car.vehicle.position.y,
+            car.vehicle.heading,
+            if end < slots.len() {
+                format!(", route {} of {} steps so far", end - start, steps.len())
+            } else {
+                String::new()
+            }
+        );
         if end < slots.len() {
-            self.sim.carry_later(car.id, steps, end, &stations, &leave, served, station_steps);
+            self.sim
+                .carry_later(car.id, steps, end, &stations, &leave, served, station_steps);
         }
         if profile {
             log::info!(

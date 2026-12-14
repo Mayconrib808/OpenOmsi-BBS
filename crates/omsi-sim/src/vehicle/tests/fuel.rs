@@ -10,14 +10,29 @@ fn bus(pump: bool) -> VehicleInstance {
 }
 
 fn bus_with_frame(pump: bool, frame: &str) -> VehicleInstance {
+    let trigger = if pump {
+        "{trigger:veh_tank}\n(L.L.engine_tank_content) 3 (L.S.Timegap) * + 250 min (S.L.engine_tank_content)\n{end}\n"
+    } else {
+        ""
+    };
+    bus_with(
+        &format!("{{init}}\n37.5 (S.L.engine_tank_content)\n{{end}}\n{trigger}\n{{frame}}\n{frame}\n{{end}}\n"),
+        "engine_tank_content\nengine_fuel_used\nengine_consumption_h\ntank_percent\n",
+    )
+}
+
+fn bus_with(script_text: &str, varlist: &str) -> VehicleInstance {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("omsi_fuel_{}_{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!(
+        "omsi_fuel_{}_{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("engine.osc");
-    let trigger = if pump { "{trigger:veh_tank}\n(L.L.engine_tank_content) 3 (L.S.Timegap) * + 250 min (S.L.engine_tank_content)\n{end}\n" } else { "" };
-    std::fs::write(&script, format!("{{init}}\n37.5 (S.L.engine_tank_content)\n{{end}}\n{trigger}\n{{frame}}\n{frame}\n{{end}}\n")).unwrap();
+    std::fs::write(&script, script_text).unwrap();
     let vars = dir.join("vars.txt");
-    std::fs::write(&vars, "engine_tank_content\nengine_fuel_used\nengine_consumption_h\ntank_percent\n").unwrap();
+    std::fs::write(&vars, varlist).unwrap();
     let constants = dir.join("constants.txt");
     std::fs::write(&constants, "[const]\nengine_tank_capacity\n250\n").unwrap();
     let program = omsi_script::compile(&omsi_script::CompileInput { scripts: vec![script], varlists: vec![vars], constfiles: vec![constants], ..Default::default() });
@@ -52,6 +67,20 @@ fn the_pump_fills_the_tank_to_what_the_script_holds() {
     let gap = v.host.clock.timegap;
     assert_eq!(v.refuel(), Some(250.0));
     assert_eq!(v.host.clock.timegap, gap);
+}
+
+/// An electric bus: its diesel tank (heating) is full from the start, and its pump charges
+/// the battery 1 % a second. A full tank charges the battery too (#3784).
+#[test]
+fn the_pump_charges_a_battery_behind_a_full_tank() {
+    let mut v = bus_with(
+        "{init}\n250 (S.L.engine_tank_content)\n20 (S.L.batt_charge)\n{end}\n\
+         {trigger:veh_tank}\n(L.L.engine_tank_content) 3 (L.S.Timegap) * + 250 min (S.L.engine_tank_content)\n\
+         (L.L.batt_charge) 1 (L.S.Timegap) * + 100 min (S.L.batt_charge)\n{end}\n",
+        "engine_tank_content\nbatt_charge\n",
+    );
+    assert_eq!(v.refuel(), Some(250.0));
+    assert_eq!(v.var("batt_charge"), Some(100.0));
 }
 
 #[test]
@@ -100,8 +129,15 @@ fn driving_still_consumes_fuel_and_external_assignments_remain_authoritative() {
 fn a_paint_scheme_name_with_a_leading_space_is_found() {
     let dir = std::env::temp_dir().join(format!("omsi_cti_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.cti"), "[item]\n White | Tector 7 | Manual\nbody\nx.png\n").unwrap();
+    std::fs::write(
+        dir.join("a.cti"),
+        "[item]\n White | Tector 7 | Manual\nbody\nx.png\n",
+    )
+    .unwrap();
     let schemes = crate::vehicle::types::load_paint_schemes(&dir);
-    assert_eq!(schemes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["White | Tector 7 | Manual"]);
+    assert_eq!(
+        schemes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["White | Tector 7 | Manual"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

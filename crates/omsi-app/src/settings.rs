@@ -6,9 +6,11 @@ use std::path::PathBuf;
 
 /// Version of the settings file (`version=`); files without it are version 1.
 #[cfg(test)]
-pub const SETTINGS_VERSION: u32 = 4;
+#[rustfmt::skip]
+pub const SETTINGS_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
+#[rustfmt::skip]
 pub struct Settings {
     pub optional_features: omsi_cfg::optional_features::OptionalFeatures,
     /// Samples per pixel: 1, 2, 4 or 8.
@@ -41,6 +43,7 @@ pub struct Settings {
     /// ticket key or the printer); `walk` - they just walk into the saloon (a flat-fare
     /// or ticket-machine service).
     pub boarding: String,
+    pub rear_door_boarding: bool,
     /// The chance (0..1) a boarding passenger stands although a seat is free
     /// (`standing_chance`, in percent in the file).
     pub standing_chance: f32,
@@ -54,6 +57,12 @@ pub struct Settings {
     pub ticket_chance_enabled: bool,
     pub ticket_chance_percent: f32,
     pub passenger_hailing: bool,
+    /// Passengers add their weight to the bus's physics (#4014; see settings/passenger_mass.rs).
+    pub passenger_mass: bool,
+    pub passenger_weight_kg: f32,
+    pub passenger_weight_fixed: bool,
+    pub passenger_weight_spread: f32,
+    /// Independent opt-in full-bus visual reaction; off by default.
     pub passenger_full_bus_reaction: bool,
     pub passenger_connections: bool,
     pub passenger_hailing_maps: String,
@@ -66,13 +75,46 @@ pub struct Settings {
     pub character_models: String,
     /// Procedural detail (fractal) texturing of the ground and large walls when close.
     pub detail_textures: bool,
+    /// Enhanced: fine relief read from a ground texture that has no normal map beside it.
+    pub ground_bump: bool,
     /// Passengers pay the exact fare (no change to give at the cash desk).
     pub exact_fare: bool,
     pub pax_bad_driving: bool,
+    /// Which doors the passengers may get in through (#3124): `as_bus` (as the vehicle
+    /// says), `first` (the front door only), `first_two`, or `last` (the rear door only).
+    pub pax_entry_doors: String,
+    /// The IBIS's stop follows the duty's as the bus serves them (#2267): off, the driver
+    /// presses the IBIS's "next stop" key as in OMSI; only where the game types the IBIS.
+    pub ibis_auto_stop: bool,
+    /// The fare is paid without a ticket (#2742): the passenger pays, gets the change and
+    /// goes on, instead of waiting at the desk for a ticket.
+    pub pax_no_ticket: bool,
+    /// How late the player's bus may be before boarding passengers complain about it
+    /// (#2718), in minutes: OMSI's five unless this says otherwise. Zero turns it off.
+    pub pax_late_tolerance_min: f32,
+    /// Whether the stops of the map fill in free drive (#2712): `auto` (the default) - yes,
+    /// while the player has no duty; `on` - always; `off` - only where a trip is due.
+    pub pax_free_drive: String,
+    /// The stop's passengers walk to the bus only once it stands still with a door open (#2757)
+    /// or, with `pax_board_at_standstill`, once it stands still (#4331); off, as OMSI had it.
+    pub pax_board_when_stopped: bool, pub pax_board_at_standstill: bool,
+    /// Read a stop's `pass_enter_min/max` as the map writes them (0.7 stays 0.7, #3154).
+    pub pax_stop_numbers_exact: bool,
     /// At each stop of a depot file that keeps two recordings per stop, the game presses the
     /// IBIS's "next stop" key so that the arrival recording is heard as well (see
     /// `auto_announce`).
     pub auto_announce: bool,
+    /// The arrival recording is pressed at the stop (the `auto_announce` switch's first box).
+    pub announce_arrival: bool,
+    /// The "next stop is …" recording, as the scripts themselves play it on leaving a stop:
+    /// off leaves a script that does not step its counter to its silence (#4033).
+    pub announce_departure: bool,
+    /// The "next stop is …" recording is also played on the way in, `announce_approach_m`
+    /// metres before the stop: the cities that announce on approach rather than on leaving.
+    pub announce_approach: bool,
+    /// How far before the stop the approach announcement plays (m); two stops closer
+    /// together than twice that announce halfway between them.
+    pub announce_approach_m: f32,
     /// Enhanced graphics: the physically based renderer (its own lighting, sky, exposure).
     pub enhanced: bool,
     /// The graphics: `vanilla` (as OMSI 2 draws it: no sun shadows, no ambient occlusion,
@@ -93,12 +135,21 @@ pub struct Settings {
     pub triple: omsi_render::TripleScreen,
     pub triple_span: bool,
     pub triple_hud_center: bool,
+    /// Keep the 2D interface inside a centred 16:9 area on a wide desktop window. Off (the
+    /// default) anchors it to the window edges at any aspect, as OMSI 2 does; phones never
+    /// narrow their touch controls.
+    pub hud_safe_area: bool,
     pub fullscreen: bool,
+    /// macOS: the fullscreen 3D picture's size (`fullscreen_resolution=WxH`), scaled to the
+    /// screen; the display's resolution stays put. None: the window size's, as elsewhere.
+    pub fullscreen_resolution: Option<(u32, u32)>,
     pub vsync: bool,
     /// Master volume 0..1.
     pub volume: f32,
     /// Control preset: "simple", "wasd", "arrows" or "omsi".
     pub drive_keys: String,
+    /// Overrides of the app's built-in shortcuts, as `id=chord;id=off` (#930).
+    pub shortcuts: omsi_input::shortcuts::Bindings,
     /// Mobile screen-door controls: standard physical grouping or direct OMSI script triggers.
     pub touch_door_mode: String,
     /// The screen pedals' length against their standard one (0.8 .. 1.6, #1458): a longer
@@ -107,6 +158,10 @@ pub struct Settings {
     /// The share at the foot of a screen pedal where a resting finger presses nothing
     /// (0 .. 0.4): a thumb laid on the pedal is not yet a brake.
     pub touch_pedal_deadzone: f32,
+    /// The vehicle's touch HUD beside the walking controls in On-Foot mode (Android only, off by default).
+    pub touch_on_foot_hud: bool,
+    pub touch_camera_mode: String,
+    pub touch_camera_return: bool,
     /// Anti-aliasing of the enhanced picture after tone mapping: `fxaa` (default) or `off`.
     pub post_aa: String,
     /// OMSI's maintenance condition (`[wear_lifespan]`): 0 infinite (no wear), 1 very bad,
@@ -118,6 +173,9 @@ pub struct Settings {
     /// `ai_reaction`: the AI drivers' reaction time as a factor of the default (percent in the
     /// file, 25 to 200; below 100 a queue pulls away closer together).
     pub ai_reaction: f32,
+    /// `ai_honk_factor`: how patient AI drivers are before they honk at a vehicle that just
+    /// stands in front of them (percent in the file, 25 to 400; below 100 they honk sooner).
+    pub ai_honk_factor: f32,
     /// `[AIMaxCountScheduled]`: timetable vehicles on the road at once (0 = no limit).
     pub ai_max_scheduled: u32,
     /// `[AIMaxCountParked]`: parked cars placed in the loaded tiles (0 = every space, -1 =
@@ -127,6 +185,11 @@ pub struct Settings {
     /// no more (0x709274, "Create Humans") - everybody waiting, walking and riding comes out
     /// of them, and at most half walk the pavements (0x62463c).
     pub ai_max_humans: u32,
+    /// The parked buses of a server drawn at most, the nearest (`omsi_net::parked`): each
+    /// costs what another player's bus does, and the server's owner chose their number.
+    /// -1 (the default): as many as the machine's textures have room for
+    /// (`on_foot::parked_drawn`). Other players' buses are never among them.
+    pub parked_buses_drawn: i32,
     /// An early timetable bus waits for its departure only at the stops the timetable times
     /// itself (#1773); off (the default) it waits at every stop it serves, as in OMSI.
     pub ai_wait_timed_stops_only: bool,
@@ -136,15 +199,19 @@ pub struct Settings {
     pub collision_objects: bool,
     /// `[no_collision_pedastrians]` off: people are knocked down.
     pub collision_pedestrians: bool,
-    /// Realistic road physics (opt-in): slip-angle tyres, grip and roughness by surface, wind
-    /// (see `omsi_sim::rigid::realism`). Off, road vehicles drive by OMSI 2's model.
-    pub realistic_road_physics: bool,
+    /// Realistic damage (on by default): dents, scratches, broken glass, an engine that runs
+    /// worse and smokes once hit (see `omsi_sim::vehicle::damage`). Off, vehicles take no
+    /// damage, as in OMSI 2.
+    pub realistic_damage: bool,
     /// `[driverview_moving]`: the driver's head moves with the bus (braking, bends, bumps).
     pub head_movement: bool,
     /// The interior camera glides between viewpoints (OMSI's `[driverview_smooth]`).
     pub driverview_smooth: bool,
     /// The driver's hands on the wheel in the cab view (the rest of the figure left out).
     pub hands_in_cab: bool,
+    /// The driver sits back on the seat with his hands off the wheel, as in OMSI 2, instead of
+    /// leaning forward to hold it.
+    pub driver_like_omsi: bool,
     /// OMSI's `[altView]` (options.cfg): the right mouse button turns the view and
     /// Shift+right zooms. Off, the right button zooms and the middle one turns the view
     /// (TForm_main.Panel1MouseMove 0x82c5f8) - OMSI's default, but on here by default: a
@@ -157,18 +224,28 @@ pub struct Settings {
     pub zoom_hold_amount: f32,
     pub zoom_hold_latch: bool,
     pub flashlight_cursor: bool,
+    pub others_detail: bool,
+    /// The game draws the mouse cursor itself and the system's is left alone (#1247): moving
+    /// the hardware cursor under Windows stops G-SYNC when there is no MPO plane for it.
+    pub software_cursor: bool,
     /// The 3D picture drawn at this fraction of the window's size and scaled up (0.5..1),
     /// 0 = automatic (full size unless the window has more pixels than a 2560x1080 screen,
     /// as a Retina window does). The HUD is always drawn at full size.
     pub render_scale: f32,
     /// Upscaling method for the main game picture: default or experimental fsr1.
     pub upscaler: String,
-    /// How much DLSS or AMD FSR 3 scale up (`temporal::TemporalQuality`).
+    /// How much DLSS, AMD FSR 3 or Apple MetalFX scale up (`temporal::TemporalQuality`).
     pub upscale_quality: String,
+    /// Frame generation (`omsi_cfg::upscaler_files::frame_generation_word`): on Windows (DirectX
+    /// 12) `fsr3` with DLSS or FSR 3 on, `dlss2x` to `dlss4x` with DLSS on; on a Mac `metalfx`
+    /// with Apple MetalFX upscaling on; else `off`.
+    pub frame_generation: String,
     /// FSR1 internal resolution preset, or custom to use render_scale.
     pub fsr_quality: String,
     /// FidelityFX RCAS sharpening strength (0 .. 1).
     pub fsr_sharpness: f32,
+    /// How much DLSS's picture is sharpened after it (0 .. 1; 0.25, as before the setting).
+    pub dlss_sharpness: f32,
     /// Language of the texts the game shows about the cockpit: `ENG` (default), `DEU` or
     /// `FRA` - OMSI's own language file codes.
     pub language: String,
@@ -176,6 +253,7 @@ pub struct Settings {
     pub pax_voices: String,
     /// The units of the game's own texts: `metric`, `uk` or `us` (see `units`).
     pub units: String,
+    pub time_format: String,
     /// OMSI 2's route arrows over the road (as well as or instead of the navigator).
     pub nav_dynamic_arrows: bool,
     /// Route arrows placed by the map author.
@@ -260,6 +338,9 @@ pub struct Settings {
     pub notes_script: bool,
     pub notes_trip: bool,
     pub notes_tickets: bool,
+    /// Keep the ticket and change note in a panel on the right, for head tracking (TrackIR):
+    /// maps that have the ticket machine there can be watched without turning away.
+    pub notes_tickets_right: bool,
     /// The information bar along the top (Shift+Y, the menu, the touch panel's button): as
     /// it was left, not switched on again every session (#1164).
     pub info_bar: bool,
@@ -287,6 +368,9 @@ pub struct Settings {
     /// reflections traced with hardware ray queries where the card has them (what Enhanced+ was;
     /// a file that says `graphics=enhanced_plus` is read as `enhanced` with this on).
     pub ray_tracing_on: bool,
+    /// Experimental, with Real-Time Ray Tracing: ray-traced global illumination - the light
+    /// the surfaces round a point send back to it (off by default; see `RenderOptions::rt_gi`).
+    pub rt_gi: bool,
     /// Enhanced: which lights cast shadows - `off`, `street` (the street lamps and the vehicles'
     /// headlamps) or `all` (the spots along their own axis, the lamps that shine every way in
     /// cube maps; see `RenderOptions::light_shadows`).
@@ -295,6 +379,9 @@ pub struct Settings {
     pub cloud_shadows: bool,
     /// Enhanced: the glare round bright lights and the lamps' halo in the night air.
     pub light_glow: bool,
+    /// Enhanced: fog you can see the light in - the sun's shafts, drifting banks of mist, the
+    /// clouds' shadows in the air (on by default).
+    pub volumetric_fog: bool,
     /// How much the rain costs to draw: `high` (the default: the drops on the glass painted
     /// 30 times a second, every vehicle's spray, the full curtain of falling streaks),
     /// `medium` (the glass 15 times a second, the player's spray only, half the streaks) or
@@ -306,18 +393,31 @@ pub struct Settings {
     pub puddles: String,
     /// Windy trees: the trees' foliage bends and sways in the weather's wind and its gusts
     /// (above the trunk only; with no wind nothing moves).
-    pub windy_trees: bool,
+    pub windy_trees: bool, pub stars_twinkle: bool,
+    /// Lights in the houses in a downpour: by day in a heavy rain some of the windows round
+    /// the street are lit, as people switch the light on when it gets that dark.
+    pub rain_lights: bool,
+    /// Frost on the player's bus's panes in freezing weather, on the same glass as the rain
+    /// drops; a warm cabin and the defroster clear it.
+    pub window_frost: bool,
+    pub detailed_trees: bool,
     /// Built-up snow: while it snows, snow builds up on the roads and the vehicles' roofs,
     /// with ruts and tyre tracks, and thaws again (omsi_scene::road_snow); off, the weather's
     /// on/off snow on road as in OMSI 2. A set `OMSI_ROAD_SNOW` overrides it.
     pub road_snow: bool,
-    /// How many people wait and ride, against the map's own numbers (OMSI's `AIPassFactor`,
-    /// 1 = 100 %).
+    /// The vehicles gather road dirt where it lands (#1386,
+    /// omsi_scene::road_dirt), in place of their own dirt overlays; off, those overlays as in
+    /// OMSI 2. On by default.
+    pub procedural_dirt: bool,
+    /// How many people wait and ride against the map's numbers (OMSI's `AIPassFactor`, 1 = 100 %).
     pub pax_density: f32,
-    /// Volume of the AI vehicles and of the scenery's sounds (OMSI's `sound_ai`,
-    /// `sound_scenery`), 0..1.
+    /// Volume of the AI vehicles and the scenery's sounds (OMSI's `sound_ai`, `sound_scenery`), 0..1.
     pub vol_ai: f32,
     pub vol_scenery: f32,
+    /// Volumes 0..1: traction motor (`vol_traction`, #3336), announcements (`vol_announce`,
+    /// #4402), own bus and bus radio (#4039).
+    pub vol_traction: f32, pub vol_announce: f32,
+    pub vol_own_bus: f32, pub vol_radio: f32,
     /// openOMSI's ambience from recordings (the place, the weather, the creatures, the town's
     /// life and the map's objects - see `soundscape`), and its volume 0..1.
     pub ambient: bool,
@@ -343,9 +443,16 @@ pub struct Settings {
     pub mirror_hud: u8,
     /// The mirror panels (Ctrl+M) drawn every frame, as ETS2 draws its screen mirrors, rather than
     /// in turn with the other mirrors within `mirror_refresh`.
-    pub mirror_hud_every_frame: bool,
+    pub mirror_hud_every_frame: bool, pub mirror_hud_blinkers: bool,
     /// OMSI's `sound_doppler`: approaching sounds higher, receding ones lower.
     pub doppler: bool,
+    /// The sound goes to five speakers of a 5.1 system, each `[3d]` source to the ones it faces
+    /// (off: everything across two, as OMSI 2 does) - #2037.
+    pub audio_surround: bool,
+    /// OMSI's `[sound_maxcount]`: how many sound entries the sound packs nearest the camera
+    /// may have before the farther ones fall silent (see `omsi_audio::packs`); 200 as in
+    /// the options.cfg OMSI comes with.
+    pub sound_maxcount: i32,
     /// How fast the clock runs (1 real time .. 30); in LAN play the host's decides.
     pub time_speed: f64,
     /// The game's date and time follow this device's clock (the host's in LAN play); the
@@ -354,8 +461,15 @@ pub struct Settings {
     /// The weather follows the METAR report of the airport nearest the map (refreshed every
     /// few minutes); the weather cannot be changed while it is on.
     pub metar_sync: bool,
+    /// Use the selected METAR station's coordinates for the solar cycle in single player.
+    pub metar_sun_sync: bool,
     /// The airport (ICAO) whose report the METAR sync follows; empty: the one nearest the map.
     pub metar_station: String,
+    /// WebSocket feeds a plugin may open (#3098): up to 3 host names or wss:// addresses.
+    /// Empty entries are unset; merged with websocket-hosts.txt in the plugins folder.
+    pub ws_host_1: String,
+    pub ws_host_2: String,
+    pub ws_host_3: String,
     /// Texts the interface has no translation of are translated on this machine by a
     /// neural translation model (downloaded once, ~620 MB), for the languages OMSI has no
     /// language files of.
@@ -363,8 +477,13 @@ pub struct Settings {
     /// Which meshes cast sun shadows: "all" solid ones, or "omsi" - only those the models
     /// mark `[shadow]`, as OMSI 2's shadows do.
     pub shadow_casters: String,
+    /// How far smaller things cast shadows (#3053): `normal`, `far` or `farthest`.
+    pub shadow_distance: String,
     /// Dead zone round the centre of a set-up game controller's axes (0..0.3).
     pub ctrl_deadzone: f32,
+    /// The axes that have a dead zone of their own instead of it, `throttle=0.12;brake=0.08`
+    /// (#1344); those not named here take `ctrl_deadzone`.
+    pub ctrl_deadzone_axes: String,
     /// Use a gamepad's right stick for automatic camera movement.
     pub right_stick_look: bool,
     pub ctrl_background: bool,
@@ -387,7 +506,7 @@ pub struct Settings {
     /// With a wheel steering, Left/Right switch the interior cameras as without one (as in
     /// Omsi.exe, whose view_interiorcam keys, 0x706a3c, ask for no controller), instead of
     /// turning the head (a glance), #1345; on by default since #2164.
-    pub arrows_switch_cams: bool,
+    pub arrows_switch_cams: bool, pub arrow_look_stays: bool,
     /// Game controllers switched off, by name (`|` between them).
     pub ctrl_off: String,
     /// Keyboard steering at OMSI's steady pace (`KeyboardAxes::linear`).
@@ -410,8 +529,20 @@ pub struct Settings {
     /// worst shimmer); 1.3 (the default) leaves a matrix's dots a couple of pixels across
     /// when the panel is small; 4 is near the calm of the full chain.
     pub led_mips: f32,
+    /// Enhanced: strength of the glow around surfaces lit by a night map (0 .. 4, 0 = off).
+    /// The effect is drawn for the window's own view only: mirrors, photos, off-screen
+    /// pictures and headset eyes keep their original look.
+    pub nightmap_glow: f32,
     /// Enhanced graphics: how much brighter the night is shown, in exposure steps (0 .. 3).
     pub night_brightness: f32,
+    /// How bright the world's light is in every graphics mode, whatever the weather or the
+    /// map: a multiplier of the daylight and the ambient light (0 .. 1.5, 1 = original).
+    pub brightness: f32,
+    /// Driving motion blur: the world streaks away from the view centre with the player's
+    /// speed. Off by default; the HUD is always drawn sharp over it.
+    pub driving_motion_blur: bool,
+    /// How strong the driving motion blur is at full speed (0 .. 1).
+    pub driving_motion_blur_intensity: f32,
     /// Mouse steering: how far the wheel turns for the same hand movement (1 = OMSI's: the
     /// window's width is the full lock).
     pub mouse_sens: f32,
@@ -426,6 +557,8 @@ pub struct Settings {
     pub ff_enabled: bool,
     /// The constant trembling of the tarmac under the wheels (0 = none .. 4 = strong).
     pub ff_road_vib: f32,
+    /// Separate strength for wheel impacts and potholes (0 = none .. 4 = strong).
+    pub ff_impact_vib: f32,
     /// The engine's buzz in the wheel, whatever gear the bus is in (0 = none .. 4 =
     /// strong).
     pub ff_engine_vib: f32,
@@ -561,6 +694,7 @@ pub struct Settings {
     pub remote_cockpit_port: u16,
 }
 
+#[rustfmt::skip]
 impl Default for Settings {
     fn default() -> Self {
         // a phone's graphics chip and battery: 2x MSAA (cheap on a tiled GPU), no
@@ -571,18 +705,44 @@ impl Default for Settings {
 
 /// A dedicated server's AI limits (`server.cfg`'s `ai_unsched_factor`, `ai_max_scheduled`,
 /// `ai_max_parked`, `ai_max_humans`), as `settings.cfg` lines read after the machine's own.
+#[rustfmt::skip]
 pub(crate) static SERVER_AI_LIMITS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+fn bounded_float(value: &str, min: f32, max: f32, fallback: f32) -> f32 {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(min, max))
+        .unwrap_or(fallback)
+}
+
+/// The 16:9 area an opt-in `hud_safe_area` keeps. A wider window gives the 3D view more to show
+/// (its projection keeps the window's own aspect); without the option the HUD stays edge to
+/// edge, as OMSI 2 draws it.
+const HUD_ASPECT: f32 = 16.0 / 9.0;
+
+#[rustfmt::skip]
 impl Settings {
-    /// HUD coordinates occupy the centre panel by default; world picking always
-    /// keeps the full window's physical coordinates.
+    /// HUD coordinates occupy the centre panel with a triple screen, or the whole window
+    /// unless `hud_safe_area` asks for a centred 16:9 area on a desktop window. World picking
+    /// always keeps the full window's physical coordinates.
     pub fn hud_viewport(&self, size: (u32, u32)) -> [f32; 4] {
         if self.triple.enabled && self.triple_hud_center && !self.vr_requested() && size.0 >= 3 {
             // (the centre panel, as the renderer draws it)
             let w = omsi_render::panel_width(size.0);
             [w as f32, 0.0, w as f32, size.1 as f32]
-        } else {
+        } else if self.triple.enabled
+            || self.vr_requested()
+            || crate::platform::MOBILE
+            || !self.hud_safe_area
+        {
+            // (three panels, a headset and a phone place their own interface; never shrink
+            // theirs, and leave OMSI 2's edge-to-edge layout alone unless asked)
             [0.0, 0.0, size.0 as f32, size.1 as f32]
+        } else {
+            let w = (size.1 as f32 * HUD_ASPECT).floor().min(size.0 as f32);
+            [((size.0 as f32 - w) * 0.5).floor(), 0.0, w, size.1 as f32]
         }
     }
     pub fn is_light_theme(&self) -> bool {
@@ -593,10 +753,11 @@ impl Settings {
     }
     /// The defaults of a computer.
     fn desktop() -> Self {
-        Self { msaa: 4, anisotropy: 8, ssao: true, shadows: true, shadow_size: 2048, shadow_blobs: true, lamp_shadows: true, navigator: true, ui_opacity: 0.85, ui_theme: "dark".into(), notes: true, notes_driving: true, notes_script: true, notes_trip: true, notes_tickets: true, ui_scale: 1.0, pause_quick_actions: "default".into(), ui_theme_pack: String::new(), ui_scale_window: true, navigator_corner: "bottom-left".into(), boarding: "auto".into(), passenger_animation: "enhanced".into(), passenger_hailing: true, passenger_full_bus_reaction: true, pax_short_rides_stand: false, passenger_connections: true, passenger_transfer_percent: 20.0, units: "metric".into(), photo_mode: "simple".into(), character_models: "original".into(), standing_chance: 0.05, ambient: true, vol_ambient: 0.8, radio_fx: Default::default(), detail_textures: true, exact_fare: true, pax_bad_driving: true, auto_announce: false, enhanced: false, graphics: "vanilla_plus".into(), triple: Default::default(), triple_span: true, triple_hud_center: true, vr: false, vr_scale: 0.65, vr_head_smoothing_ms: 0.0, vr_mirror_rate: 16.0, vr_desktop_mirror: true, fullscreen: false, vsync: true, volume: 0.6, drive_keys: "simple".into(), touch_door_mode: "standard".into(), touch_pedal_length: 1.0, touch_pedal_deadzone: 0.15, post_aa: "fxaa".into(), render_scale: 0.0, upscaler: "default".into(), upscale_quality: "quality".into(), fsr_quality: "quality".into(), fsr_sharpness: 0.8, language: "ENG".into(), pax_voices: "all".into(), nav_dynamic_arrows: false, nav_map_arrows: false, nav_ai: true, nav_ai_cars: true, nav_surface: true, nav_light: false, nav_3d: true, nav_classic_2d: false, nav_widget: true, milezero: false, nav_size: 1.0, get_up: false, trip_summary: true, full_tank: true, sim_thread: false, texture_compression: true, gpu_texture_compression: true, video_memory: 0, auto_clutch: true, momentary_gears: false, auto_shift: false, min_obj_size: 0.013, max_obj_dist: -1.0, max_fps: 0, chat: true, chat_size: 1.0, tooltips: true, name_tags: true, show_fps: false, perf_overlay: "off".into(), clouds: true, cloud_quality: "high".into(), street_light: "off".into(), ray_tracing_on: false, light_shadows: "off".into(), cloud_shadows: false, light_glow: false, rain_quality: "high".into(), vehicle_smoke: "all".into(), puddles: "high".into(), windy_trees: true, road_snow: false, pax_density: 1.0, vol_ai: 1.0, vol_scenery: 1.0, mirror_size: 256, mirror_hud: 0, mirror_hud_every_frame: false, mirror_refresh: "full".into(), mirror_quality: "standard".into(), mirror_shadows: false, mirror_particles: false, doppler: true, driver: true, maintenance: 0, ai_unsched_factor: 1.0, ai_reaction: 1.0, ai_max_scheduled: 0, ai_max_parked: 0, ai_max_humans: 200, ai_wait_timed_stops_only: false, collision_vehicles: true, collision_objects: true, collision_pedestrians: true, realistic_road_physics: false, head_movement: true, driverview_smooth: true, hands_in_cab: false, alt_view: true, precision_zoom: false, zoom_hold_amount: 0.5, zoom_hold_latch: false, flashlight_cursor: false, time_speed: 1.0, time_sync: false, metar_sync: false, metar_station: String::new(), machine_translation: false, shadow_casters: "all".into(), ctrl_deadzone: 0.0, right_stick_look: true, ctrl_background: false, pad_steer_smooth: 120.0, pad_steer_linear: false, pad_steer_speed: 2.0, pad_deadzone: 0.08, pad_type: "auto".into(), pad_buttons: true, arrows_switch_cams: true, ctrl_off: String::new(), steering_linear: false, old_steering: false, red_steer_spd: false, reflections: 1.0, road_glare: 1.0, traffic_headlights: 1.0, led_glow: 6, led_mips: 1.3, night_brightness: 0.0, mouse_sens: 1.0, mouse_pedal_strength: 1.0, graphics_api: "auto".into(), ff_invert: false, ff_enabled: true, ff_road_vib: 1.0, ff_engine_vib: 1.0, ff_fade: 0.28, brake_hold: true, mouse_steering: false, mouse_right_off: false, mouse_smooth: true, mouse_hold: true, mouse_pedals: true, key_pedal_speed: 1.0, look_sens: 1.0, look_smoothing_ms: 0.0, blinker_cancel: true, wheel_range: 900.0, wheel_lock: 0.0, cab_wheel_rotation: 0, fov: 0.0, camera_collision: true, steer_look: false, steer_look_angle: 30.0, steer_look_response: 0.25, head_idle: 0.0, head_idle_pace: 1.0, pedal_throttle: 1.0, pedal_brake: 1.0, seat: [0.0; 3], seat_pitch_deg: 0.0, head_tracking: false, head_tracking_port: 4242, head_tracking_invert: String::new(), head_tracking_yaw_sens: 100.0, head_tracking_pitch_sens: 100.0, head_tracking_roll_sens: 100.0, head_tracking_x_sens: 100.0, head_tracking_y_sens: 100.0, head_tracking_z_sens: 100.0, head_tracking_invert_yaw: false, head_tracking_invert_pitch: false, head_tracking_invert_roll: false, head_tracking_invert_x: false, head_tracking_invert_y: false, head_tracking_invert_z: false, head_tracking_source: "auto".into(), tobii_edges: false, head_tracking_smoothing: 0.5, head_tracking_dead_zone: 0.1, discord_status: false, discord_app_id: String::new(), discord_show: Default::default(), voice_enabled: false, voice_mode: "ptt".into(), voice_mic_gain: 1.0, voice_threshold_db: -45.0, voice_input_device: String::new(), voice_volume: 1.0, voice_volume_nearby: 1.0, voice_volume_radio: 1.0, voice_range: 75.0, voice_talker_list: true, voice_all_off: false, info_bar: false, hud_sizes: [1.0; 3], remote_cockpit: false, remote_cockpit_port: 8642, optional_features: Default::default(), wheelchair_spawn_percent: 3.0, illegal_parking_frequency: 0.8, passenger_umbrellas: true, ticket_chance_enabled: false, ticket_chance_percent: -1.0, passenger_hailing_maps: omsi_launcher_lib::passenger_defaults::MAPS.into() }
+        Self { msaa: 2, anisotropy: 8, ssao: true, shadows: true, shadow_size: 2048, shadow_blobs: true, lamp_shadows: true, navigator: true, ui_opacity: 0.85, ui_theme: "dark".into(), notes: true, notes_driving: true, notes_script: true, notes_trip: true, notes_tickets: true, ui_scale: 1.0, pause_quick_actions: "default".into(), ui_theme_pack: String::new(), ui_scale_window: true, navigator_corner: "bottom-left".into(), boarding: "auto".into(), rear_door_boarding: false, passenger_animation: "original".into(), passenger_hailing: false, passenger_mass: true, passenger_weight_kg: passenger_mass::DEFAULT_WEIGHT_KG, passenger_weight_fixed: false, passenger_weight_spread: 0.0, passenger_full_bus_reaction: false, pax_short_rides_stand: false, passenger_connections: false, passenger_transfer_percent: 20.0, units: "metric".into(), time_format: "24h".into(), photo_mode: "simple".into(), character_models: "original".into(), standing_chance: 0.05, ambient: true, vol_ambient: 0.8, radio_fx: Default::default(), detail_textures: true, exact_fare: true, pax_bad_driving: true, pax_entry_doors: "as_bus".into(), ibis_auto_stop: false, pax_no_ticket: false, pax_late_tolerance_min: 5.0, pax_free_drive: "auto".into(), pax_board_when_stopped: false, pax_board_at_standstill: false, pax_stop_numbers_exact: false, auto_announce: false, announce_arrival: true, announce_departure: true, announce_approach: false, announce_approach_m: 120.0, enhanced: false, graphics: "vanilla_plus".into(), triple: Default::default(), triple_span: true, triple_hud_center: true, vr: false, vr_scale: 0.65, vr_head_smoothing_ms: 0.0, vr_mirror_rate: 16.0, vr_desktop_mirror: true, fullscreen: false, vsync: true, volume: 0.6, drive_keys: "simple".into(), touch_door_mode: "standard".into(), touch_camera_mode: "both".into(), touch_camera_return: true, touch_pedal_length: 1.0, touch_pedal_deadzone: 0.15, post_aa: "fxaa".into(), render_scale: 0.0, upscaler: "default".into(), upscale_quality: "quality".into(), frame_generation: "off".into(), fsr_quality: "quality".into(), fsr_sharpness: 0.8, dlss_sharpness: omsi_render::DLSS_SHARPEN, language: "ENG".into(), pax_voices: "all".into(), nav_dynamic_arrows: false, nav_map_arrows: false, nav_ai: true, nav_ai_cars: true, nav_surface: true, nav_light: false, nav_3d: true, nav_classic_2d: false, nav_widget: true, milezero: false, nav_size: 1.0, get_up: false, trip_summary: true, full_tank: true, sim_thread: false, texture_compression: true, gpu_texture_compression: true, video_memory: 0, auto_clutch: true, momentary_gears: false, auto_shift: false, min_obj_size: 0.013, max_obj_dist: -1.0, max_fps: 0, chat: true, chat_size: 1.0, tooltips: true, name_tags: true, show_fps: false, perf_overlay: "off".into(), clouds: true, cloud_quality: "high".into(), street_light: "off".into(), ray_tracing_on: false, rt_gi: false, light_shadows: "off".into(), cloud_shadows: false, light_glow: false, rain_quality: "high".into(), vehicle_smoke: "all".into(), puddles: "high".into(), rain_lights: true, volumetric_fog: true, windy_trees: true, stars_twinkle: true, detailed_trees: true, road_snow: false, procedural_dirt: true, pax_density: 1.0, vol_ai: 1.0, vol_scenery: 1.0, vol_traction: 1.0, vol_announce: 1.0, vol_own_bus: 1.0, vol_radio: 1.0, mirror_size: 256, mirror_hud: 0, mirror_hud_every_frame: false, mirror_hud_blinkers: false, mirror_refresh: "full".into(), mirror_quality: "standard".into(), mirror_shadows: false, mirror_particles: false, doppler: true, audio_surround: false, sound_maxcount: 200, driver: true, maintenance: 0, ai_unsched_factor: 1.0, ai_reaction: 1.0, ai_max_scheduled: 0, ai_max_parked: 0, ai_max_humans: 200, parked_buses_drawn: -1, ai_wait_timed_stops_only: false, collision_vehicles: true, collision_objects: true, collision_pedestrians: true, realistic_damage: true, head_movement: true, driverview_smooth: true, hands_in_cab: false, driver_like_omsi: false, alt_view: true, precision_zoom: false, zoom_hold_amount: 0.5, zoom_hold_latch: false, flashlight_cursor: false, others_detail: false, time_speed: 1.0, time_sync: false, metar_sync: false, metar_sun_sync: false, metar_station: String::new(), machine_translation: false, shadow_casters: "all".into(), shadow_distance: "normal".into(), ctrl_deadzone: 0.0, ctrl_deadzone_axes: String::new(), right_stick_look: true, ctrl_background: false, pad_steer_smooth: 120.0, pad_steer_linear: false, pad_steer_speed: 2.0, pad_deadzone: 0.08, pad_type: "auto".into(), pad_buttons: true, arrows_switch_cams: true, arrow_look_stays: false, ctrl_off: String::new(), steering_linear: false, old_steering: false, red_steer_spd: false, reflections: 1.0, road_glare: 1.0, traffic_headlights: 1.0, led_glow: 6, led_mips: 1.3, night_brightness: 0.0, brightness: 1.0, mouse_sens: 1.0, mouse_pedal_strength: 1.0, graphics_api: "auto".into(), ff_invert: false, ff_enabled: true, ff_road_vib: 1.0, ff_impact_vib: 1.0, ff_engine_vib: 1.0, ff_fade: 0.28, brake_hold: true, mouse_steering: false, mouse_right_off: false, mouse_smooth: true, mouse_hold: true, mouse_pedals: true, key_pedal_speed: 1.0, look_sens: 1.0, look_smoothing_ms: 0.0, blinker_cancel: true, wheel_range: 900.0, wheel_lock: 0.0, cab_wheel_rotation: 0, fov: 0.0, camera_collision: true, steer_look: false, steer_look_angle: 30.0, steer_look_response: 0.25, head_idle: 0.0, head_idle_pace: 1.0, pedal_throttle: 1.0, pedal_brake: 1.0, seat: [0.0; 3], seat_pitch_deg: 0.0, head_tracking: false, head_tracking_port: 4242, head_tracking_invert: String::new(), head_tracking_yaw_sens: 100.0, head_tracking_pitch_sens: 100.0, head_tracking_roll_sens: 100.0, head_tracking_x_sens: 100.0, head_tracking_y_sens: 100.0, head_tracking_z_sens: 100.0, head_tracking_invert_yaw: false, head_tracking_invert_pitch: false, head_tracking_invert_roll: false, head_tracking_invert_x: false, head_tracking_invert_y: false, head_tracking_invert_z: false, head_tracking_source: "auto".into(), tobii_edges: false, head_tracking_smoothing: 0.5, head_tracking_dead_zone: 0.1, discord_status: false, discord_app_id: String::new(), discord_show: Default::default(), voice_enabled: false, voice_mode: "ptt".into(), voice_mic_gain: 1.0, voice_threshold_db: -45.0, voice_input_device: String::new(), voice_volume: 1.0, voice_volume_nearby: 1.0, voice_volume_radio: 1.0, voice_range: 75.0, voice_talker_list: true, voice_all_off: false, info_bar: false, hud_sizes: [1.0; 3], remote_cockpit: false, remote_cockpit_port: 8642, software_cursor: false, driving_motion_blur: false, driving_motion_blur_intensity: 0.5, ws_host_1: String::new(), ws_host_2: String::new(), ws_host_3: String::new(), shortcuts: Default::default(), ground_bump: false, nightmap_glow: 0.0, hud_safe_area: false, window_frost: false, ai_honk_factor: 1.0, notes_tickets_right: false, fullscreen_resolution: None, touch_on_foot_hud: false , optional_features: Default::default(), wheelchair_spawn_percent: 3.0, illegal_parking_frequency: 0.8, passenger_umbrellas: true, ticket_chance_enabled: false, ticket_chance_percent: -1.0, passenger_hailing_maps: omsi_launcher_lib::passenger_defaults::MAPS.into() }
     }
 }
 
+#[rustfmt::skip]
 impl Settings {
     pub fn perf_overlay_on(&self) -> bool {
         self.perf_overlay != "off"
@@ -609,8 +770,7 @@ impl Settings {
 
     /// `~/.openomsi/settings.cfg` (or `%USERPROFILE%` on Windows).
     pub fn path() -> Option<PathBuf> {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-        Some(PathBuf::from(home).join(".openomsi").join("settings.cfg"))
+        Some(omsi_cfg::folders::user_dir()?.join("settings.cfg"))
     }
 
     /// The window's size in pixels the settings ask for (`resolution=WxH`, #904); None:
@@ -663,6 +823,7 @@ impl Settings {
             "zoom_hold_latch" => self.zoom_hold_latch = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
             "zoom_hold_amount" => self.zoom_hold_amount = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.15, 1.0)).unwrap_or(self.zoom_hold_amount),
             "flashlight_cursor" => self.flashlight_cursor = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
+            "others_detail" => self.others_detail = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
             _ => {
                 let x = omsi_launcher_lib::head_tracking_value(k, v.parse::<f64>().ok()) as f32;
                 if k == "head_tracking_smoothing" { self.head_tracking_smoothing = x } else { self.head_tracking_dead_zone = x }
@@ -685,22 +846,45 @@ impl Settings {
             _ => {}
         }
     }
-    /// The settings a `settings.cfg` text describes (anything missing keeps its default).
     /// The upscaler's lines of settings.cfg (`from_text`): unknown values fall back to the
     /// standard upscaler, the Quality preset and 80 % sharpening.
     fn read_upscaler(&mut self, k: &str, v: &str) {
         match k {
             "upscaler" => self.upscaler = omsi_launcher_lib::upscaler_word(v).into(),
             "upscale_quality" => self.upscale_quality = omsi_render::TemporalQuality::parse(v).as_str().into(),
+            "frame_generation" => self.frame_generation = omsi_cfg::upscaler_files::frame_generation_word(v).into(),
             "fsr_quality" => self.fsr_quality = match v.to_ascii_lowercase().as_str() {
                 "ultra" => "ultra", "balanced" => "balanced", "performance" => "performance",
                 "custom" => "custom", "auto" => "auto", _ => "quality",
             }.into(),
+            "dlss_sharpness" => self.dlss_sharpness = v.parse::<f32>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 1.0)).unwrap_or(omsi_render::DLSS_SHARPEN),
             _ => self.fsr_sharpness = v.parse::<f32>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 1.0)).unwrap_or(0.8),
         }
     }
 
+    /// The lit LEDs' glow and mipmaps, the nightmap glow, the world's and the night's
+    /// brightness and the graphics interface (`from_text`): an unreadable number keeps the
+    /// default.
+    fn read_graphics(&mut self, k: &str, v: &str) {
+        let v = v.trim();
+        match k {
+            "led_glow" => self.led_glow = v.parse::<i32>().map(|x| x.clamp(0, 15) as u8).unwrap_or(self.led_glow),
+            "nightmap_glow" => self.nightmap_glow = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(self.nightmap_glow),
+            "night_brightness" => self.night_brightness = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 3.0)).unwrap_or(self.night_brightness),
+            "brightness" => self.brightness = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 2.0)).unwrap_or(self.brightness),
+            "driving_motion_blur" => self.driving_motion_blur = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
+            "driving_motion_blur_intensity" => self.driving_motion_blur_intensity = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0)).unwrap_or(self.driving_motion_blur_intensity),
+            "led_mips" => self.led_mips = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(self.led_mips),
+            "graphics_api" => self.graphics_api = v.to_ascii_lowercase(),
+            _ => {}
+        }
+    }
+
     pub fn from_text(text: &str) -> Settings {
+        Self::from_text_for_platform(text, cfg!(any(target_os = "android", target_os = "ios")))
+    }
+
+    fn from_text_for_platform(text: &str, mobile: bool) -> Settings {
         let mut s = Settings::default();
         let effects_migrated=text.lines().any(|l|l.trim()=="passenger_effects_221=1");
         let mut version = 0u32;
@@ -724,6 +908,7 @@ impl Settings {
                 "ui_theme" => { theme.0 = true; s.ui_theme = if v.eq_ignore_ascii_case("light") { "light" } else { "dark" }.into(); }
                 "navigator_corner" => s.navigator_corner = v.to_ascii_lowercase(),
                 "boarding" => s.boarding = v.to_ascii_lowercase(),
+                "rear_door_boarding" => s.rear_door_boarding = b(v),
                 "standing_chance" => s.standing_chance = v.trim_end_matches('%').parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| (x / 100.0).clamp(0.0, 1.0)).unwrap_or(s.standing_chance),
                 "photo_mode" => s.photo_mode = if v.eq_ignore_ascii_case("advanced") { "advanced" } else { "simple" }.into(),
                 "ticket_chance_enabled" => s.ticket_chance_enabled=b(v),
@@ -733,6 +918,7 @@ impl Settings {
                 "illegal_parking_frequency" => s.illegal_parking_frequency=v.parse::<f32>().ok().filter(|x|x.is_finite()).unwrap_or(0.8).clamp(0.0,5.0),
                 "passenger_umbrellas" => s.passenger_umbrellas = b(v),
                 "passenger_hailing" => s.passenger_hailing = b(v),
+                k if s.read_passenger_mass(k, v) => {}
                 "passenger_full_bus_reaction" => s.passenger_full_bus_reaction = b(v),
                 "passenger_connections" => s.passenger_connections = b(v),
                 "passenger_hailing_maps" => s.passenger_hailing_maps = v.to_string(),
@@ -740,9 +926,20 @@ impl Settings {
                 "passenger_animation" => s.passenger_animation = if v.eq_ignore_ascii_case("enhanced") { "enhanced" } else { "original" }.into(),
                 "character_models" => s.character_models = if v.eq_ignore_ascii_case("improved") { "improved" } else { "original" }.into(),
                 "detail_textures" | "fractal" => s.detail_textures = b(v),
+                "ground_bump" => s.ground_bump = b(v),
                 "exact_fare" => s.exact_fare = b(v),
                 "pax_bad_driving" => s.pax_bad_driving = b(v),
+                "pax_entry_doors" => s.pax_entry_doors = omsi_sim::people::entry_doors::EntryDoors::from_setting(v).writing().to_string(),
+                "pax_no_ticket" => s.pax_no_ticket = b(v),
+                "pax_late_tolerance_min" => s.pax_late_tolerance_min = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 120.0)).unwrap_or(s.pax_late_tolerance_min),
+                "pax_free_drive" => s.pax_free_drive = omsi_sim::people::free_drive::FreeDriveFill::from_setting(v).setting_name().to_string(),
+                "pax_board_when_stopped" => s.pax_board_when_stopped = b(v), "pax_board_at_standstill" => s.pax_board_at_standstill = b(v),
+                "pax_stop_numbers_exact" => s.pax_stop_numbers_exact = b(v),
                 "auto_announce" => s.auto_announce = b(v),
+                "announce_arrival" => s.announce_arrival = b(v),
+                "announce_departure" => s.announce_departure = b(v),
+                "announce_approach" => s.announce_approach = b(v),
+                "announce_approach_m" => s.announce_approach_m = v.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(120.0).clamp(0.0, 1000.0),
                 "enhanced" => s.enhanced = b(v),
                 "graphics" | "renderer" => graphics = Some(graphics_mode(v).to_string()),
                 "vr" => s.vr = b(v),
@@ -753,59 +950,13 @@ impl Settings {
                 "triple_screen" => s.triple.enabled = b(v),
                 "triple_span" => s.triple_span = b(v),
                 "triple_hud_center" => s.triple_hud_center = b(v),
-                "triple_fov_deg" => {
-                    s.triple.fov_deg = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| if x < 20.0 { 0.0 } else { x.min(120.0) })
-                        .unwrap_or(s.triple.fov_deg)
-                }
-                "triple_width_mm" => {
-                    s.triple.width_mm = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| x.clamp(200.0, 2000.0))
-                        .unwrap_or(s.triple.width_mm)
-                }
-                "triple_distance_mm" => {
-                    s.triple.distance_mm = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| x.clamp(200.0, 3000.0))
-                        .unwrap_or(s.triple.distance_mm)
-                }
-                "triple_bezel_mm" => {
-                    s.triple.bezel_mm = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| x.clamp(0.0, 100.0))
-                        .unwrap_or(s.triple.bezel_mm)
-                }
-                "triple_left_angle_deg" => {
-                    s.triple.left_angle_deg = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| x.clamp(0.0, 90.0))
-                        .unwrap_or(s.triple.left_angle_deg)
-                }
-                "triple_right_angle_deg" => {
-                    s.triple.right_angle_deg = v
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|x| x.is_finite())
-                        .map(|x| x.clamp(0.0, 90.0))
-                        .unwrap_or(s.triple.right_angle_deg)
-                }
-                "triple_eye_height_mm" => s.triple.eye_height_mm = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(-500.0, 500.0)).unwrap_or(s.triple.eye_height_mm),
+                "hud_safe_area" => s.hud_safe_area = b(v),
                 "fullscreen" => s.fullscreen = b(v),
+                "fullscreen_resolution" => s.fullscreen_resolution = resolution_value(v),
                 "vsync" => s.vsync = b(v),
+                "software_cursor" => s.software_cursor = b(v),
                 "volume" => s.volume = v.parse().unwrap_or(s.volume),
-                "upscaler" | "upscale_quality" | "fsr_quality" | "fsr_sharpness" => s.read_upscaler(&k, v),
+                "upscaler" | "upscale_quality" | "frame_generation" | "fsr_quality" | "fsr_sharpness" | "dlss_sharpness" => s.read_upscaler(&k, v),
                 // "auto", a fraction (0.75) or a percentage (75)
                 "render_scale" => {
                     s.render_scale = if v.eq_ignore_ascii_case("auto") {
@@ -821,6 +972,7 @@ impl Settings {
                 }
                 "language" | "lang" => s.language = crate::describe::language_code(v),
                 "units" => s.units = crate::units::Units::from_setting(v).setting().into(),
+                "time_format" => s.time_format = crate::units::ClockFormat::from_setting(v).setting().into(),
                 "pax_voices" => s.pax_voices = match v.to_ascii_lowercase().as_str() { "tickets" => "tickets".into(), "off" | "0" | "none" => "off".into(), _ => "all".into() },
                 "nav_ai" => s.nav_ai = b(v), "nav_ai_cars" => s.nav_ai_cars = b(v), "nav_surface" => s.nav_surface = b(v), "nav_light" => { let light = b(v); s.nav_light = light; theme.1 = Some(light); }, "nav_3d" => s.nav_3d = b(v), "nav_classic_2d" => s.nav_classic_2d = b(v), "nav_widget" => s.nav_widget = b(v), "milezero" => s.milezero = b(v), "nav_size" => s.nav_size = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.6, 2.0)).unwrap_or(1.0),
                 "get_up" => s.get_up = b(v),
@@ -835,10 +987,14 @@ impl Settings {
                 "min_obj_size" | "performance_minobjsize" => s.min_obj_size = v.parse::<f32>().map(|x| x.clamp(0.0, 0.2)).unwrap_or(s.min_obj_size),
                 "max_obj_dist" | "performance_maxobjdist" => s.max_obj_dist = if v.eq_ignore_ascii_case("off") { 0.0 } else if v.eq_ignore_ascii_case("auto") { -1.0 } else { v.parse::<f32>().map(|x| x.max(0.0)).unwrap_or(s.max_obj_dist) },
                 "max_fps" | "maxfps" => {
-                    s.max_fps = v.parse::<f32>().map(|x| x.max(0.0) as u32).unwrap_or(s.max_fps);
-                    // a phone given the PC OMSI's 30 by the settings import: 60
-                    if cfg!(any(target_os = "android", target_os = "ios")) && s.max_fps == 30 {
-                        s.max_fps = 60;
+                    if let Ok(value) = v.parse::<f32>() {
+                        let fps = value.max(0.0) as u32;
+                        // Only the legacy PC setting gets the mobile default.
+                        s.max_fps = if mobile && k == "maxfps" && fps == 30 {
+                            60
+                        } else {
+                            fps
+                        };
                     }
                 }
                 "chat" => s.chat = b(v),
@@ -849,22 +1005,25 @@ impl Settings {
                 "perf_overlay" => s.perf_overlay = omsi_launcher_lib::perf_overlay_mode(v).into(),
                 "clouds" => s.clouds = b(v),
                 "cloud_quality" => s.cloud_quality = cloud_quality(v).into(),
-                "street_light" => s.street_light = street_light(v).into(), "ray_tracing" | "rt" | "light_shadows" | "cloud_shadows" | "light_glow" => s.set_light_option(k.as_str(), v),
+                "street_light" => s.street_light = street_light(v).into(), "ray_tracing" | "rt" | "rt_gi" | "light_shadows" | "cloud_shadows" | "light_glow" | "volumetric_fog" => s.set_light_option(k.as_str(), v),
                 "rain_quality" => s.rain_quality = rain_quality(v).into(),
                 "vehicle_smoke" => s.vehicle_smoke = omsi_launcher_lib::vehicle_smoke(v).into(),
-                "puddles" => s.puddles = omsi_launcher_lib::puddles(v).into(),
-                "windy_trees" => s.windy_trees = b(v), "road_snow" => s.road_snow = b(v),
+                "puddles" => s.puddles = omsi_launcher_lib::puddles(v).into(), "shadow_distance" => s.shadow_distance = omsi_launcher_lib::shadow_distance(v).into(),
+                "windy_trees" => s.windy_trees = b(v), "stars_twinkle" => s.stars_twinkle = b(v), "rain_lights" => s.rain_lights = b(v), "window_frost" => s.window_frost = b(v), "detailed_trees" => s.detailed_trees = b(v), "road_snow" => s.road_snow = b(v), "procedural_dirt" => s.procedural_dirt = b(v),
                 "pax_density" | "aipassfactor" => s.pax_density = v.trim_end_matches('%').parse::<f32>().map(|x| if x > 5.0 { x / 100.0 } else { x }).map(|x| x.clamp(0.0, 3.0)).unwrap_or(s.pax_density),
                 "vol_ai" => s.vol_ai = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_ai),
                 "vol_scenery" => s.vol_scenery = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_scenery),
+                "vol_traction" => s.vol_traction = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_traction), "vol_announce" => s.vol_announce = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_announce), "vol_own_bus" => s.vol_own_bus = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_own_bus), "vol_radio" => s.vol_radio = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_radio),
                 "ambient" => s.ambient = b(v),
                 "vol_ambient" => s.vol_ambient = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.vol_ambient),
                 "radio_speaker" => s.radio_fx.speaker = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.radio_fx.speaker),
                 "radio_hiss" => s.radio_fx.hiss = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.radio_fx.hiss),
                 "radio_dropouts" => s.radio_fx.dropouts = v.parse::<f32>().map(|x| x.clamp(0.0, 1.0)).unwrap_or(s.radio_fx.dropouts),
                 "doppler" | "sound_doppler" => s.doppler = b(v),
+                "audio_surround" => s.audio_surround = b(v),
+                "sound_maxcount" => s.sound_maxcount = v.parse().unwrap_or(s.sound_maxcount),
                 "mirror_hud" => s.mirror_hud = v.parse::<u8>().map(|x| x.min(7)).unwrap_or(s.mirror_hud),
-                "mirror_hud_every_frame" => s.mirror_hud_every_frame = b(v),
+                "mirror_hud_every_frame" => s.mirror_hud_every_frame = b(v), "mirror_hud_blinkers" => s.mirror_hud_blinkers = b(v),
                 "mirror_size" => s.mirror_size = v.parse::<u32>().map(|x| if x == 0 { 0 } else { x.clamp(64, 2048).next_power_of_two() }).unwrap_or(s.mirror_size),
                 "mirror_refresh" | "performance_realreflexions" => s.mirror_refresh = match v.trim().to_ascii_lowercase().as_str() {
                     "off" | "none" => "off",
@@ -880,25 +1039,33 @@ impl Settings {
                 "maintenance" | "wear_lifespan" => s.maintenance = v.parse::<u8>().map(|x| x.min(4)).unwrap_or(s.maintenance),
                 "ai_unsched_factor" | "aiunschedfactor" => s.ai_unsched_factor = v.trim_end_matches('%').parse::<f32>().map(|x| (x / 100.0).clamp(0.0, 3.0)).unwrap_or(s.ai_unsched_factor),
                 "ai_reaction" => s.ai_reaction = v.trim_end_matches('%').parse::<f32>().map(|x| (x / 100.0).clamp(0.25, 2.0)).unwrap_or(s.ai_reaction),
+                "ai_honk_factor" => s.ai_honk_factor = v.trim_end_matches('%').parse::<f32>().map(|x| (x / 100.0).clamp(0.25, 4.0)).unwrap_or(s.ai_honk_factor),
                 "ai_max_scheduled" | "aimaxcountscheduled" => s.ai_max_scheduled = v.parse().unwrap_or(s.ai_max_scheduled),
                 "ai_max_humans" | "aimaxhumans" => s.ai_max_humans = v.parse::<u32>().map(|x| x.max(1)).unwrap_or(s.ai_max_humans),
+                "parked_buses_drawn" => s.parked_buses_drawn = v.parse::<i32>().map(|x| x.max(-1)).unwrap_or(s.parked_buses_drawn),
                 "ai_wait_timed_stops_only" => s.ai_wait_timed_stops_only = b(v),
                 "ai_max_parked" | "aimaxcountparked" => s.ai_max_parked = v.parse::<i32>().map(|x| x.max(-1)).unwrap_or(s.ai_max_parked),
                 "collision_vehicles" => s.collision_vehicles = b(v),
                 "collision_objects" => s.collision_objects = b(v),
                 "collision_pedestrians" => s.collision_pedestrians = b(v),
-                "realistic_road_physics" => s.realistic_road_physics = b(v),
+                "realistic_damage" => s.realistic_damage = b(v),
                 "head_movement" | "driverview_moving" => s.head_movement = b(v),
                 "driverview_smooth" => s.driverview_smooth = b(v),
                 "hands_in_cab" => s.hands_in_cab = b(v),
+                "driver_like_omsi" => s.driver_like_omsi = b(v),
                 "alt_view" => s.alt_view = b(v),
                 "precision_zoom" => s.precision_zoom = b(v),
                 "time_speed" => s.time_speed = v.trim_start_matches(['x', 'X']).parse::<f64>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(1.0, 30.0)).unwrap_or(s.time_speed),
                 "time_sync" | "real_time_sync" => s.time_sync = b(v),
                 "metar_sync" => s.metar_sync = b(v),
+                "metar_sun_sync" => s.metar_sun_sync = b(v),
                 "metar_station" => s.metar_station = v.trim().chars().filter(|c| c.is_ascii_alphabetic()).take(4).collect::<String>().to_ascii_uppercase(),
+                "ws_host_1" => s.ws_host_1 = v.trim().to_string(),
+                "ws_host_2" => s.ws_host_2 = v.trim().to_string(),
+                "ws_host_3" => s.ws_host_3 = v.trim().to_string(),
                 "machine_translation" => s.machine_translation = b(v),
                 "ctrl_deadzone" => s.ctrl_deadzone = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 0.3)).unwrap_or(s.ctrl_deadzone),
+                "ctrl_deadzone_axes" => s.ctrl_deadzone_axes = v.trim().to_string(),
                 "right_stick_look" => s.right_stick_look = b(v),
                 "ctrl_background" => s.ctrl_background = b(v),
                 "pad_steer_linear" => s.pad_steer_linear = b(v),
@@ -906,15 +1073,13 @@ impl Settings {
                 "pad_deadzone" => s.pad_deadzone = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 0.4)).unwrap_or(s.pad_deadzone),
                 "pad_type" => s.pad_type = pad_type(v).into(),
                 "pad_buttons" => s.pad_buttons = b(v),
-                "arrows_switch_cams" => s.arrows_switch_cams = b(v),
+                "arrows_switch_cams" => s.arrows_switch_cams = b(v), "arrow_look_stays" => s.arrow_look_stays = b(v),
                 "pad_steer_smooth" => s.pad_steer_smooth = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 300.0)).unwrap_or(s.pad_steer_smooth),
                 "reflections" | "envmap" => s.reflections = v.trim().parse::<f32>().ok().filter(|x| x.is_finite()).map_or_else(|| if b(v) { 1.0 } else { 0.0 }, |x| x.clamp(0.0, 1.0)),
                 "road_glare" => s.road_glare = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 2.0)).unwrap_or(1.0),
                 "traffic_headlights" => s.traffic_headlights = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 2.0)).unwrap_or(1.0),
-                "led_glow" => s.led_glow = v.trim().parse::<i32>().map(|x| x.clamp(0, 15) as u8).unwrap_or(s.led_glow),
-                "night_brightness" => s.night_brightness = v.trim().parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 3.0)).unwrap_or(s.night_brightness),
-                "led_mips" => s.led_mips = v.trim().parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(s.led_mips),
-                "graphics_api" => s.graphics_api = v.trim().to_ascii_lowercase(),
+                "led_glow" | "nightmap_glow" | "night_brightness" | "brightness" | "driving_motion_blur" | "driving_motion_blur_intensity" | "led_mips" | "graphics_api" => s.read_graphics(&k, v),
+                "ibis_auto_stop" => s.ibis_auto_stop = b(v),
                 "ctrl_off" => s.ctrl_off = v.trim().to_string(),
                 "steering_linear" => s.steering_linear = b(v),
                 "old_steering" => s.old_steering = b(v),
@@ -922,6 +1087,7 @@ impl Settings {
                 "ff_invert" => s.ff_invert = b(v),
                 "ff_enabled" => s.ff_enabled = b(v),
                 "ff_road_vib" => s.ff_road_vib = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(s.ff_road_vib),
+                "ff_impact_vib" => s.ff_impact_vib = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(s.ff_impact_vib),
                 "ff_engine_vib" => s.ff_engine_vib = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4.0)).unwrap_or(s.ff_engine_vib),
                 "ff_fade" => s.ff_fade = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.5)).unwrap_or(s.ff_fade),
                 "brake_hold" => s.brake_hold = b(v),
@@ -965,7 +1131,7 @@ impl Settings {
                 "head_tracking_invert_x" => s.head_tracking_invert_x = b(v),
                 "head_tracking_invert_y" => s.head_tracking_invert_y = b(v),
                 "head_tracking_invert_z" => s.head_tracking_invert_z = b(v),
-                "head_tracking_source" | "tobii_edges" | "head_tracking_smoothing" | "head_tracking_dead_zone" | "pause_quick_actions" | "ui_theme_pack" | "zoom_hold_amount" | "zoom_hold_latch" | "flashlight_cursor" => s.read_extra(&k, v),
+                "head_tracking_source" | "tobii_edges" | "head_tracking_smoothing" | "head_tracking_dead_zone" | "pause_quick_actions" | "ui_theme_pack" | "zoom_hold_amount" | "zoom_hold_latch" | "flashlight_cursor" | "others_detail" => s.read_extra(&k, v),
                 "discord_status" => s.discord_status = b(v),
                 "discord_app_id" => s.discord_app_id = v.trim().to_string(),
                 k if crate::discord::Show::KEYS.contains(&k) => s.discord_show.set(k, b(v)),
@@ -988,16 +1154,21 @@ impl Settings {
                 "notes_script" => s.notes_script = b(v),
                 "notes_trip" => s.notes_trip = b(v),
                 "notes_tickets" => s.notes_tickets = b(v),
+                "notes_tickets_right" => s.notes_tickets_right = b(v),
                 "info_bar" => s.info_bar = b(v),
+                k if k.starts_with("triple_") => s.read_triple_setting(&k, v),
                 k if let Some(at) = crate::ui::SIZE_KEYS.iter().position(|key| *key == k) => s.hud_sizes[at] = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(crate::ui::window_size).unwrap_or(s.hud_sizes[at]),
                 "chat_size" => s.chat_size = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.5, 3.0)).unwrap_or(s.chat_size),
                 "ui_scale" => s.ui_scale = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.5, 2.0)).unwrap_or(s.ui_scale),
                 "shadow_casters" => s.shadow_casters = if v.eq_ignore_ascii_case("omsi") { "omsi".into() } else { "all".into() },
                 "post_aa" => s.post_aa = if matches!(v.to_ascii_lowercase().as_str(), "off" | "0" | "none" | "false") { "off".into() } else { "fxaa".into() },
                 "drive_keys" => s.drive_keys = match v.to_ascii_lowercase().as_str() { "wasd" | "arrows" | "omsi" | "simple" => v.to_ascii_lowercase(), _ => s.drive_keys },
+                "shortcuts" => s.shortcuts = omsi_input::shortcuts::Bindings::parse(v),
                 "touch_pedal_length" => s.touch_pedal_length = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.8, 1.6)).unwrap_or(s.touch_pedal_length),
                 "touch_pedal_deadzone" => s.touch_pedal_deadzone = v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 0.4)).unwrap_or(s.touch_pedal_deadzone),
-                "touch_door_mode" => s.touch_door_mode = if v.eq_ignore_ascii_case("direct") { "direct" } else { "standard" }.into(),
+                "touch_camera_mode" => s.touch_camera_mode = match v.to_ascii_lowercase().as_str() { "drag" | "arrows" | "both" => v.to_ascii_lowercase(), _ => s.touch_camera_mode },
+                "touch_camera_return" => s.touch_camera_return = b(v),
+                "touch_door_mode" => s.touch_door_mode = if v.eq_ignore_ascii_case("direct") { "direct" } else { "standard" }.into(), "touch_on_foot_hud" => s.touch_on_foot_hud = b(v),
                 _ => {}
             }
         }
@@ -1019,14 +1190,51 @@ impl Settings {
         s
     }
 
+    fn read_triple_setting(&mut self, key: &str, v: &str) {
+        match key {
+            "triple_fov_deg" => {
+                self.triple.fov_deg = v
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|x| x.is_finite())
+                    .map(|x| if x < 20.0 { 0.0 } else { x.min(120.0) })
+                    .unwrap_or(self.triple.fov_deg)
+            }
+            "triple_width_mm" => {
+                self.triple.width_mm = bounded_float(v, 200.0, 2000.0, self.triple.width_mm)
+            }
+            "triple_distance_mm" => {
+                self.triple.distance_mm = bounded_float(v, 200.0, 3000.0, self.triple.distance_mm)
+            }
+            "triple_bezel_mm" => {
+                self.triple.bezel_mm = bounded_float(v, 0.0, 100.0, self.triple.bezel_mm)
+            }
+            "triple_left_angle_deg" => {
+                self.triple.left_angle_deg =
+                    bounded_float(v, 0.0, 90.0, self.triple.left_angle_deg)
+            }
+            "triple_right_angle_deg" => {
+                self.triple.right_angle_deg =
+                    bounded_float(v, 0.0, 90.0, self.triple.right_angle_deg)
+            }
+            "triple_eye_height_mm" => {
+                self.triple.eye_height_mm =
+                    bounded_float(v, -500.0, 500.0, self.triple.eye_height_mm)
+            }
+            _ => {}
+        }
+    }
+
     /// One of Enhanced's light options as a settings file says it (`ray_tracing`, `light_shadows`,
-    /// `cloud_shadows`, `light_glow`).
+    /// `cloud_shadows`, `light_glow`, `volumetric_fog`).
     fn set_light_option(&mut self, key: &str, v: &str) {
         let on = matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes");
         match key {
             "ray_tracing" | "rt" => self.ray_tracing_on = on,
+            "rt_gi" => self.rt_gi = on,
             "light_shadows" => self.light_shadows = light_shadows(v).into(),
             "cloud_shadows" => self.cloud_shadows = on,
+            "volumetric_fog" => self.volumetric_fog = on,
             _ => self.light_glow = on,
         }
     }
@@ -1041,17 +1249,16 @@ impl Settings {
             self.ray_tracing_on = true;
         }
         self.enhanced = self.graphics == "enhanced";
-        // Ray tracing traces the sun's shadows, the ambient occlusion and the reflections: they
-        // belong to it and cannot be switched off apart
+        // Ray tracing traces the ambient occlusion and the reflections: they belong to it and
+        // cannot be switched off apart. Sun shadows stay a separate choice in every mode (#2743).
         if self.ray_tracing() {
-            self.shadows = true;
             self.ssao = true;
             self.reflections = 1.0;
         }
         if self.classic() {
-            self.shadows = false;
             self.ssao = false;
             self.detail_textures = false;
+            self.ground_bump = false;
         }
         // Files older than version 2 say `boarding=pay` because that was the launcher's
         // default, not because anybody chose it: passengers then stood at the cash desk
@@ -1064,6 +1271,13 @@ impl Settings {
             log::info!("settings: passenger_animation=enhanced from a version 3 settings file taken as Original OMSI (choose Natural again to keep it)");
             self.passenger_animation = "original".into();
         }
+        // Files older than version 5 may carry `graphics=vanilla` with `shadows=1` because that
+        // was the launcher default while Vanilla forced sun shadows off (#2743).
+        if version < 5 && self.classic() && self.shadows {
+            log::info!("settings: shadows=1 with graphics=vanilla from a version < 5 settings file taken as off (turn Sun shadows on again to keep it)");
+            self.shadows = false;
+        }
+        self.passenger_mass_from_old_file(version);
     }
 
     /// The settings as the file holds them. The game only ever reads the file - the
@@ -1072,57 +1286,79 @@ impl Settings {
     #[cfg(test)]
     pub fn to_text(&self) -> String {
         let mut text = format!(
-            "# openOMSI settings\nversion={}\nmsaa={}\nanisotropy={}\nssao={}\nshadows={}\nshadow_size={}\nshadow_blobs={}\nlamp_shadows={}\nnavigator={}\nui_opacity={}\nnavigator_corner={}\nboarding={}\ndetail_textures={}\nexact_fare={}\nenhanced={}\ngraphics={}\nvr={}\nvr_scale={}\nfullscreen={}\nvsync={}\nvolume={}\ndrive_keys={}\npost_aa={}\nrender_scale={}\nlanguage={}\ntexture_compression={}\nvideo_memory={}\nauto_clutch={}\nmomentary_gears={}\nmin_obj_size={}\nmax_obj_dist={}\nmax_fps={}\nchat={}\ntooltips={}\nname_tags={}\nshow_fps={}\nclouds={}\npax_density={}\nvol_ai={}\nvol_scenery={}\nmirror_size={}\nmirror_hud={}\nmirror_refresh={}\ndoppler={}\ndriver={}\ndriverview_smooth={}\n",
-            SETTINGS_VERSION, self.msaa, self.anisotropy, self.ssao as u8, self.shadows as u8, self.shadow_size, self.shadow_blobs as u8, self.lamp_shadows as u8, self.navigator as u8, self.ui_opacity, self.navigator_corner, self.boarding, self.detail_textures as u8, self.exact_fare as u8, self.enhanced as u8, self.graphics, self.vr as u8, self.vr_scale, self.fullscreen as u8, self.vsync as u8, self.volume, self.drive_keys, self.post_aa, self.render_scale_text(), self.language, self.texture_compression as u8, self.video_memory, self.auto_clutch as u8, self.momentary_gears as u8, self.min_obj_size, if self.max_obj_dist < 0.0 { "auto".to_string() } else { self.max_obj_dist.to_string() }, self.max_fps, self.chat as u8, self.tooltips as u8, self.name_tags as u8, self.show_fps as u8, self.clouds as u8, self.pax_density, self.vol_ai, self.vol_scenery, self.mirror_size, self.mirror_hud, self.mirror_refresh, self.doppler as u8, self.driver as u8, self.driverview_smooth as u8
+            "# openOMSI settings\nversion={}\nmsaa={}\nanisotropy={}\nssao={}\nshadows={}\nshadow_size={}\nshadow_blobs={}\nlamp_shadows={}\nnavigator={}\nui_opacity={}\nnavigator_corner={}\nboarding={}\ndetail_textures={}\nground_bump={}\nexact_fare={}\nenhanced={}\ngraphics={}\nvr={}\nvr_scale={}\nfullscreen={}\nvsync={}\nvolume={}\ndrive_keys={}\npost_aa={}\nrender_scale={}\nlanguage={}\ntexture_compression={}\nvideo_memory={}\nauto_clutch={}\nmomentary_gears={}\nmin_obj_size={}\nmax_obj_dist={}\nmax_fps={}\nchat={}\ntooltips={}\nname_tags={}\nshow_fps={}\nclouds={}\npax_density={}\nvol_ai={}\nvol_scenery={}\nvol_traction={}\nvol_announce={}\nvol_own_bus={}\nvol_radio={}\nmirror_size={}\nmirror_hud={}\nmirror_refresh={}\ndoppler={}\naudio_surround={}\ndriver={}\ndriverview_smooth={}\n",
+            SETTINGS_VERSION, self.msaa, self.anisotropy, self.ssao as u8, self.shadows as u8, self.shadow_size, self.shadow_blobs as u8, self.lamp_shadows as u8, self.navigator as u8, self.ui_opacity, self.navigator_corner, self.boarding, self.detail_textures as u8, self.ground_bump as u8, self.exact_fare as u8, self.enhanced as u8, self.graphics, self.vr as u8, self.vr_scale, self.fullscreen as u8, self.vsync as u8, self.volume, self.drive_keys, self.post_aa, self.render_scale_text(), self.language, self.texture_compression as u8, self.video_memory, self.auto_clutch as u8, self.momentary_gears as u8, self.min_obj_size, if self.max_obj_dist < 0.0 { "auto".to_string() } else { self.max_obj_dist.to_string() }, self.max_fps, self.chat as u8, self.tooltips as u8, self.name_tags as u8, self.show_fps as u8, self.clouds as u8, self.pax_density, self.vol_ai, self.vol_scenery, self.vol_traction, self.vol_announce, self.vol_own_bus, self.vol_radio, self.mirror_size, self.mirror_hud, self.mirror_refresh, self.doppler as u8, self.audio_surround as u8, self.driver as u8, self.driverview_smooth as u8
         );
         text.push_str(&format!(
             "nav_dynamic_arrows={}\nnav_map_arrows={}\n",
             self.nav_dynamic_arrows as u8, self.nav_map_arrows as u8
         ));
+        text.push_str(&format!("graphics_api={}\n", self.graphics_api));
         text.push_str(&format!("ui_theme={}\n", self.ui_theme));
-        text.push_str(&format!("notes_driving={}\nnotes_script={}\nnotes_trip={}\nnotes_tickets={}\n", self.notes_driving as u8, self.notes_script as u8, self.notes_trip as u8, self.notes_tickets as u8));
+        text.push_str(&format!("shortcuts={}\n", self.shortcuts.text()));
+        text.push_str(&format!("sound_maxcount={}\n", self.sound_maxcount));
+        text.push_str(&format!("notes_driving={}\nnotes_script={}\nnotes_trip={}\nnotes_tickets={}\nnotes_tickets_right={}\n", self.notes_driving as u8, self.notes_script as u8, self.notes_trip as u8, self.notes_tickets as u8, self.notes_tickets_right as u8));
         text.push_str(&format!(
-            "vr_head_smoothing_ms={}\nvr_mirror_rate={}\nvr_desktop_mirror={}\nled_glow={}\nled_mips={}\nnight_brightness={}\nui_scale={}\nui_scale_window={}\nchat_size={}\nnotes={}\nff_road_vib={}\nff_engine_vib={}\nff_fade={}\nrealistic_road_physics={}\n",
-            self.vr_head_smoothing_ms, self.vr_mirror_rate, self.vr_desktop_mirror as u8, self.led_glow, self.led_mips, self.night_brightness, self.ui_scale, self.ui_scale_window as u8, self.chat_size, self.notes as u8, self.ff_road_vib, self.ff_engine_vib, self.ff_fade, self.realistic_road_physics as u8,
+            "vr_head_smoothing_ms={}\nvr_mirror_rate={}\nvr_desktop_mirror={}\nled_glow={}\nled_mips={}\nnightmap_glow={}\nnight_brightness={}\nbrightness={}\ndriving_motion_blur={}\ndriving_motion_blur_intensity={}\nui_scale={}\nui_scale_window={}\nchat_size={}\nnotes={}\nff_road_vib={}\nff_impact_vib={}\nff_engine_vib={}\nff_fade={}\n",
+            self.vr_head_smoothing_ms, self.vr_mirror_rate, self.vr_desktop_mirror as u8, self.led_glow, self.led_mips, self.nightmap_glow, self.night_brightness, self.brightness, self.driving_motion_blur as u8, self.driving_motion_blur_intensity, self.ui_scale, self.ui_scale_window as u8, self.chat_size, self.notes as u8, self.ff_road_vib, self.ff_impact_vib, self.ff_engine_vib, self.ff_fade,
         ));
         text.push_str(&format!("pause_quick_actions={}\nnav_classic_2d={}\nui_theme_pack={}\n", self.pause_quick_actions, self.nav_classic_2d as u8, if self.ui_theme_pack.is_empty() { crate::themes::OWN } else { &self.ui_theme_pack }));
-        text.push_str(&format!("upscaler={}\nupscale_quality={}\nfsr_quality={}\nfsr_sharpness={}\n", self.upscaler, self.upscale_quality, self.fsr_quality, self.fsr_sharpness));
+        text.push_str(&format!("upscaler={}\nupscale_quality={}\nframe_generation={}\nfsr_quality={}\nfsr_sharpness={}\ndlss_sharpness={}\n", self.upscaler, self.upscale_quality, self.frame_generation, self.fsr_quality, self.fsr_sharpness, self.dlss_sharpness));
         text.push_str(&format!("road_glare={}\ntraffic_headlights={}\n", self.road_glare, self.traffic_headlights));
         text.push_str(&format!("mouse_pedal_strength={}\n", self.mouse_pedal_strength));
         text.push_str(&format!("pax_bad_driving={}\n", self.pax_bad_driving as u8));
+        text.push_str(&format!("ibis_auto_stop={}\n", self.ibis_auto_stop as u8));
+        text.push_str(&format!("pax_no_ticket={}\n", self.pax_no_ticket as u8));
+        text.push_str(&format!("pax_late_tolerance_min={}\n", self.pax_late_tolerance_min));
+        text.push_str(&format!("pax_free_drive={}\n", self.pax_free_drive));
+        text.push_str(&format!("pax_board_when_stopped={}\npax_board_at_standstill={}\n", self.pax_board_when_stopped as u8, self.pax_board_at_standstill as u8));
+        text.push_str(&format!("rear_door_boarding={}\n", self.rear_door_boarding as u8));
+        text.push_str(&format!("pax_stop_numbers_exact={}\n", self.pax_stop_numbers_exact as u8));
         text.push_str(&format!("auto_announce={}\n", self.auto_announce as u8));
         text.push_str(&format!(
-            "triple_hud_center={}\ntriple_fov_deg={}\nfov={}\n",
-            self.triple_hud_center as u8, self.triple.fov_deg, self.fov
+            "announce_arrival={}\nannounce_departure={}\nannounce_approach={}\nannounce_approach_m={}\n",
+            self.announce_arrival as u8, self.announce_departure as u8, self.announce_approach as u8, self.announce_approach_m
+        ));
+        text.push_str(&format!(
+            "triple_hud_center={}\nhud_safe_area={}\ntriple_fov_deg={}\nfov={}\n",
+            self.triple_hud_center as u8, self.hud_safe_area as u8, self.triple.fov_deg, self.fov
         ));
         text.push_str(&format!("triple_screen={}\ntriple_span={}\ntriple_width_mm={}\ntriple_distance_mm={}\ntriple_bezel_mm={}\ntriple_left_angle_deg={}\ntriple_right_angle_deg={}\ntriple_eye_height_mm={}\n", self.triple.enabled as u8, self.triple_span as u8, self.triple.width_mm, self.triple.distance_mm, self.triple.bezel_mm, self.triple.left_angle_deg, self.triple.right_angle_deg, self.triple.eye_height_mm));
-        text.push_str(&format!("steer_look={}\nsteer_look_angle={}\nsteer_look_response={}\nhead_idle={}\nhead_idle_pace={}\nlook_sens={}\nlook_smoothing_ms={}\nblinker_cancel={}\nzoom_hold_amount={}\nzoom_hold_latch={}\nflashlight_cursor={}\n", self.steer_look as u8, self.steer_look_angle, self.steer_look_response, self.head_idle, self.head_idle_pace, self.look_sens, self.look_smoothing_ms, self.blinker_cancel as u8, self.zoom_hold_amount, self.zoom_hold_latch as u8, self.flashlight_cursor as u8));
+        text.push_str(&format!("steer_look={}\nsteer_look_angle={}\nsteer_look_response={}\nhead_idle={}\nhead_idle_pace={}\nlook_sens={}\nlook_smoothing_ms={}\nblinker_cancel={}\nzoom_hold_amount={}\nzoom_hold_latch={}\nflashlight_cursor={}\nothers_detail={}\nsoftware_cursor={}\n", self.steer_look as u8, self.steer_look_angle, self.steer_look_response, self.head_idle, self.head_idle_pace, self.look_sens, self.look_smoothing_ms, self.blinker_cancel as u8, self.zoom_hold_amount, self.zoom_hold_latch as u8, self.flashlight_cursor as u8, self.others_detail as u8, self.software_cursor as u8));
         text.push_str(&format!("seat_pitch_deg={}\n", self.seat_pitch_deg));
         text.push_str(&format!("cab_wheel_rotation={}\n", self.cab_wheel_rotation));
         text.push_str(&format!("head_tracking_yaw_sens={}\nhead_tracking_pitch_sens={}\nhead_tracking_roll_sens={}\nhead_tracking_x_sens={}\nhead_tracking_y_sens={}\nhead_tracking_z_sens={}\nhead_tracking_invert_yaw={}\nhead_tracking_invert_pitch={}\nhead_tracking_invert_roll={}\nhead_tracking_invert_x={}\nhead_tracking_invert_y={}\nhead_tracking_invert_z={}\n", self.head_tracking_yaw_sens, self.head_tracking_pitch_sens, self.head_tracking_roll_sens, self.head_tracking_x_sens, self.head_tracking_y_sens, self.head_tracking_z_sens, self.head_tracking_invert_yaw as u8, self.head_tracking_invert_pitch as u8, self.head_tracking_invert_roll as u8, self.head_tracking_invert_x as u8, self.head_tracking_invert_y as u8, self.head_tracking_invert_z as u8));
         text.push_str(&format!("head_tracking_source={}\ntobii_edges={}\nhead_tracking_smoothing={}\nhead_tracking_dead_zone={}\n", self.head_tracking_source, self.tobii_edges as u8, self.head_tracking_smoothing, self.head_tracking_dead_zone));
         text.push_str(&format!("discord_status={}\ndiscord_app_id={}\n", self.discord_status as u8, self.discord_app_id));
+        text.push_str(&format!("ws_host_1={}\nws_host_2={}\nws_host_3={}\n", self.ws_host_1, self.ws_host_2, self.ws_host_3));
         text.push_str(&self.discord_show.to_text());
         text.push_str(&format!("auto_shift={}\n", self.auto_shift as u8));
         text.push_str(&format!("sim_thread={}\n", self.sim_thread as u8));
         text.push_str(&format!("vehicle_smoke={}\n", self.vehicle_smoke));
-        text.push_str(&format!("touch_door_mode={}\n", self.touch_door_mode));
-        text.push_str(&format!("touch_pedal_length={}\ntouch_pedal_deadzone={}\n", self.touch_pedal_length, self.touch_pedal_deadzone));
+        text.push_str(&format!("touch_door_mode={}\ntouch_camera_mode={}\ntouch_camera_return={}\n", self.touch_door_mode, self.touch_camera_mode, self.touch_camera_return as u8));
+        text.push_str(&format!("touch_pedal_length={}\ntouch_pedal_deadzone={}\ntouch_on_foot_hud={}\n", self.touch_pedal_length, self.touch_pedal_deadzone, self.touch_on_foot_hud as u8));
         text.push_str(&format!("right_stick_look={}\n", self.right_stick_look as u8));
         text.push_str(&format!("ctrl_background={}\n", self.ctrl_background as u8));
+        text.push_str(&format!("ctrl_deadzone={}\n", self.ctrl_deadzone));
+        text.push_str(&format!("ctrl_deadzone_axes={}\n", self.ctrl_deadzone_axes));
         text.push_str(&format!("pad_steer_smooth={}\n", self.pad_steer_smooth));
         text.push_str(&format!("pad_steer_linear={}\n", self.pad_steer_linear as u8));
         text.push_str(&format!("pad_steer_speed={}\n", self.pad_steer_speed));
         text.push_str(&format!("pad_deadzone={}\n", self.pad_deadzone));
         text.push_str(&format!("pad_type={}\n", self.pad_type));
         text.push_str(&format!("pad_buttons={}\n", self.pad_buttons as u8));
-        text.push_str(&format!("arrows_switch_cams={}\n", self.arrows_switch_cams as u8));
+        text.push_str(&format!("arrows_switch_cams={}\narrow_look_stays={}\n", self.arrows_switch_cams as u8, self.arrow_look_stays as u8));
         text.push_str(&format!("voice_enabled={}\nvoice_mode={}\nvoice_mic_gain={}\nvoice_threshold_db={}\nvoice_input_device={}\n", self.voice_enabled as u8, self.voice_mode, self.voice_mic_gain, self.voice_threshold_db, self.voice_input_device));
         text.push_str(&format!("voice_volume={}\nvoice_volume_nearby={}\nvoice_volume_radio={}\nvoice_range={}\nvoice_talker_list={}\nvoice_all_off={}\n", self.voice_volume, self.voice_volume_nearby, self.voice_volume_radio, self.voice_range, self.voice_talker_list as u8, self.voice_all_off as u8));
         text.push_str(&format!("remote_cockpit={}\nremote_cockpit_port={}\n", self.remote_cockpit as u8, self.remote_cockpit_port));
-        text.push_str(&format!("windy_trees={}\n", self.windy_trees as u8));
+        text.push_str(&format!("windy_trees={}\nstars_twinkle={}\n", self.windy_trees as u8, self.stars_twinkle as u8));
+        text.push_str(&format!("rain_lights={}\n", self.rain_lights as u8));
+        text.push_str(&format!("window_frost={}\n", self.window_frost as u8));
+        text.push_str(&format!("detailed_trees={}\n", self.detailed_trees as u8));
         text.push_str(&format!("road_snow={}\n", self.road_snow as u8));
-        text.push_str(&format!("mirror_hud_every_frame={}\n", self.mirror_hud_every_frame as u8));
+        text.push_str(&format!("procedural_dirt={}\n", self.procedural_dirt as u8));
+        text.push_str(&format!("realistic_damage={}\n", self.realistic_damage as u8));
+        text.push_str(&format!("mirror_hud_every_frame={}\nmirror_hud_blinkers={}\n", self.mirror_hud_every_frame as u8, self.mirror_hud_blinkers as u8));
         text.push_str(&format!("mirror_quality={}\n", self.mirror_quality));
         text.push_str(&format!("mirror_shadows={}\nmirror_particles={}\n", self.mirror_shadows as u8, self.mirror_particles as u8));
         text.push_str(&format!("perf_overlay={}\n", self.perf_overlay));
@@ -1131,9 +1367,10 @@ impl Settings {
         text.push_str(&format!("radio_speaker={}\nradio_hiss={}\nradio_dropouts={}\n", self.radio_fx.speaker, self.radio_fx.hiss, self.radio_fx.dropouts));
         text.push_str(&format!("cloud_quality={}\n", self.cloud_quality));
         text.push_str(&format!("street_light={}\n", self.street_light));
-        text.push_str(&format!("ray_tracing={}\nlight_shadows={}\ncloud_shadows={}\nlight_glow={}\n", self.ray_tracing_on as u8, self.light_shadows, self.cloud_shadows as u8, self.light_glow as u8));
+        text.push_str(&format!("rt_gi={}\n", self.rt_gi as u8));
+        text.push_str(&format!("ray_tracing={}\nlight_shadows={}\ncloud_shadows={}\nlight_glow={}\nvolumetric_fog={}\n", self.ray_tracing_on as u8, self.light_shadows, self.cloud_shadows as u8, self.light_glow as u8, self.volumetric_fog as u8));
         text.push_str(&format!("rain_quality={}\n", self.rain_quality));
-        text.push_str(&format!("puddles={}\n", self.puddles));
+        text.push_str(&format!("puddles={}\nshadow_distance={}\n", self.puddles, self.shadow_distance));
         text.push_str(&format!("gpu_texture_compression={}\n", self.gpu_texture_compression as u8));
         text.push_str(&format!("ticket_chance_enabled={}\nticket_chance_percent={}\n",self.ticket_chance_enabled as u8,self.ticket_chance_percent));
         text.push_str(&format!("passenger_features_0347=1\npassenger_connections={}\npassenger_full_bus_reaction={}\n",self.passenger_connections as u8,self.passenger_full_bus_reaction as u8));
@@ -1143,10 +1380,12 @@ impl Settings {
         text.push_str(&format!("wheelchair_spawn_percent={}\n",self.wheelchair_spawn_percent));
         self.optional_features.write_text(&mut text);
         text.push_str(&format!("passenger_effects_221=1\npassenger_animation={}\npassenger_umbrellas={}\npassenger_hailing={}\npassenger_hailing_maps={}\n", self.passenger_animation,self.passenger_umbrellas as u8,self.passenger_hailing as u8,self.passenger_hailing_maps));
+        text.push_str(&format!("pax_entry_doors={}\n", self.pax_entry_doors));
         text.push_str(&format!("pax_short_rides_stand={}\n", self.pax_short_rides_stand as u8));
         text.push_str(&format!("photo_mode={}\n", self.photo_mode));
         text.push_str(&format!("character_models={}\n", self.character_models));
         text.push_str(&format!("units={}\n", self.units));
+        text.push_str(&format!("time_format={}\n", self.time_format));
         text
     }
 
@@ -1199,12 +1438,15 @@ impl Settings {
         if omsi_render::TemporalUpscaler::parse(&self.upscaler).is_some() {
             self.upscaler = "default".into();
         }
+        self.frame_generation = "off".into();
         self.shadow_size = self.shadow_size.min(2048);
         self.mirror_size = self.mirror_size.min(256);
         // Official 0.3.44: turn off expensive Enhanced effects after driver loss.
         self.ray_tracing_on = false;
+        self.rt_gi = false;
         self.cloud_shadows = false;
         self.light_glow = false;
+        self.volumetric_fog = false;
         self.lamp_shadows = false;
         if self.light_shadows == "all" {
             self.light_shadows = "street".into();
@@ -1243,20 +1485,48 @@ impl Settings {
         if self.render_scale > 0.0 { preset.min(self.render_scale) } else { preset }
     }
 
+    /// The announcement policy the options ask for (#4033): which of the three the game
+    /// presses, and how near a stop the approach one plays. The old `auto_announce` switch
+    /// stays the master one - off, nothing is pressed at all, as before.
+    pub fn announce_policy(&self) -> omsi_sim::timetable_run::announce::Policy {
+        let on = self.auto_announce;
+        omsi_sim::timetable_run::announce::Policy {
+            departure: on && self.announce_departure,
+            arrival: on && self.announce_arrival,
+            approach: on && self.announce_approach,
+            approach_m: self.announce_approach_m,
+        }
+    }
+
     pub fn temporal_upscaling(&self) -> Option<omsi_render::Temporal> {
         let upscaler = omsi_render::TemporalUpscaler::parse(&self.upscaler).filter(|_| !self.vr_requested() && !self.triple.enabled)?;
         let files = omsi_cfg::upscaler_files::available(&omsi_cfg::upscaler_files::program_dir());
         files.contains(&upscaler.as_str()).then(|| omsi_render::Temporal { upscaler, quality: omsi_render::TemporalQuality::parse(&self.upscale_quality) })
     }
 
+    /// Windows' frame generation where it can run: read when the window is made and when the
+    /// graphics menu applies.
+    pub fn frame_generation_kind(&self) -> Option<omsi_render::FrameGenerationKind> {
+        omsi_render::FrameGenerationKind::runnable(&self.frame_generation, self.temporal_upscaling(), &self.graphics_api)
+    }
+
+    /// Frame generation as asked for, with the upscaler it works with chosen (asked every frame:
+    /// no file is looked at; whether the Mac can run it is found when it starts).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn frame_generation(&self) -> bool {
+        let upscaler = omsi_render::TemporalUpscaler::parse(&self.upscaler).filter(|_| !self.vr_requested() && !self.triple.enabled);
+        omsi_render::FrameGenerationKind::parse(&self.frame_generation).is_some_and(|k| upscaler.is_some_and(|u| k.takes(u)))
+    }
+
     pub fn render_options(&self) -> omsi_render::RenderOptions {
         let fsr1 = self.upscaler == "fsr1";
         let render_scale = self.scene_render_scale();
-        omsi_render::RenderOptions { msaa: self.msaa, msaa_fallback: 0, anisotropy: self.anisotropy, shadow_size: self.shadow_size, ssao: self.ssao, render_scale, fsr1, temporal: self.temporal_upscaling(), fsr_sharpness: self.fsr_sharpness, xr_scale: 1.0, compress_textures: self.texture_compression, gpu_texture_compression: self.gpu_texture_compression, fxaa: self.post_aa != "off", min_obj_size: self.min_obj_size, max_obj_dist: self.object_distance(), mirror_enhanced: self.mirror_quality == "enhanced", mirror_shadows: self.mirror_shadows, mirror_particles: self.mirror_particles, omsi_shadow_casters: self.shadow_casters == "omsi", shadow_blobs: self.shadow_blobs, reflections: self.reflections > 0.0, preview_only: false, no_enhanced: !matches!(graphics_mode(&self.graphics), "enhanced" | "enhanced_plus"), ray_tracing: self.ray_tracing(), light_shadows: match self.light_shadows.as_str() { "off" => 0, "all" => 2, _ => 1 }, cloud_shadows: self.cloud_shadows, light_glow: self.light_glow, street_light: match self.street_light.as_str() { "on" => Some(true), "off" => Some(false), _ => None }, puddle_reflections: true, max_scene: None }
+        omsi_render::RenderOptions { msaa: self.msaa, msaa_fallback: 0, anisotropy: self.anisotropy, shadow_size: self.shadow_size, ssao: self.ssao, render_scale, fsr1, temporal: self.temporal_upscaling(), fsr_sharpness: self.fsr_sharpness, dlss_sharpness: self.dlss_sharpness, xr_scale: 1.0, compress_textures: self.texture_compression, gpu_texture_compression: self.gpu_texture_compression, fxaa: self.post_aa != "off", min_obj_size: self.min_obj_size, max_obj_dist: self.object_distance(), mirror_enhanced: self.mirror_quality == "enhanced", mirror_shadows: self.mirror_shadows, mirror_particles: self.mirror_particles, omsi_shadow_casters: self.shadow_casters == "omsi", distant_shadows: match self.shadow_distance.as_str() { "far" => 1, "farthest" => 2, _ => 0 }, shadow_blobs: self.shadow_blobs, reflections: self.reflections > 0.0, preview_only: false, classic_only: false, no_enhanced: !matches!(graphics_mode(&self.graphics), "enhanced" | "enhanced_plus"), ray_tracing: self.ray_tracing(), rt_gi: self.ray_tracing() && self.rt_gi, light_shadows: match self.light_shadows.as_str() { "off" => 0, "all" => 2, _ => 1 }, cloud_shadows: self.cloud_shadows, light_glow: self.light_glow, volumetric_fog: self.volumetric_fog, street_light: match self.street_light.as_str() { "on" => Some(true), "off" => Some(false), _ => None }, puddle_reflections: true, max_scene: None, detailed_trees: self.detailed_trees }
     }
 }
 
 /// `vanilla`, `vanilla_plus`, `enhanced` or `enhanced_plus` from the ways a file may spell them.
+#[rustfmt::skip]
 pub fn graphics_mode(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().replace(['-', ' '], "_").as_str() {
         "enhanced_plus" | "enhanced+" | "enhancedplus" | "enhanced_+" | "2" => "enhanced_plus",
@@ -1268,6 +1538,7 @@ pub fn graphics_mode(v: &str) -> &'static str {
 
 /// `gpu_texture_compression` from a settings file: on unless it says off (`0`, `off`, `no`,
 /// `false`, or a test build's `disabled`).
+#[rustfmt::skip]
 pub fn gpu_texture_compression(v: &str) -> bool {
     !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "no" | "false" | "disabled")
 }
@@ -1275,6 +1546,7 @@ pub fn gpu_texture_compression(v: &str) -> bool {
 /// The setting `cab_wheel_rotation` from a value (degrees lock to lock), as the launcher
 /// reads it: under 90 (or not a number) 0, the bus's own animation; else rounded and kept
 /// within 180..=1800.
+#[rustfmt::skip]
 pub fn cab_wheel_rotation(v: f32) -> u32 {
     if !v.is_finite() || v < 90.0 {
         0
@@ -1284,6 +1556,7 @@ pub fn cab_wheel_rotation(v: f32) -> u32 {
 }
 
 /// The setting `pad_type`: `xbox`, `ps4`, `ps5`, else `auto`.
+#[rustfmt::skip]
 pub fn pad_type(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "xbox" => "xbox",
@@ -1295,11 +1568,13 @@ pub fn pad_type(v: &str) -> &'static str {
 
 /// The enhanced clouds' quality from a settings file: `low`, else `high` (an `auto` written by
 /// a test build reads as the default too).
+#[rustfmt::skip]
 pub fn cloud_quality(v: &str) -> &'static str {
     if v.trim().eq_ignore_ascii_case("low") { "low" } else { "high" }
 }
 
 /// Which lights cast shadows, from a settings file: `off` or `all`, else `street`.
+#[rustfmt::skip]
 pub fn light_shadows(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "off" | "0" | "none" | "false" => "off",
@@ -1309,6 +1584,7 @@ pub fn light_shadows(v: &str) -> &'static str {
 }
 
 /// The street-scale light from a settings file: `on` or `off`, else `auto`.
+#[rustfmt::skip]
 pub fn street_light(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "on" | "1" | "true" => "on",
@@ -1318,6 +1594,7 @@ pub fn street_light(v: &str) -> &'static str {
 }
 
 /// The rain's quality from a settings file: `medium` or `low`, else `high`.
+#[rustfmt::skip]
 pub fn rain_quality(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "medium" => "medium",
@@ -1328,17 +1605,23 @@ pub fn rain_quality(v: &str) -> &'static str {
 
 /// `view_distance=<metres>` of the settings file: how far around the camera the map's tiles
 /// are kept loaded (OMSI's "visible distance"). None when the file does not say.
+#[rustfmt::skip]
 pub fn view_distance() -> Option<f64> {
     let text = std::fs::read_to_string(Settings::path()?).ok()?;
     text.lines().filter_map(|l| l.trim().split_once('=')).find(|(k, _)| k.trim().eq_ignore_ascii_case("view_distance")).and_then(|(_, v)| v.trim().parse::<f64>().ok()).filter(|v| *v > 0.0)
 }
 
 #[cfg(test)]
+#[rustfmt::skip]
 mod tests;
 #[cfg(test)]
 #[path = "settings/optional_features_tests.rs"]
 mod optional_features_tests;
 
+#[cfg(test)]
+mod renderer_migration_tests;
+
+#[rustfmt::skip]
 impl Settings {
     /// The player's bus's `wearlifespan` for the maintenance condition (OMSI's table).
     pub fn wear_lifespan(&self) -> f32 {
@@ -1346,143 +1629,31 @@ impl Settings {
     }
 }
 
-/// The player's own turn of a bus's mirrors (degrees yaw, pitch per `[add_camera_reflexion]`),
-/// kept per `.bus` file in `~/.openomsi/mirrors.cfg` as `<bus file>|<mirror>=<yaw>,<pitch>`.
-pub fn mirror_offsets(bus: &std::path::Path) -> Vec<[f32; 2]> {
-    let key = bus.to_string_lossy().to_ascii_lowercase();
-    let Some(p) = Settings::path().map(|p| p.with_file_name("mirrors.cfg")) else { return Vec::new() };
-    let text = std::fs::read_to_string(p).unwrap_or_default();
-    let mut out: Vec<[f32; 2]> = Vec::new();
-    for line in text.lines() {
-        let Some((k, v)) = line.rsplit_once('=') else { continue };
-        let Some((file, i)) = k.rsplit_once('|') else { continue };
-        let (Ok(i), Some((y, p))) = (i.trim().parse::<usize>(), v.split_once(',')) else { continue };
-        if file.trim().to_ascii_lowercase() != key || i > 64 {
-            continue;
-        }
-        if out.len() <= i {
-            out.resize(i + 1, [0.0; 2]);
-        }
-        out[i] = [y.trim().parse().unwrap_or(0.0), p.trim().parse().unwrap_or(0.0)];
-    }
-    out
-}
+#[path = "settings/mirrors.rs"]
+mod mirrors;
+pub use mirrors::{mirror_fovs, mirror_offsets, mirror_shifts, save_mirror_state};
 
-/// A bus's mirror shifts (bus frame, m: across, along, up), kept in the same file as the
-/// turns on lines `<bus>|s<n>=x,y,z` (a build that knows only turns skips them).
-pub fn mirror_shifts(bus: &std::path::Path) -> Vec<[f32; 3]> {
-    let key = bus.to_string_lossy().to_ascii_lowercase();
-    let Some(p) = Settings::path().map(|p| p.with_file_name("mirrors.cfg")) else { return Vec::new() };
-    let text = std::fs::read_to_string(p).unwrap_or_default();
-    let mut out: Vec<[f32; 3]> = Vec::new();
-    for line in text.lines() {
-        let Some((k, v)) = line.rsplit_once('=') else { continue };
-        let Some((file, i)) = k.rsplit_once('|') else { continue };
-        let Some(i) = i.trim().strip_prefix('s').and_then(|n| n.parse::<usize>().ok()) else { continue };
-        let xyz: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-        if file.trim().to_ascii_lowercase() != key || i > 64 || xyz.len() != 3 {
-            continue;
-        }
-        if out.len() <= i {
-            out.resize(i + 1, [0.0; 3]);
-        }
-        out[i] = [xyz[0], xyz[1], xyz[2]];
-    }
-    out
-}
-
-/// A bus's mirror field-of-view changes (degrees added to the mirror camera's), on lines
-/// `<bus>|f<n>=degrees` of the same file.
-pub fn mirror_fovs(bus: &std::path::Path) -> Vec<f32> {
-    let key = bus.to_string_lossy().to_ascii_lowercase();
-    let Some(p) = Settings::path().map(|p| p.with_file_name("mirrors.cfg")) else { return Vec::new() };
-    let text = std::fs::read_to_string(p).unwrap_or_default();
-    let mut out: Vec<f32> = Vec::new();
-    for line in text.lines() {
-        let Some((k, v)) = line.rsplit_once('=') else { continue };
-        let Some((file, i)) = k.rsplit_once('|') else { continue };
-        let Some(i) = i.trim().strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) else { continue };
-        let Ok(d) = v.trim().parse::<f32>() else { continue };
-        if file.trim().to_ascii_lowercase() != key || i > 64 {
-            continue;
-        }
-        if out.len() <= i {
-            out.resize(i + 1, 0.0);
-        }
-        out[i] = d.clamp(-60.0, 60.0);
-    }
-    out
-}
-
-/// Keep a bus's mirror turns, shifts and field-of-view changes (see [`mirror_offsets`],
-/// [`mirror_shifts`], [`mirror_fovs`]).
-pub fn save_mirror_state(bus: &std::path::Path, offsets: &[[f32; 2]], shifts: &[[f32; 3]], fovs: &[f32]) {
-    let key = bus.to_string_lossy().to_ascii_lowercase();
-    let Some(p) = Settings::path().map(|p| p.with_file_name("mirrors.cfg")) else { return };
-    let text = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|l| l.rsplit_once('=').and_then(|(k, _)| k.rsplit_once('|')).is_none_or(|(f, _)| f.trim().to_ascii_lowercase() != key))
-        .map(str::to_string)
-        .collect();
-    for (i, o) in offsets.iter().enumerate() {
-        if o[0].abs() > 0.01 || o[1].abs() > 0.01 {
-            lines.push(format!("{}|{i}={:.1},{:.1}", bus.to_string_lossy(), o[0], o[1]));
-        }
-    }
-    for (i, s) in shifts.iter().enumerate() {
-        if s.iter().any(|v| v.abs() > 0.002) {
-            lines.push(format!("{}|s{i}={:.3},{:.3},{:.3}", bus.to_string_lossy(), s[0], s[1], s[2]));
-        }
-    }
-    for (i, d) in fovs.iter().enumerate() {
-        if d.abs() > 0.05 {
-            lines.push(format!("{}|f{i}={:.1}", bus.to_string_lossy(), d));
-        }
-    }
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&p, lines.join("\n") + "\n");
-}
-/// `resolution=` (or `window_size=`) of a settings text, the last one written.
-pub fn resolution_of(text: &str) -> Option<(u32, u32)> {
-    let v = text.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| matches!(k.trim().to_ascii_lowercase().as_str(), "resolution" | "window_size")).last()?.1;
-    let (w, h) = omsi_launcher_lib::resolution_text(v).split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
-    Some((w?, h?))
-}
-
-pub fn fullscreen_scene_cap(fullscreen: bool, spanned: bool, resolution: Option<(u32, u32)>) -> Option<(u32, u32)> {
-    resolution.filter(|_| fullscreen && !spanned)
-}
+#[path = "settings/resolution.rs"]
+mod resolution;
+pub use resolution::resolution_of;
+use resolution::resolution_value;
 
 #[cfg(test)]
-mod resolution_tests {
-    #[test]
-    fn the_window_size_is_read_from_the_settings() {
-        assert_eq!(super::resolution_of("msaa=4\nresolution=1280x800\n"), Some((1280, 800)));
-        assert_eq!(super::resolution_of("resolution=auto\n"), None);
-        assert_eq!(super::resolution_of("window_size=1920*1080\n"), Some((1920, 1080)));
-        assert_eq!(super::resolution_of("vsync=1\n"), None);
-    }
-
-    #[test]
-    fn the_scene_cap_follows_fullscreen_both_ways() {
-        let set = Some((1280, 720));
-        assert_eq!(super::fullscreen_scene_cap(true, false, set), set);
-        assert_eq!(super::fullscreen_scene_cap(false, false, set), None);
-        assert_eq!(super::fullscreen_scene_cap(true, true, set), None);
-        assert_eq!(super::fullscreen_scene_cap(true, false, None), None);
-    }
-}
+#[path = "settings/resolution_tests.rs"]
+#[rustfmt::skip]
+mod resolution_tests;
 
 #[cfg(test)]
+#[rustfmt::skip]
 mod right_stick_look_tests;
 #[cfg(test)]
+#[rustfmt::skip]
 mod sim_thread_tests;
 #[cfg(test)]
+#[rustfmt::skip]
 mod full_tank_tests;
 #[cfg(test)]
+#[rustfmt::skip]
 mod road_snow_tests;
 
 /// The driver's seat per bus (`~/.openomsi/seats.cfg`, a line `bus|x|y|z|pitch` each, the
@@ -1490,61 +1661,29 @@ mod road_snow_tests;
 /// menu was one for every bus: fitted to a Solaris, every other bus put the driver
 /// somewhere else than its `.bus` file does (#1355). A bus that has none takes the
 /// settings' own seat, which is where a seat set before this lives on.
-pub mod bus_seats {
-    use std::path::PathBuf;
+#[path = "settings/bus_seats.rs"]
+#[rustfmt::skip]
+pub mod bus_seats;
 
-    fn path() -> Option<PathBuf> {
-        crate::lan::data_dir().map(|d| d.join("seats.cfg"))
-    }
+#[cfg(test)]
+#[path = "settings/others_detail_tests.rs"]
+mod others_detail_tests;
 
-    fn key(bus: &str) -> String {
-        bus.trim().replace('\\', "/").to_ascii_lowercase()
-    }
-
-    fn read() -> Vec<(String, [f32; 3], f32)> {
-        let Some(t) = path().and_then(|p| std::fs::read_to_string(p).ok()) else { return Vec::new() };
-        t.lines().filter_map(parse).collect()
-    }
-
-    fn parse(line: &str) -> Option<(String, [f32; 3], f32)> {
-        let mut f = line.rsplitn(5, '|');
-        let pitch = f.next()?.trim().parse().ok()?;
-        let z = f.next()?.trim().parse().ok()?;
-        let y = f.next()?.trim().parse().ok()?;
-        let x = f.next()?.trim().parse().ok()?;
-        let bus = f.next()?.to_string();
-        (!bus.is_empty()).then_some((bus, [x, y, z], pitch))
-    }
-
-    /// The seat kept for `bus` (its `.bus` path), if one is.
-    pub fn of(bus: &str) -> Option<([f32; 3], f32)> {
-        let k = key(bus);
-        read().into_iter().find(|e| e.0 == k).map(|e| (e.1, e.2))
-    }
-
-    /// Keep `seat` and `pitch` for `bus`.
-    pub fn remember(bus: &str, seat: [f32; 3], pitch: f32) {
-        let Some(p) = path() else { return };
-        let k = key(bus);
-        let mut all = read();
-        all.retain(|e| e.0 != k);
-        all.push((k, seat, pitch));
-        let text: String = all.iter().map(|(b, s, pt)| format!("{b}|{}|{}|{}|{pt}\n", s[0], s[1], s[2])).collect();
-        let _ = std::fs::write(p, text);
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn a_line_is_read_back() {
-            assert_eq!(super::parse("vehicles/man_nl_ng/man_en92_main.bus|0.1|-0.2|0.05|3"), Some(("vehicles/man_nl_ng/man_en92_main.bus".to_string(), [0.1, -0.2, 0.05], 3.0)));
-            // (a | in the path stays in it: the numbers are the last four fields)
-            assert_eq!(super::parse("a|b.bus|0|0|0|0").map(|e| e.0), Some("a|b.bus".to_string()));
-            assert_eq!(super::parse("broken"), None);
-        }
-    }
-}
+#[path = "settings/passenger_mass.rs"]
+mod passenger_mass;
 
 #[cfg(test)]
 #[path = "settings/passenger_connections_tests.rs"]
+#[rustfmt::skip]
 mod passenger_connections_tests;
+
+#[cfg(test)]
+#[path = "settings/pax_stop_numbers_exact_tests.rs"]
+mod pax_stop_numbers_exact_tests;
+
+#[cfg(test)]
+#[path = "settings/axis_dead_zones_tests.rs"]
+mod axis_dead_zones_tests;
+#[cfg(test)]
+#[path = "settings/pax_late_tolerance_tests.rs"]
+mod pax_late_tolerance_tests;

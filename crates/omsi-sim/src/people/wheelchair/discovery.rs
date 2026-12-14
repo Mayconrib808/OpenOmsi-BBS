@@ -266,7 +266,17 @@ pub fn detect(v: &VehicleInstance, c: &Cabin) -> Detection {
             return d.clone();
         }
     }
-    let mut d = discover(v, c, key);
+    let mut d = if let Some(p) = torino_s_access(v, c) {
+        // The wheelchair symbol on the front bulkhead is not another bay.
+        Detection {
+            profile: Some(p.clone()),
+            profiles: vec![p],
+            reasons: vec!["Torino S: folding seat opposite central double door, assisted lift".into()],
+            family: format!("{key:016x}"), native_meshes: vec![], static_equipment: vec![], access_profiles: vec![],
+        }
+    } else {
+        discover(v, c, key)
+    };
     if d.profiles.is_empty() {
         if let Some(profile)=calibrated_profile(v,c) {
             d.reasons.push("Exact previously gameplay-tested geometry: calibrated access route".into());
@@ -281,6 +291,52 @@ pub fn detect(v: &VehicleInstance, c: &Cabin) -> Detection {
     }
     d
 }
+/// Both chassis use these two leaves and the same seat. The [passpos] for the
+/// folding seat has no switch_var; the cockpit script reads its occupancy
+/// directly. The 0.763 m step is below the deck that the lift must reach.
+fn torino_s_access(v: &VehicleInstance, cabin: &Cabin) -> Option<Profile> {
+    let ty = &v.ty;
+    let leaf = |file: &str, variable: &str, y: f32| {
+        ty.meshes.iter().enumerate().any(|(i, mesh)| {
+            let def = &ty.model.meshes[mesh.def_index];
+            let (lo, hi) = ty.mesh_boxes[i];
+            def.file.replace('\\', "/").ends_with(file)
+                && def.animations.iter().any(|a| a.variable == variable && a.factor.abs() >= 85.0)
+                && (lo - Vec3::new(1.0184, y, 0.4694)).abs().max_element() < 0.005
+                && (hi - Vec3::new(1.12057, y + 0.57578, 2.68883)).abs().max_element() < 0.005
+                && v.var(variable).is_some()
+        })
+    };
+    if !leaf("/Exterior/Porta_2.o3d", "door_4", -0.55288)
+        || !leaf("/Exterior/Porta_3.o3d", "door_5", -1.12866)
+    {
+        return None;
+    }
+    let exit_index = cabin.exits.iter().position(|d|
+        (d.inside - Vec3::new(0.845, -0.568, 0.763)).length() < 0.005)?;
+    let bay = Vec3::new(-0.72, -0.62, 1.053);
+    let fold = fold_seat(ty, cabin, bay)?;
+    if !fold.variable.eq_ignore_ascii_case("klappsitzL")
+        || !cabin.graph.points.iter().any(|q| (*q - Vec3::new(0.0, -0.568, 1.053)).length() < 0.005)
+        || !cabin.seats.iter().any(|s| s.seated && (s.floor - Vec3::new(-0.72, -0.93, 1.053)).length() < 0.04)
+    {
+        return None;
+    }
+    let p = Profile {
+        schema: 1, name: "Torino S · plataforma central e banco retrátil".into(),
+        equipment: Equipment::AddedLift, threshold: Vec3::new(1.15, -0.553, 1.053),
+        bay, route: vec![Vec3::new(0.505, -0.568, 1.053), Vec3::new(0.0, -0.568, 1.053)],
+        bay_heading: 0.0, door_var: "door_4".into(), door_vars: vec!["door_5".into()],
+        door_open_value: 0.95, exit_index, clear_width: 1.05, platform_length: 1.4,
+        fold: Some(fold), native: None, native_ground_var: None, native_floor_var: None,
+        native_height_var: None, native_stowed_var: None, deploy_trigger: None,
+        stow_trigger: None, raise_trigger: None, lower_trigger: None, alight_trigger: None,
+        replacement_meshes: Vec::new(), maneuvers: Vec::new(),
+    };
+    p.validate().ok()?;
+    Some(p)
+}
+
 fn calibrated_profile(v:&VehicleInstance,c:&Cabin)->Option<Profile> {
     // Match geometry, never installation directories or a driver's vehicle name.
     // This is the Torino 2007 route already exercised in the player's real game.
@@ -1531,7 +1587,7 @@ mod tests {
              [pathpnt]\n1.15\n-3.83\n1.07\n[pathlink]\n0\n1\n[pathlink]\n1\n2\n").unwrap();
         let def=omsi_vehicle::Vehicle{path:dir.join("fixture.bus"),passenger_cabin:Some("cabin.cfg".into()),
             paths:Some("paths.cfg".into()),..Default::default()};
-        let c=Cabin::load_train(&[(&def,Vec3::ZERO,f32::INFINITY)]).unwrap();
+        let c=Cabin::load_train(&[(&def,Vec3::ZERO,f32::INFINITY, false)]).unwrap();
         std::fs::remove_dir_all(dir).unwrap();c
     }
     #[test]
@@ -1557,6 +1613,7 @@ mod tests {
     #[test]
     fn reserved_material_bounds_do_not_use_the_whole_interior_mesh() {
         let m=crate::vehicle::VehicleMesh{
+            stamp: Default::default(),
             def_index:0,data:omsi_geometry::MeshData{
                 positions:vec![Vec3::new(1.0,4.0,1.0),Vec3::new(1.0,5.0,2.0),Vec3::new(0.5,5.0,2.0),
                     Vec3::new(-1.19,-4.55,1.07),Vec3::new(-0.36,-3.19,2.43),Vec3::new(-1.19,-3.19,2.43)],
@@ -1700,6 +1757,7 @@ mod tests {
         let ty = std::sync::Arc::make_mut(&mut v.ty);
         ty.model.meshes.push(definition.clone());
         ty.meshes.push(crate::vehicle::VehicleMesh {
+            stamp: Default::default(),
             def_index: 0,
             data: Default::default(),
             pick_geometry: Default::default(),

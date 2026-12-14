@@ -15,14 +15,17 @@ pub mod commands;
 pub mod coop;
 pub mod drive_share;
 pub mod config;
+pub mod crew;
 pub mod game;
 pub mod gateway;
-pub mod host;
 pub mod handover;
+pub mod host;
 mod join;
-pub mod mirror;
 pub mod map_pack;
+pub mod mirror;
 pub mod mods;
+pub mod others;
+pub mod parked;
 pub mod passenger;
 pub mod public_list;
 pub mod remote;
@@ -35,8 +38,7 @@ use std::path::PathBuf;
 
 /// `~/.openomsi`: the session's status file, the LAN mods' store.
 pub fn data_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".openomsi"))
+    omsi_cfg::folders::user_dir()
 }
 
 pub use omsi_net::LEFT_SERVER;

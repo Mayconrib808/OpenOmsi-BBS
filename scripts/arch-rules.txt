@@ -31,6 +31,9 @@ forbid omsi-render omsi-vehicle
 
 # File formats and content stay below the simulation and presentation.
 forbid omsi-cfg omsi-*
+# The independent publisher format has no game dependencies; cfg supplies its VFS adapter.
+allow omsi-cfg omsi-pack
+forbid omsi-pack omsi-*
 forbid omsi-o3d omsi-sim
 forbid omsi-o3d omsi-render
 forbid omsi-texture omsi-sim
@@ -192,5 +195,5 @@ forbid omsi-guard omsi-scene
 forbid omsi-guard omsi-audio
 forbid omsi-guard omsi-launcher-model
 
-# Lines of Rust in crates/omsi-app (may grow 2 % past this; lower with --update).
-app-lines 85076
+# Net lines of Rust (added minus removed) a change may add to crates/omsi-app, its tests aside.
+app-growth 300

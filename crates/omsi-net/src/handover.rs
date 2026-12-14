@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 // Protocol 15 reserves 0xBA/0xBB for traffic, 0xBC for voice and, since
 // upstream 0.3.43, 0xBD for freetex. Coop handover must use its own byte.
-pub const MAGIC: u8 = 0xBE;
+// Protocol 18 reserves 0xBE for coupled cars. Keep Coop transfer distinct.
+pub const MAGIC: u8 = 0xBF;
 const HEAD: usize = 36;
 const CHUNK: usize = 1024;
 const MAX_SIZE: usize = 512 * 1024;

@@ -806,7 +806,7 @@ impl App {
                     .vehicle
                     .host
                     .change_coins
-                    .push((a.index as usize, 0.0));
+                    .push(a.index as usize);
             }
             return true;
         }

@@ -31,9 +31,23 @@ impl Player {
     fn reach(&self, origin: DVec3, dir: Vec3) -> Reach {
         let (dir, outside) = (dir.normalize_or_zero(), self.occlude_controls);
         let v = &self.vehicle;
-        let mut reach = reach_into(&v.ty, &v.mesh_props, |i| v.mesh_local_transform(i), (origin - v.position).as_vec3(), dir, outside);
+        let mut reach = reach_into(
+            &v.ty,
+            &v.mesh_props,
+            |i| v.mesh_local_transform(i),
+            (origin - v.position).as_vec3(),
+            dir,
+            outside,
+        );
         for tr in &v.trailers {
-            let part = reach_into(&tr.ty, &tr.mesh_props, |i| tr.mesh_local_transform(i), (origin - tr.position).as_vec3(), dir, outside);
+            let part = reach_into(
+                &tr.ty,
+                &tr.mesh_props,
+                |i| tr.mesh_local_transform(i),
+                (origin - tr.position).as_vec3(),
+                dir,
+                outside,
+            );
             reach = Reach(reach.0.min(part.0));
         }
         reach
@@ -41,15 +55,31 @@ impl Player {
 
     /// The page (`[htmltexture]`, or a script texture an `.opl` plugin draws) under a ray and
     /// where it lands on it: the script texture index and `u`/`v` from 0 to 1, `v` down.
-    pub(crate) fn html_hit(&self, origin: DVec3, dir: Vec3, plugins: &omsi_plugin::TexturePointer) -> Option<(usize, f32, f32)> {
+    pub(crate) fn html_hit(
+        &self,
+        origin: DVec3,
+        dir: Vec3,
+        plugins: &omsi_plugin::TexturePointer,
+    ) -> Option<(usize, f32, f32)> {
         pick_html_in(&self.vehicle, origin, dir, &plugins.pages)
     }
 
     /// A press, release or move on a page. What the page does with it (`omsi.setVar`,
     /// `omsi.trigger`) reaches the bus at once; on a plugin's texture it waits for the plugin.
-    pub(crate) fn html_pointer(&mut self, page: usize, u: f32, v: f32, kind: omsi_sim::htmltex::PointerKind, plugins: &mut omsi_plugin::TexturePointer) -> bool {
+    pub(crate) fn html_pointer(
+        &mut self,
+        page: usize,
+        u: f32,
+        v: f32,
+        kind: omsi_sim::htmltex::PointerKind,
+        plugins: &mut omsi_plugin::TexturePointer,
+    ) -> bool {
         use omsi_sim::htmltex::PointerKind as K;
-        let k = match kind { K::Down => omsi_plugin::POINTER_DOWN, K::Move => omsi_plugin::POINTER_MOVE, K::Up => omsi_plugin::POINTER_UP };
+        let k = match kind {
+            K::Down => omsi_plugin::POINTER_DOWN,
+            K::Move => omsi_plugin::POINTER_MOVE,
+            K::Up => omsi_plugin::POINTER_UP,
+        };
         plugins.push(page, k, u, v) || self.vehicle.html_pointer(page, u, v, kind)
     }
 
@@ -67,9 +97,10 @@ impl Player {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn surface_hit(&self, origin: DVec3, dir: Vec3) -> Option<DVec3> {
         let (mut nearest, nearest_control) = self.nearest_hits(origin, dir);
-        if nearest_control.is_finite() { nearest = nearest_control; }
-        (nearest.is_finite() && nearest < 8.0)
-            .then(|| origin + (dir * nearest).as_dvec3())
+        if nearest_control.is_finite() {
+            nearest = nearest_control;
+        }
+        (nearest.is_finite() && nearest < 8.0).then(|| origin + (dir * nearest).as_dvec3())
     }
 
     /// How far along a ray the bus (any visible mesh, trailers too) is.
@@ -81,11 +112,18 @@ impl Player {
     pub(crate) fn is_mesh_glass(&self, trailer: Option<usize>, i: usize) -> bool {
         let (ty, def_idx) = match trailer {
             None => (&self.vehicle.ty, self.vehicle.ty.meshes[i].def_index),
-            Some(ti) => (&self.vehicle.trailers[ti].ty, self.vehicle.trailers[ti].ty.meshes[i].def_index),
+            Some(ti) => (
+                &self.vehicle.trailers[ti].ty,
+                self.vehicle.trailers[ti].ty.meshes[i].def_index,
+            ),
         };
         let def = &ty.model.meshes[def_idx];
         let file_low = def.file.to_ascii_lowercase();
-        if file_low.contains("glas") || file_low.contains("scheibe") || file_low.contains("window") || file_low.contains("fenster") {
+        if file_low.contains("glas")
+            || file_low.contains("scheibe")
+            || file_low.contains("window")
+            || file_low.contains("fenster")
+        {
             return true;
         }
         def.materials.iter().any(|m| m.alpha == 2)
@@ -96,21 +134,33 @@ impl Player {
         let mut nearest = f32::INFINITY;
         let o = (origin - self.vehicle.position).as_vec3();
         for (i, mesh) in self.vehicle.ty.meshes.iter().enumerate() {
-            if !self.vehicle.mesh_props[i].visible || self.is_mesh_glass(None, i) { continue; }
+            if !self.vehicle.mesh_props[i].visible || self.is_mesh_glass(None, i) {
+                continue;
+            }
             let transform = self.vehicle.mesh_local_transform(i);
-            if !ray_may_hit(&self.vehicle.ty, i, &transform, o, dir, 0.0) { continue; }
+            if !ray_may_hit(&self.vehicle.ty, i, &transform, o, dir, 0.0) {
+                continue;
+            }
             if let Some(t) = omsi_geometry::ray_mesh(o, dir, &mesh.data, &transform) {
-                if t > 0.02 && t < nearest { nearest = t; }
+                if t > 0.02 && t < nearest {
+                    nearest = t;
+                }
             }
         }
         for (ti, trailer) in self.vehicle.trailers.iter().enumerate() {
             let o = (origin - trailer.position).as_vec3();
             for (i, mesh) in trailer.ty.meshes.iter().enumerate() {
-                if !trailer.mesh_props[i].visible || self.is_mesh_glass(Some(ti), i) { continue; }
+                if !trailer.mesh_props[i].visible || self.is_mesh_glass(Some(ti), i) {
+                    continue;
+                }
                 let transform = trailer.mesh_local_transform(i);
-                if !ray_may_hit(&trailer.ty, i, &transform, o, dir, 0.0) { continue; }
+                if !ray_may_hit(&trailer.ty, i, &transform, o, dir, 0.0) {
+                    continue;
+                }
                 if let Some(t) = omsi_geometry::ray_mesh(o, dir, &mesh.data, &transform) {
-                    if t > 0.02 && t < nearest { nearest = t; }
+                    if t > 0.02 && t < nearest {
+                        nearest = t;
+                    }
                 }
             }
         }
@@ -121,7 +171,11 @@ impl Player {
     /// mesh `i` (of coupled part `trailer`, or of the bus itself), so it cannot be reached.
     fn control_hidden(&self, origin: DVec3, dir: Vec3, trailer: Option<usize>, i: usize) -> bool {
         let (ty, position, xf) = match trailer {
-            None => (&self.vehicle.ty, self.vehicle.position, self.vehicle.mesh_local_transform(i)),
+            None => (
+                &self.vehicle.ty,
+                self.vehicle.position,
+                self.vehicle.mesh_local_transform(i),
+            ),
             Some(ti) => {
                 let t = &self.vehicle.trailers[ti];
                 (&t.ty, t.position, t.mesh_local_transform(i))
@@ -151,28 +205,50 @@ impl Player {
         let vehicle = &self.vehicle;
         let o = (origin - vehicle.position).as_vec3();
         for (i, mesh) in vehicle.ty.meshes.iter().enumerate() {
-            if !vehicle.mesh_props[i].visible { continue; }
+            if !vehicle.mesh_props[i].visible {
+                continue;
+            }
             let transform = vehicle.mesh_local_transform(i);
-            if !ray_may_hit(&vehicle.ty, i, &transform, o, dir, 0.0) { continue; }
+            if !ray_may_hit(&vehicle.ty, i, &transform, o, dir, 0.0) {
+                continue;
+            }
             if let Some(t) = omsi_geometry::ray_mesh(o, dir, &mesh.data, &transform) {
                 if t > 0.02 {
-                    if t < nearest { nearest = t; }
-                    if vehicle.ty.model.meshes[mesh.def_index].mouse_event.is_some()
-                        && t < nearest_control { nearest_control = t; }
+                    if t < nearest {
+                        nearest = t;
+                    }
+                    if vehicle.ty.model.meshes[mesh.def_index]
+                        .mouse_event
+                        .is_some()
+                        && t < nearest_control
+                    {
+                        nearest_control = t;
+                    }
                 }
             }
         }
         for trailer in &vehicle.trailers {
             let o = (origin - trailer.position).as_vec3();
             for (i, mesh) in trailer.ty.meshes.iter().enumerate() {
-                if !trailer.mesh_props[i].visible { continue; }
+                if !trailer.mesh_props[i].visible {
+                    continue;
+                }
                 let transform = trailer.mesh_local_transform(i);
-                if !ray_may_hit(&trailer.ty, i, &transform, o, dir, 0.0) { continue; }
+                if !ray_may_hit(&trailer.ty, i, &transform, o, dir, 0.0) {
+                    continue;
+                }
                 if let Some(t) = omsi_geometry::ray_mesh(o, dir, &mesh.data, &transform) {
                     if t > 0.02 {
-                        if t < nearest { nearest = t; }
-                        if trailer.ty.model.meshes[mesh.def_index].mouse_event.is_some()
-                            && t < nearest_control { nearest_control = t; }
+                        if t < nearest {
+                            nearest = t;
+                        }
+                        if trailer.ty.model.meshes[mesh.def_index]
+                            .mouse_event
+                            .is_some()
+                            && t < nearest_control
+                        {
+                            nearest_control = t;
+                        }
                     }
                 }
             }
@@ -185,14 +261,25 @@ impl Player {
     /// "this is not a control" from "the cursor is not hitting anything".
     /// The flag beside it: a `[mouseevent]` mesh is under the ray, named or not - Omsi.exe
     /// shows the hand cursor over any of them (0x6f34c0 @0x6f45b4).
-    pub(crate) fn hovered_part(&self, origin: DVec3, dir: Vec3, spread: f32) -> (Option<(String, bool)>, bool) {
+    pub(crate) fn hovered_part(
+        &self,
+        origin: DVec3,
+        dir: Vec3,
+        spread: f32,
+    ) -> (Option<(String, bool)>, bool) {
         if let Some(i) = self.pick(origin, dir, spread) {
             let def = &self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index];
             if let Some(ev) = def.mouse_event.clone() {
                 // a whole panel that can be dragged into place (the VDV dashboard's
                 // `VDV_position`) is no switch to name: its name covered the whole cockpit
                 // (the hand still shows over it, a door leaf or the steering column)
-                let big = self.vehicle.ty.mesh_bounds.get(i).map(|b| b.1 > 0.45).unwrap_or(false);
+                let big = self
+                    .vehicle
+                    .ty
+                    .mesh_bounds
+                    .get(i)
+                    .map(|b| b.1 > 0.45)
+                    .unwrap_or(false);
                 if big {
                     return (None, true);
                 }
@@ -236,62 +323,131 @@ impl Player {
         Some((name, false))
     }
 
+    /// A cab control's trigger as a click fires it; while a click waits for its frame, it
+    /// waits behind that one (see [`UnframedClick`]).
+    // (no key of this app fires a cab control by its trigger yet; its tests do)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn trigger_cab_control(&mut self, ev: &str) -> bool {
+        if let Some(click) = self.unframed_click.as_mut() {
+            click.queue(ClickTarget::Control(ev.to_string()));
+            return self.vehicle.has_trigger(ev);
+        }
+        self.fire_cab_control(ev)
+    }
+
+    fn fire_cab_control(&mut self, ev: &str) -> bool {
+        let was_interlocked = omsi_sim::input::is_stop_brake_interlocked(&self.vehicle);
+        let plain = self.vehicle.trigger(ev);
+        self.unframed_click = Some(UnframedClick::new(ev));
+        omsi_sim::input::maybe_release_held_brake(&self.vehicle, &mut self.axes, was_interlocked);
+        plain
+    }
+
     pub(crate) fn click(&mut self, origin: DVec3, dir: Vec3, spread: f32) -> Option<usize> {
+        match self.pick_click(origin, dir, spread) {
+            Some(target) => Some(self.click_target(target)),
+            None => {
+                // (a click on nothing lets the button go)
+                match self.unframed_click.as_mut() {
+                    Some(click) => click.let_go(true),
+                    None => self.release(),
+                }
+                None
+            }
+        }
+    }
+
+    /// Press what a click found. A second click before the frame that reads the first waits
+    /// for that frame and is pressed after it, so the scripts see both, in order.
+    pub(crate) fn click_target(&mut self, target: ClickTarget) -> usize {
+        let i = target.mesh();
+        if let Some(click) = self.unframed_click.as_mut() {
+            click.let_go(true);
+            click.queue(target);
+            return i;
+        }
         self.release();
+        self.press(target);
+        i
+    }
+
+    fn pick_click(&self, origin: DVec3, dir: Vec3, spread: f32) -> Option<ClickTarget> {
         if let Some(i) = self.pick(origin, dir, spread) {
-            let ev = self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index]
-                .mouse_event
-                .clone()
-                .unwrap();
-            log::info!("mouse event {ev}");
-            let plain = self.vehicle.trigger(&ev);
-            // Momentary `[mouseevent]` buttons (Aachen ibox / ticket printer, #744) set a
-            // flag in the press trigger and clear it in `_drag` / `_off`. The frame script
-            // is what acts on the flag. Run that frame now, before the next redraw's
-            // `_drag` (or a quick `_off`) zeroes it and the click does nothing.
-            self.vehicle.update_scripts_only(0.0);
-            // Clear the press flag immediately after the frame consumed it. Otherwise a
-            // held click can be processed again on the next `tick` (digit keys append
-            // twice: `1`→`11`, and ibox `0`/`D11` becomes `1`→`10`→`100`).
-            self.clear_momentary_mouse_flag(&ev);
-            self.pressed_mesh = Some(i);
-            self.press_info = (plain, 0.0);
-            self.auto_drag = None;
-            return Some(i);
+            return Some(ClickTarget::Bus(i));
         }
         let (ti, i) = self.pick_trailer(origin, dir, spread)?;
-        let ev = self.vehicle.trailers[ti].ty.model.meshes
-            [self.vehicle.trailers[ti].ty.meshes[i].def_index]
-            .mouse_event
-            .clone()
-            .unwrap();
-        log::info!("trailer mouse event {ev} (part {ti})");
-        self.vehicle.trigger(&ev);
-        self.vehicle.update_scripts_only(0.0);
-        self.clear_momentary_mouse_flag(&ev);
-        self.pressed_trailer_mesh = Some((ti, i));
-        Some(i)
+        Some(ClickTarget::Trailer(ti, i))
+    }
+
+    fn press(&mut self, target: ClickTarget) {
+        match target {
+            ClickTarget::Bus(i) => {
+                let ev = self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index]
+                    .mouse_event
+                    .clone()
+                    .unwrap();
+                log::info!("mouse event {ev}");
+                let plain = self.fire_cab_control(&ev);
+                self.pressed_mesh = Some(i);
+                self.press_info = (plain, 0.0);
+                self.auto_drag = None;
+            }
+            ClickTarget::Trailer(ti, i) => {
+                let ev = self.vehicle.trailers[ti].ty.model.meshes
+                    [self.vehicle.trailers[ti].ty.meshes[i].def_index]
+                    .mouse_event
+                    .clone()
+                    .unwrap();
+                log::info!("trailer mouse event {ev} (part {ti})");
+                let was_interlocked = omsi_sim::input::is_stop_brake_interlocked(&self.vehicle);
+                if !self.vehicle.trigger_part(ti, &ev) {
+                    self.vehicle.trigger(&ev);
+                }
+                self.unframed_click = Some(UnframedClick::new(&ev));
+                omsi_sim::input::maybe_release_held_brake(
+                    &self.vehicle,
+                    &mut self.axes,
+                    was_interlocked,
+                );
+                self.pressed_trailer_mesh = Some((ti, i));
+            }
+            ClickTarget::Control(ev) => {
+                self.fire_cab_control(&ev);
+            }
+        }
+    }
+
+    /// After the frame that met a click: a momentary key's flag is cleared (see
+    /// `clear_momentary_mouse_flag`), a button let go before the frame is let go now, and the
+    /// next click waiting is pressed (its frame is the next one).
+    pub(crate) fn settle_click(&mut self) {
+        let Some(mut click) = self.unframed_click.take() else {
+            return;
+        };
+        self.clear_momentary_mouse_flag(&click.ev);
+        if let Some(allow_auto_drag) = click.release {
+            self.release_mouse(allow_auto_drag);
+        }
+        let mut waiting = std::mem::take(&mut click.waiting);
+        if let Some(next) = waiting.pop_front() {
+            self.press(next.target);
+            // (the mouse moved while it waited: its drag, after its press)
+            if next.motion != (0.0, 0.0) {
+                self.drag(next.motion.0, next.motion.1);
+            }
+            if let Some(pressed) = self.unframed_click.as_mut() {
+                pressed.release = next.release;
+                pressed.waiting = waiting;
+            }
+        }
     }
 
     /// Aachen ibox / ticket-printer style: press sets a flag, `_drag` / `_off` clear it.
     fn clear_momentary_mouse_flag(&mut self, ev: &str) {
+        if !is_momentary_flag_key(&self.vehicle, ev) {
+            return;
+        }
         let drag = format!("{ev}_drag");
-        if self.vehicle.ty.program.trigger(&drag).is_none()
-            && self
-                .vehicle
-                .trailers
-                .iter()
-                .all(|t| t.ty.program.trigger(&drag).is_none())
-        {
-            return;
-        }
-        let low = ev.to_ascii_lowercase();
-        // Only flag-style momentary keys (ibox `*_taste_*`, ticket printer). Rotary knobs
-        // also have `_drag` but use mouse deltas; a zero `_drag` right after press would
-        // disturb them.
-        if !(low.contains("taste") || low.contains("ibox") || low.contains("ticket")) {
-            return;
-        }
         self.vehicle.host.mouse = (0.0, 0.0);
         self.vehicle.trigger(&drag);
         self.vehicle.host.mouse = (0.0, 0.0);
@@ -301,6 +457,21 @@ impl Player {
     /// movement in `mouse_x` / `mouse_y`, which is how the rotary knobs, the sun blind, the
     /// driver's window and the ignition key are operated.
     pub(crate) fn drag(&mut self, dx: f32, dy: f32) {
+        // A click waiting for its frame takes the motion that comes after it (it is dragged
+        // once it is pressed); a control let go before its frame is not dragged any more.
+        if let Some(click) = self.unframed_click.as_mut() {
+            match click.waiting.back_mut() {
+                Some(w) => {
+                    if w.release.is_none() {
+                        w.motion.0 += dx;
+                        w.motion.1 += dy;
+                    }
+                    return;
+                }
+                None if click.release.is_some() => return,
+                None => {}
+            }
+        }
         let (ev, trailer) = if let Some(i) = self.pressed_mesh {
             let Some(ev) = self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index]
                 .mouse_event
@@ -308,7 +479,7 @@ impl Player {
             else {
                 return;
             };
-            (ev, false)
+            (ev, None)
         } else if let Some((ti, i)) = self.pressed_trailer_mesh {
             let Some(ev) = self.vehicle.trailers[ti].ty.model.meshes
                 [self.vehicle.trailers[ti].ty.meshes[i].def_index]
@@ -317,16 +488,17 @@ impl Player {
             else {
                 return;
             };
-            (ev, true)
+            (ev, Some(ti))
         } else {
             return;
         };
         let name = format!("{ev}_drag");
         self.press_info.1 += dx.abs() + dy.abs();
         self.vehicle.host.mouse = (dx, dy);
-        self.vehicle.trigger(&name);
+        if !trailer.is_some_and(|ti| self.vehicle.trigger_part(ti, &name)) {
+            self.vehicle.trigger(&name);
+        }
         self.vehicle.host.mouse = (0.0, 0.0);
-        let _ = trailer;
     }
 
     /// One notch of the mouse wheel over a switch: `<event>_drag` with the notch as the
@@ -356,7 +528,10 @@ impl Player {
     pub(crate) fn release_keeping(&mut self) {
         if let Some(i) = self.pressed_mesh.take() {
             let def = &self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index];
-            log::info!("mouse event {:?}: let go with the right button held, the switch stays", def.mouse_event);
+            log::info!(
+                "mouse event {:?}: let go with the right button held, the switch stays",
+                def.mouse_event
+            );
         }
         self.pressed_trailer_mesh = None;
     }
@@ -383,7 +558,11 @@ impl Player {
     }
 
     pub(crate) fn release_for_menu(&mut self, vr_active: bool) {
-        if vr_active { self.release_precise(); } else { self.release(); }
+        if vr_active {
+            self.release_precise();
+        } else {
+            self.release();
+        }
     }
 
     fn cancel_auto_drag(&mut self) {
@@ -394,6 +573,10 @@ impl Player {
     }
 
     fn release_mouse(&mut self, allow_auto_drag: bool) {
+        if let Some(click) = self.unframed_click.as_mut() {
+            click.let_go(allow_auto_drag);
+            return;
+        }
         if let Some(i) = self.pressed_mesh.take() {
             let ty = self.vehicle.ty.clone();
             let def = &ty.model.meshes[ty.meshes[i].def_index];
@@ -402,13 +585,75 @@ impl Player {
                 // a plain click on a control the scripts only know as a drag: dragged to its
                 // other end (a click opened the NL/NG driver's door by the mouse's jitter
                 // and a second click never shut it again)
-                let anim = def.animations.first().map(|a| a.variable.clone()).filter(|v| !v.trim().is_empty() && v.trim().parse::<f32>().is_err());
-                if let (true, Some(var)) = (
-                    allow_auto_drag && auto_drag_click(&ev, self.press_info.0, self.press_info.1), anim) {
-                    let now = self.vehicle.var(&var).unwrap_or(0.0);
-                    let target = if now > 0.5 { 0.0 } else { 1.0 };
-                    log::info!("mouse event {ev}: a click on a drag control, {var} {now:.2} -> {target}");
-                    self.auto_drag = Some(AutoDrag { ev, var, target, axis: 0, sign: if target > now { -1.0 } else { 1.0 }, last: now, stalled: 0, t: 0.0 });
+                if auto_drag_click(&ev, self.press_info.0, self.press_info.1) {
+                    let has_drag = self.vehicle.has_trigger(&format!("{ev}_drag"));
+                    if has_drag && allow_auto_drag {
+                        let anim = def
+                            .animations
+                            .first()
+                            .map(|a| a.variable.clone())
+                            .filter(|v| !v.trim().is_empty() && v.trim().parse::<f32>().is_err())
+                            .or_else(|| {
+                                ty.model
+                                    .meshes
+                                    .iter()
+                                    .filter(|m| m.mouse_event.as_deref() == Some(ev.as_str()))
+                                    .flat_map(|m| m.animations.first().map(|a| a.variable.clone()))
+                                    .find(|v| {
+                                        !v.trim().is_empty() && v.trim().parse::<f32>().is_err()
+                                    })
+                            });
+                        if let Some(var) = anim {
+                            let now = self.vehicle.var(&var).unwrap_or(0.0);
+                            let target = if now > 0.5 { 0.0 } else { 1.0 };
+                            log::info!(
+                                "mouse event {ev}: a click on a drag control, {var} {now:.2} -> {target}"
+                            );
+                            self.auto_drag = Some(AutoDrag {
+                                ev,
+                                var,
+                                target,
+                                axis: 0,
+                                sign: if target > now { -1.0 } else { 1.0 },
+                                last: now,
+                                stalled: 0,
+                                t: 0.0,
+                            });
+                        }
+                    } else if !has_drag {
+                        // (a variable of the scripts is theirs to move; only one that the model
+                        // alone names is flipped here, #3887)
+                        let is_model_only = |v: &str| {
+                            !v.is_empty()
+                                && v.parse::<f32>().is_err()
+                                && ty.program.var(v).is_none()
+                        };
+                        let first_model_var = ty
+                            .model
+                            .meshes
+                            .iter()
+                            .filter(|m| m.mouse_event.as_deref() == Some(ev.as_str()))
+                            .flat_map(|m| m.animations.iter().map(|a| a.variable.trim()))
+                            .find(|v| is_model_only(v));
+                        if let Some(first_var) = first_model_var {
+                            let now = self.vehicle.var(first_var).unwrap_or(0.0);
+                            let target = if now > 0.5 { 0.0 } else { 1.0 };
+                            log::info!(
+                                "mouse event {ev}: toggle control, {first_var} {now:.2} -> {target}"
+                            );
+                            // all meshes sharing this control event flip their model-only variables together (#3887)
+                            for m in &ty.model.meshes {
+                                if m.mouse_event.as_deref() == Some(ev.as_str()) {
+                                    for a in &m.animations {
+                                        let v_name = a.variable.trim();
+                                        if is_model_only(v_name) {
+                                            self.vehicle.set_var(v_name, target);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -418,10 +663,109 @@ impl Player {
                 .mouse_event
                 .clone()
             {
-                self.vehicle.trigger(&format!("{ev}_off"));
+                let off = format!("{ev}_off");
+                if !self.vehicle.trigger_part(ti, &off) {
+                    self.vehicle.trigger(&off);
+                }
             }
         }
     }
+}
+
+/// A `[mouseevent]` pressed since the last frame. Omsi.exe fires a switch's trigger as the
+/// mouse message comes (0x7bad78: the press, `_drag` or `_off` trigger and nothing else) and
+/// its scripts act on it in the next frame, with that frame's `Timegap`. A frame of the
+/// scripts run at once, with no time passing, left the scripts' derived values where a
+/// frame of no time puts them: the O305-based buses' charge lamp lit for a frame at every
+/// click (their `elec_V_battery` does not move without time and stops reading under the
+/// generator's, #3800).
+pub(crate) struct UnframedClick {
+    ev: String,
+    /// The button was let go before that frame (whether a drag control may be dragged
+    /// over, see `release_mouse`): its `_off` waits for the frame, so that a quick tap
+    /// still reaches the scripts' frame.
+    release: Option<bool>,
+    /// Clicks that came before that frame, pressed one a frame after it: a second tap on the
+    /// ticket printer's keys before the frame that read the first would otherwise have
+    /// cleared the first key's flag unread.
+    waiting: std::collections::VecDeque<WaitingClick>,
+}
+
+impl UnframedClick {
+    fn new(ev: &str) -> Self {
+        Self {
+            ev: ev.to_string(),
+            release: None,
+            waiting: Default::default(),
+        }
+    }
+
+    fn queue(&mut self, target: ClickTarget) {
+        self.waiting.push_back(WaitingClick {
+            target,
+            release: None,
+            motion: (0.0, 0.0),
+        });
+    }
+
+    /// The button is let go: the last click pressed or waiting is the one let go.
+    fn let_go(&mut self, allow_auto_drag: bool) {
+        let release = match self.waiting.back_mut() {
+            Some(w) => &mut w.release,
+            None => &mut self.release,
+        };
+        release.get_or_insert(allow_auto_drag);
+    }
+}
+
+struct WaitingClick {
+    target: ClickTarget,
+    release: Option<bool>,
+    /// The mouse's movement while it waited, dragged after its press.
+    motion: (f32, f32),
+}
+
+/// What a click presses: a mesh of the bus, one of a coupled part, or a control by its
+/// trigger.
+pub(crate) enum ClickTarget {
+    Bus(usize),
+    Trailer(usize, usize),
+    #[cfg_attr(not(test), allow(dead_code))]
+    Control(String),
+}
+
+impl ClickTarget {
+    fn mesh(&self) -> usize {
+        match self {
+            ClickTarget::Bus(i) | ClickTarget::Trailer(_, i) => *i,
+            ClickTarget::Control(_) => 0,
+        }
+    }
+}
+
+/// Whether `ev` is a flag-style momentary key whose flag a zero `_drag` clears after the
+/// frame that read it.
+///
+/// Aachen ibox / ticket-printer buttons (#744) set a flag in the press trigger and clear it
+/// in `_drag` / `_off`; the frame script is what acts on the flag. The click waits for the
+/// next regular frame (see [`UnframedClick`]), so no frame with `Timegap == 0` runs at the
+/// click (#3800). Rotary knobs also have `_drag` but use mouse deltas: a zero `_drag` after
+/// their frame would disturb them.
+fn is_momentary_flag_key(vehicle: &omsi_sim::VehicleInstance, ev: &str) -> bool {
+    let drag = format!("{ev}_drag");
+    if vehicle.ty.program.trigger(&drag).is_none()
+        && vehicle
+            .trailers
+            .iter()
+            .all(|t| t.ty.program.trigger(&drag).is_none())
+    {
+        return false;
+    }
+    let low = ev.to_ascii_lowercase();
+    // Only flag-style momentary keys (ibox `*_taste_*`, ticket printer). Rotary knobs
+    // also have `_drag` but use mouse deltas; a zero `_drag` right after press would
+    // disturb them.
+    low.contains("taste") || low.contains("ibox") || low.contains("ticket")
 }
 
 /// A sun blind can be left at any position, including after a very short drag. Treating
@@ -539,10 +883,8 @@ mod roller_blind_tests {
                 continue;
             }
             let ty = std::sync::Arc::new(omsi_sim::VehicleType::load(&root, &bus).expect(path));
-            let mut vehicle = omsi_sim::VehicleInstance::new(
-                ty,
-                omsi_sim::VehicleHost::new(Default::default()),
-            );
+            let mut vehicle =
+                omsi_sim::VehicleInstance::new(ty, omsi_sim::VehicleHost::new(Default::default()));
             vehicle.host.clock.timegap = 1.0 / 60.0;
             let program = vehicle.ty.program.clone();
             for &(blind, pos, ratchet) in blinds {
@@ -550,13 +892,24 @@ mod roller_blind_tests {
                 assert!(vehicle.set_var(ratchet, 0.6));
                 let event = format!("{blind}_drag");
                 drag(&mut vehicle, &event, -100.0);
-                assert!(vehicle.var(pos).unwrap() < 0.59, "{path}: {blind} follows the hand");
+                assert!(
+                    vehicle.var(pos).unwrap() < 0.59,
+                    "{path}: {blind} follows the hand"
+                );
                 assert!(vehicle.trigger(&format!("{blind}_off")));
                 for _ in 0..120 {
-                    vehicle.vm.run_frame(&program, &mut vehicle.state, &mut vehicle.host);
+                    vehicle
+                        .vm
+                        .run_frame(&program, &mut vehicle.state, &mut vehicle.host);
                 }
-                assert!((vehicle.var(pos).unwrap() - 0.6).abs() < 1e-3, "{path}: {blind} falls back");
-                assert!((vehicle.var(ratchet).unwrap() - 0.6).abs() < 1e-6, "{path}: {blind}");
+                assert!(
+                    (vehicle.var(pos).unwrap() - 0.6).abs() < 1e-3,
+                    "{path}: {blind} falls back"
+                );
+                assert!(
+                    (vehicle.var(ratchet).unwrap() - 0.6).abs() < 1e-6,
+                    "{path}: {blind}"
+                );
             }
         }
     }
@@ -566,10 +919,67 @@ pub(crate) use crate::mouse_control::AutoDrag;
 
 impl Player {
     pub(crate) fn tick_auto_drag(&mut self, dt: f32) {
-        if let Some(mut control) = self.auto_drag.take() {
-            if control.step(&mut self.vehicle, dt) {
-                self.auto_drag = Some(control);
+        let Some(mut a) = self.auto_drag.take() else {
+            return;
+        };
+        let now = self.vehicle.var(&a.var).unwrap_or(a.last);
+        a.t += dt;
+        if (now - a.target).abs() < 0.03 || a.t > 2.5 {
+            self.vehicle.trigger(&format!("{}_off", a.ev));
+            return;
+        }
+        // moved away from the target, or not at all: another direction, then the other axis
+        let towards = (a.target - a.last).signum();
+        let moved = now - a.last;
+        if a.t > 0.05 {
+            if moved * towards < -1e-4 {
+                a.sign = -a.sign;
+            } else if moved.abs() < 1e-4 {
+                a.stalled += 1;
+                if a.stalled == 3 {
+                    a.sign = -a.sign;
+                } else if a.stalled == 6 {
+                    a.axis = 1 - a.axis;
+                } else if a.stalled == 9 {
+                    a.sign = -a.sign;
+                } else if a.stalled > 12 {
+                    self.vehicle.trigger(&format!("{}_off", a.ev));
+                    return;
+                }
+            } else {
+                a.stalled = 0;
             }
         }
+        a.last = now;
+        let step = 900.0 * dt.min(0.05) * a.sign;
+        self.vehicle.host.mouse = if a.axis == 0 {
+            (step, 0.0)
+        } else {
+            (0.0, step)
+        };
+        let exists = self.vehicle.trigger(&format!("{}_drag", a.ev));
+        self.vehicle.host.mouse = (0.0, 0.0);
+        if exists {
+            self.auto_drag = Some(a);
+        }
+    }
+}
+
+#[cfg(test)]
+mod momentary_frame_tests {
+    use super::is_momentary_flag_key;
+
+    /// Only flag-style keys get the zero `_drag` after their frame; a plain switch does not.
+    #[test]
+    fn only_momentary_flags_are_cleared_after_their_frame() {
+        let vehicle = crate::schedule::tests::script_test_vehicle(
+            "{trigger:cp_gear_N}\n{end}\n\
+             {trigger:ibox_taste_A1}\n{end}\n\
+             {trigger:ibox_taste_A1_drag}\n{end}\n",
+            "",
+            "",
+        );
+        assert!(!is_momentary_flag_key(&vehicle, "cp_gear_N"));
+        assert!(is_momentary_flag_key(&vehicle, "ibox_taste_A1"));
     }
 }

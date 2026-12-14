@@ -43,6 +43,11 @@ function Star({ file }) {
 
 const curMapRefusal = (v) => transportRefusal(curMap(), v);
 
+/** The arrival announcements are on and this bus's scripts have no IBIS forward key for them
+ *  to press: they stay silent on it (#3281). */
+const NO_ANNOUNCE = "This bus's IBIS has no forward key, so the arrival announcements stay silent on it.";
+const noAnnounce = (v) => !!S.settings?.auto_announce && v.auto_announce === false;
+
 function BusRow({ v, label, sub, indent, chosen }) {
   return html`<div class=${'bus-row bus' + (indent === 2 ? ' deep' : '') + (chosen ? ' on' : '')} aria-current=${chosen} ...${press(() => takeBus(v.file))}>
     <div class="grow">
@@ -51,6 +56,7 @@ function BusRow({ v, label, sub, indent, chosen }) {
     </div>
     ${curMapRefusal(v) && html`<span class="warn-fg" title=${curMapRefusal(v)}><${Icon} name="alert" size=${16} /></span>`}
     ${v.missing_packs?.length > 0 && html`<span class="warn-fg" title=${t('Parts missing')}><${Icon} name="alert" size=${16} /></span>`}
+    ${noAnnounce(v) && html`<${Tag} title=${t(NO_ANNOUNCE)}>${t('No auto announce')}</${Tag}>`}
     ${v.installed && html`<${Tag}>${t('Mod')}</${Tag}>`}
     ${v.server_catalog && html`<${Tag}>${t('Server')}</${Tag}>`}
     <${Star} file=${v.file} />
@@ -163,6 +169,17 @@ export function BusOptions() {
   const at = Math.max(0, paints.findIndex(([p]) => p === c.paint));
   const step = (d) => choose({ paint: paints[(at + d + paints.length) % paints.length][0] });
   const numbers = v.numbers || [];
+  // The onboard computer the bus's repaints name (an IBIS unit, a ticket printer): the player
+  // picks one of the values a paint gives the variable, and the game gets it over the paint's
+  // own [setvar], before its {init} - the pack's own [visible] mesh and script swap do the rest.
+  const setvars = c.setvars || {};
+  const computers = (v.variables || []).filter((x) => x.onboard_computer && x.values.length > 0);
+  const pickOnboard = (name, value) => {
+    const next = { ...setvars };
+    if (value === '') delete next[name];
+    else next[name] = value;
+    choose({ setvars: next });
+  };
   const hofs = [['', `${t('Automatic')}${s.hof ? ` (${s.hof})` : ''}`], ...v.hofs.map((h) => [h, h])];
   const flip = () => {
     setMore(!more);
@@ -179,16 +196,20 @@ export function BusOptions() {
         <span class="muted small num count">${at + 1} / ${paints.length}</span>
       </div>
     </${Field}>
+    ${computers.map((x, i) => html`<${Field} key=${x.name} label=${i === 0 ? 'Onboard computer' : `${t('Onboard computer')} (${x.name})`}>
+      <${Select} raw value=${setvars[x.name] ?? ''} options=${[['', t('Automatic')], ...x.values.map((val) => [val.value, `${val.value} - ${val.paints.join(', ')}`])]} onChange=${(value) => pickOnboard(x.name, value)} />
+    </${Field}>`)}
     ${v.missing_packs?.length > 0 && html`<${Notice} kind="warn">${t('Parts of this bus come from packs that are not installed: {packs}', { packs: v.missing_packs.join(', ') })}</${Notice}>`}
+    ${noAnnounce(v) && html`<${Notice} kind="info">${t(NO_ANNOUNCE)}</${Notice}>`}
     <button type="button" class="disclose" aria-expanded=${more} onClick=${flip}>
       <${Icon} name=${more ? 'down' : 'right'} size=${18} /><span>${t('Vehicle settings & details')}</span>
     </button>
     ${more && html`<div class="stack" style="gap:12px">
       <div class="grid-2">
-        ${numbers.length > 0 && html`<${Field} label="Fleet number">
-          <${Select} raw value=${c.number} options=${[['', `${t('Automatic')} (${numbers[0][0]})`], ...numbers.map(([n, p]) => [n, p ? `${n} - ${p}` : n])]} onChange=${(number) => choose({ number })} />
-          <${Input} value=${numbers.some(([n]) => n === c.number) ? '' : c.number} placeholder="Custom" onInput=${(number) => choose({ number })} />
-        </${Field}>`}
+        <${Field} label="Fleet number">
+          ${numbers.length > 0 && html`<${Select} raw value=${c.number} options=${[['', `${t('Automatic')} (${numbers[0][0]})`], ...numbers.map(([n, p]) => [n, p ? `${n} - ${p}` : n])]} onChange=${(number) => choose({ number })} />`}
+          <${Input} value=${numbers.length > 0 && numbers.some(([n]) => n === c.number) ? '' : c.number} placeholder=${numbers.length > 0 ? 'Custom' : 'Automatic'} onInput=${(number) => choose({ number })} />
+        </${Field}>
         <${Field} label="Number plate"><${Input} value=${c.plate} placeholder="Automatic" onInput=${(plate) => choose({ plate })} /></${Field}>
       </div>
       <${Field} label="Depot file">

@@ -28,6 +28,7 @@ pub(crate) struct GpuTimers {
     /// The frame's passes are timed, their stamps not yet resolved (see `collect_gpu_timers`).
     pub(crate) unresolved: bool,
     pub(crate) waiting: bool,
+    pub(crate) shadow_budget: ShadowBudget,
     pub(crate) ready: Arc<std::sync::atomic::AtomicBool>,
     /// The readback's mapping failed: the timers start over rather than wait for it forever.
     pub(crate) failed: Arc<std::sync::atomic::AtomicBool>,
@@ -36,11 +37,16 @@ pub(crate) struct GpuTimers {
     pub(crate) intervals: std::collections::BTreeMap<&'static str, (f64, u32)>,
 }
 
-pub(crate) const GPU_TIMER_PASSES: u32 = 16;
+// Complex frames include more than sixteen passes; do not silently lose their later timings.
+pub(crate) const GPU_TIMER_PASSES: u32 = 64;
 
 impl GpuTimers {
-    pub(crate) fn new(device: &wgpu::Device) -> Option<GpuTimers> {
-        if !omsi_cfg::flags::OMSI_GPU_TIMERS.is_set()
+    pub(crate) fn for_views(device: &wgpu::Device, adaptive: bool) -> [Option<Self>; 4] {
+        std::array::from_fn(|i| Self::new(device, adaptive && i == 1))
+    }
+
+    pub(crate) fn new(device: &wgpu::Device, adaptive: bool) -> Option<GpuTimers> {
+        if (!adaptive && !omsi_cfg::flags::OMSI_GPU_TIMERS.is_set())
             || !device.features().contains(wgpu::Features::TIMESTAMP_QUERY)
         {
             return None;
@@ -71,6 +77,7 @@ impl GpuTimers {
             pending: Vec::new(),
             unresolved: false,
             waiting: false,
+            shadow_budget: ShadowBudget::default(),
             ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             totals: Default::default(),
@@ -98,6 +105,37 @@ pub(crate) fn pass_timer<'a>(
     })
 }
 
+/// An interval inside a render pass. These measurements overlap the parent pass
+/// and are reported separately, never added to the frame partition.
+pub(crate) fn section_timer<'a>(
+    device: &wgpu::Device,
+    set: Option<&'a wgpu::QuerySet>,
+    timed: &mut Vec<&'static str>,
+    label: &'static str,
+) -> Option<(&'a wgpu::QuerySet, u32)> {
+    if !omsi_cfg::flags::OMSI_GPU_TIMERS.is_set()
+        || !omsi_cfg::flags::OMSI_GPU_TIMERS_SECTIONS.is_set()
+        || !device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES)
+    {
+        return None;
+    }
+    debug_assert!(label.starts_with("subpass: "));
+    let writes = pass_timer(set, timed, label)?;
+    Some((writes.query_set, writes.beginning_of_pass_write_index?))
+}
+
+pub(crate) fn section_stamp(
+    pass: &mut wgpu::RenderPass<'_>,
+    timer: Option<(&wgpu::QuerySet, u32)>,
+    end: bool,
+) {
+    if let Some((set, start)) = timer {
+        pass.write_timestamp(set, start + u32::from(end));
+    }
+}
+
 pub(crate) struct DevicePoller {
     pub(crate) stop: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) thread: Option<std::thread::JoinHandle<()>>,
@@ -110,7 +148,10 @@ impl DevicePoller {
         // loads, a slow chip's frame) this thread gave up with wgpu-hal's panic "Could not
         // lock adapter context" (#898, after #843). It is not needed there: every submit
         // of the frame runs the same upkeep (wgpu-core's `maintain` after `queue.submit`).
-        if cfg!(target_arch = "wasm32") || gl_backend() || omsi_cfg::flags::OMSI_NO_POLL_THREAD.is_set() {
+        if cfg!(target_arch = "wasm32")
+            || gl_backend()
+            || omsi_cfg::flags::OMSI_NO_POLL_THREAD.is_set()
+        {
             return None;
         }
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -129,7 +170,10 @@ impl DevicePoller {
                 }
             })
             .ok()?;
-        Some(Self { stop, thread: Some(thread) })
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
     }
 }
 
@@ -142,7 +186,10 @@ impl Drop for DevicePoller {
     }
 }
 
-pub(crate) fn in_scope<'s, R>(pool: Option<&rayon::ThreadPool>, op: impl FnOnce(&rayon::Scope<'s>) -> R) -> R {
+pub(crate) fn in_scope<'s, R>(
+    pool: Option<&rayon::ThreadPool>,
+    op: impl FnOnce(&rayon::Scope<'s>) -> R,
+) -> R {
     match pool {
         Some(p) => p.in_place_scope(op),
         None => rayon::in_place_scope(op),
@@ -158,7 +205,14 @@ pub(crate) fn instance_parts(pool: Option<&rayon::ThreadPool>, n: usize) -> usiz
     }
 }
 
-pub(crate) fn run_parts<T: Send>(pool: Option<&rayon::ThreadPool>, parts: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn run_parts<T: Send>(
+    pool: Option<&rayon::ThreadPool>,
+    parts: usize,
+    f: impl Fn(usize) -> T + Sync,
+) -> Vec<T> {
+    if parts <= 1 {
+        return vec![f(0)];
+    }
     let Some(pool) = pool else {
         return std::thread::scope(|s| {
             let f = &f;
@@ -173,7 +227,8 @@ pub(crate) fn run_parts<T: Send>(pool: Option<&rayon::ThreadPool>, parts: usize,
     // done with one part, takes the next instead of waiting for it.
     let n = parts.max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let out: Vec<std::sync::Mutex<Option<T>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+    let out: Vec<std::sync::Mutex<Option<T>>> =
+        (0..n).map(|_| std::sync::Mutex::new(None)).collect();
     let work = || loop {
         let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if k >= n {
@@ -189,7 +244,13 @@ pub(crate) fn run_parts<T: Send>(pool: Option<&rayon::ThreadPool>, parts: usize,
         }
         work();
     });
-    out.into_iter().map(|o| o.into_inner().unwrap_or_else(|e| e.into_inner()).expect("render part")).collect()
+    out.into_iter()
+        .map(|o| {
+            o.into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .expect("render part")
+        })
+        .collect()
 }
 
 impl GpuTimers {
@@ -205,6 +266,7 @@ impl GpuTimers {
             return;
         }
         let n = t.pending.len() * 2;
+        let mut shadow_ms = None;
         {
             let view = t.read.slice(0..n as u64 * 8).get_mapped_range();
             let stamps: &[u64] = bytemuck::cast_slice(&view[..n * 8]);
@@ -241,6 +303,15 @@ impl GpuTimers {
                     e.1 += 1;
                 }
             }
+            // Measure the lamp pass itself, excluding solar shadows and queue gaps.
+            if all.is_some() {
+                shadow_ms = if let Some(k) = t.pending.iter().position(|l| *l == "lamp shadows") {
+                    let (a, b) = (stamps[k * 2], stamps[k * 2 + 1]);
+                    (a > 0 && b >= a).then(|| (b - a) as f64 * period * 1e-6)
+                } else {
+                    Some(0.0)
+                };
+            }
             if let Some(ticks) = all {
                 let e = t.totals.entry("(all passes)").or_default();
                 e.0 += ticks as f64 * period * 1e-9;
@@ -248,6 +319,9 @@ impl GpuTimers {
             }
         }
         t.read.unmap();
+        if let Some(ms) = shadow_ms {
+            t.shadow_budget.sample(ms);
+        }
         t.waiting = false;
     }
 }
@@ -261,7 +335,7 @@ fn partition(labels: &[&'static str], stamps: &[u64]) -> (Vec<(&'static str, u64
         .iter()
         .enumerate()
         .filter_map(|(k, label)| Some((*stamps.get(k * 2)?, *stamps.get(k * 2 + 1)?, *label)))
-        .filter(|(a, b, _)| *b >= *a && *b > 0)
+        .filter(|(a, b, label)| *a > 0 && *b >= *a && !label.starts_with("subpass: "))
         .collect();
     order.sort_by_key(|(_, b, _)| *b);
     let mut prev: Option<u64> = None;
@@ -270,7 +344,12 @@ fn partition(labels: &[&'static str], stamps: &[u64]) -> (Vec<(&'static str, u64
         out.push((*label, b.saturating_sub(prev.unwrap_or(*a))));
         prev = Some(*b);
     }
-    let all = order.iter().map(|o| o.0).min().zip(order.last()).map(|(first, last)| last.1.saturating_sub(first));
+    let all = order
+        .iter()
+        .map(|o| o.0)
+        .min()
+        .zip(order.last())
+        .map(|(first, last)| last.1.saturating_sub(first));
     (out, all)
 }
 
@@ -284,29 +363,39 @@ impl Renderer {
     /// Take in the pass times of the last timed frame once its readback has arrived.
     pub(crate) fn collect_gpu_timers(&mut self) {
         let period = self.queue.get_timestamp_period() as f64;
+        let mut encoder = None;
         for t in self.gpu_timers.iter_mut().flatten() {
             t.collect(period);
-            // The last frame's stamps are read in a command buffer of their own, submitted
-            // after that frame's: resolved in the frame's own buffer, the end stamp of its
-            // last pass was often not written yet (Metal) and read as a stale number.
-            if t.unresolved {
-                t.unresolved = false;
-                let n = t.pending.len() as u32 * 2;
-                let mut enc = self
-                    .device
+            if !t.unresolved {
+                continue;
+            }
+            // Keep resolves in a submission after the timed frames (Metal needs this).
+            // All views can share that submission: their buffers and queries are distinct.
+            let enc = encoder.get_or_insert_with(|| {
+                self.device
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("pass timers"),
-                    });
-                enc.resolve_query_set(&t.set, 0..n, &t.resolve, 0);
-                enc.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, n as u64 * 8);
-                self.queue.submit([enc.finish()]);
-                let (ready, failed) = (t.ready.clone(), t.failed.clone());
-                t.read.map_async(wgpu::MapMode::Read, .., move |r| {
-                    let flag = if r.is_ok() { &ready } else { &failed };
-                    flag.store(true, std::sync::atomic::Ordering::Relaxed)
-                });
-                t.waiting = true;
+                    })
+            });
+            let n = t.pending.len() as u32 * 2;
+            enc.resolve_query_set(&t.set, 0..n, &t.resolve, 0);
+            enc.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, n as u64 * 8);
+        }
+        let Some(encoder) = encoder else {
+            return;
+        };
+        self.queue.submit([encoder.finish()]);
+        for t in self.gpu_timers.iter_mut().flatten() {
+            if !t.unresolved {
+                continue;
             }
+            t.unresolved = false;
+            let (ready, failed) = (t.ready.clone(), t.failed.clone());
+            t.read.map_async(wgpu::MapMode::Read, .., move |r| {
+                let flag = if r.is_ok() { &ready } else { &failed };
+                flag.store(true, std::sync::atomic::Ordering::Relaxed)
+            });
+            t.waiting = true;
         }
     }
 
@@ -332,7 +421,10 @@ impl Renderer {
         }
         // the mirrors per frame, not per picture: a frame drawing two mirrors pays twice
         let [mirrors, windows, left, _] = self.pictures.get();
-        let mirror_all = out.iter().find(|(n, _, _)| n == "mirrors: (all passes)").map(|(_, ms, k)| (*ms, *k));
+        let mirror_all = out
+            .iter()
+            .find(|(n, _, _)| n == "mirrors: (all passes)")
+            .map(|(_, ms, k)| (*ms, *k));
         if let Some((ms, k)) = mirror_all {
             if let Some(f) = per_frame(ms, mirrors, windows + left) {
                 out.push(("mirrors: per frame".to_string(), f, k));
@@ -362,7 +454,10 @@ mod timer_tests {
     #[test]
     fn the_passes_partition_the_picture() {
         // main part 100..400, (untimed gap 400..450), main 450..900, upscale 900..1000
-        let (p, all) = partition(&["main part", "main", "upscale"], &[100, 400, 450, 900, 905, 1000]);
+        let (p, all) = partition(
+            &["main part", "main", "upscale"],
+            &[100, 400, 450, 900, 905, 1000],
+        );
         assert_eq!(p, vec![("main part", 300), ("main", 500), ("upscale", 100)]);
         assert_eq!(all, Some(900));
         // with the first part untimed (as before), the main pass alone missed its 300
@@ -372,6 +467,24 @@ mod timer_tests {
         // stamps never written (0) or backwards are left out; short stamp lists are not read past
         let (p, _) = partition(&["a", "b", "c"], &[10, 20, 0, 0, 30]);
         assert_eq!(p, vec![("a", 10)]);
+        let (p, all) = partition(&["a", "b"], &[0, 30, 40, 50]);
+        assert_eq!(p, vec![("b", 10)]);
+        assert_eq!(all, Some(10));
+    }
+
+    #[test]
+    fn nested_intervals_do_not_change_the_frame_partition() {
+        let (p, all) = partition(
+            &[
+                "main",
+                "subpass: main prefill",
+                "subpass: main draws",
+                "upscale",
+            ],
+            &[100, 900, 150, 300, 310, 850, 920, 1000],
+        );
+        assert_eq!(p, vec![("main", 800), ("upscale", 100)]);
+        assert_eq!(all, Some(900));
     }
 
     #[test]
@@ -389,7 +502,10 @@ mod run_parts_tests {
     /// with the caller taking them too while a helper is slow to start.
     #[test]
     fn every_part_once_in_order() {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
         let runs = std::sync::atomic::AtomicUsize::new(0);
         let out = super::run_parts(Some(&pool), 9, |k| {
             runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -407,7 +523,10 @@ mod run_parts_tests {
     /// A city's instances in many parts with a pool, a few threads' worth without one.
     #[test]
     fn instance_parts_many_with_a_pool_few_without() {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .build()
+            .unwrap();
         assert_eq!(super::instance_parts(Some(&pool), 140_000), 72);
         assert_eq!(super::instance_parts(Some(&pool), 500), 1);
         assert_eq!(super::instance_parts(None, 140_000), 4);

@@ -10,6 +10,7 @@ import { saveSettings, cached } from '../data.js';
 import { Button, Card, Search, Segmented, Tabs, Notice, Empty, Spinner, Dialog, useConfirm, PageHead } from '../ui.js';
 import { KNOWN, H_GEARS, actionText, useActionNames, useKeyCatalog } from './actions.js';
 import { Controllers } from './controllers.js';
+import { InputProfiles } from './input-profiles.js';
 
 // --- keys ---------------------------------------------------------------------------------
 
@@ -93,7 +94,7 @@ const STOCK = [
   ['toggel_mouse_ctrl', 24, 0], ['open_menue', 92, 0], ['debug_threadcalc', 88, 4], ['scendes_grabmode', 34, 0], ['scendes_rotmode', 19, 0],
   ['scendes_set_x', 45, 0], ['scendes_set_y', 44, 0], ['scendes_set_z', 21, 0], ['scendes_enter', 28, 0], ['scendes_cancel', 1, 0],
   ['scendes_aitraffic_desel', 90, 3], ['scendes_aitraffic_deact', 91, 5], ['scendes_new', 49, 0], ['scendes_delete', 211, 0], ['scendes_nodechange_pri', 67, 0],
-  ['scendes_rast_strg', 91, 4], ['ego_forward', 17, 1], ['quicksave', 31, 4],
+  ['scendes_rast_strg', 91, 4], ['ego_forward', 17, 1], ['quicksave', 31, 4], ['cruise_control', 0, 0],
   ['throttle', 72, 1], ['brake', 80, 1], ['throttle_amplify', 78, 1], ['clutch', 15, 1], ['steering_left', 75, 1], ['steering_neutral', 76, 1], ['steering_right', 77, 1],
   ['ticket_give', 20, 0], ['change_give', 20, 4], ['parking_brake_toggle', 52, 0], ['blinker_left_set', 71, 1], ['blinker_right_set', 73, 1], ['blinker_off', 83, 0],
   ['blinker_warn_toggle', 48, 0], ['kw_scheinwerfer_toggle', 38, 0], ['kw_standlicht_toggle', 38, 2], ['kw_fernlicht_toggle', 33, 0], ['kw_m_enginestart', 50, 0],
@@ -116,7 +117,7 @@ const STOCK_SPLIT = STOCK.findIndex((b) => b.action === 'throttle');
 const stockBindings = () => ({ game: STOCK.slice(0, STOCK_SPLIT).map((b) => ({ ...b })), vehicles: STOCK.slice(STOCK_SPLIT).map((b) => ({ ...b })) });
 
 /** The game's own actions, which the bus's section has no use for. */
-const GAME_ONLY = /^(vr_|chat_|view_|door_[1-4]$|doors_all$|doors_release$|gear_(up|down)$|sim_pause$|open_menu$|screenshot$|photo_mode$|quicksave$|toggel_|exit$|voice_radio$|pax_door_request$|head_tracking_recenter$)/;
+const GAME_ONLY = /^(vr_|chat_|view_|door_[1-4]$|doors_all$|doors_release$|gear_(up|down)$|sim_pause$|open_menu$|screenshot$|photo_mode$|quicksave$|toggel_|exit$|voice_radio$|pax_door_request$|head_tracking_recenter$|cruise_control$)/;
 
 const SECTIONS = [
   ['vehicles', 'Driving & the bus', 'The bus\'s own keys'],
@@ -138,7 +139,8 @@ export function ControlsPage() {
       text=${tab === 'keyboard' ? 'Click a key and press the new one (hold Shift, Ctrl or Alt for a combination); Escape leaves it as it is.' : 'Your wheel, pedals, gamepad or button box: set them up, give their buttons what they do and check that they answer.'}
       actions=${html`<${Segmented} value=${tab} onChange=${setTab} options=${[['keyboard', 'Keyboard'], ['pads', 'Game controllers']]} />`}
     />
-    ${tab === 'keyboard' ? html`<${Keyboard} />` : html`<${Controllers} />`}
+    <${InputProfiles} />
+    ${tab === 'keyboard' ? html`<${Keyboard} key=${s.controlsProfileStamp || 0} />` : html`<${Controllers} key=${s.controlsProfileStamp || 0} />`}
   `;
 }
 

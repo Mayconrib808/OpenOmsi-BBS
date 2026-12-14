@@ -46,8 +46,9 @@ pub(crate) struct CameraUniform {
     pub(crate) flags: [f32; 4],
     /// The close shadow cascade (right half of the near map).
     pub(crate) light_view_proj_close: [[f32; 4]; 4],
-    /// The player's vehicle's velocity (m/s, world) and 1: the airstream the rain on its
-    /// glass meets (see `Lighting::glass_wind`).
+    /// The player's vehicle's velocity (m/s, world) and 1 plus the share of the houses' windows
+    /// lit in a downpour (`Lighting::rain_lights`): the airstream the rain on its glass meets
+    /// (see `Lighting::glass_wind`).
     pub(crate) wind: [f32; 4],
     /// Enhanced: the lamps' shadow maps (`LAMP_SHADOWS` tiles under the far map, zero for a
     /// tile nothing is drawn in), and where the tiles lie (`LampAtlas::uniform`: a tile's
@@ -76,7 +77,11 @@ pub(crate) struct CameraUniform {
     /// the smaller picture's (letters, gauges and signs came out soft); 0 otherwise.
     /// y: ground-prepass flag (set only while that pass is active).
     /// z: Enhanced road sunlight glare strength, default 1.
+    /// w: the air's temperature (degC, `Lighting::air_temp`): the wet panes' film.
     pub(crate) lod: [f32; 4],
+    /// x frost on the player's bus's panes (0..1), y how far its defroster has cleared the
+    /// windscreen (0..1); drawn on the same metric pane frame as the rain drops.
+    pub(crate) glass: [f32; 4],
     /// The classic picture's headlight, Omsi.exe's one Direct3D spot light (the player's
     /// `[spotlight]`, see the scene shader's `classic_spot`): [0] xyz where its light leaves
     /// from (render-origin relative), w its declared range (0: none); [1] xyz its direction,
@@ -86,6 +91,9 @@ pub(crate) struct CameraUniform {
     /// (Every shader's copy of this struct carries it, read or not - see the test
     /// `shaders_validate_and_match_the_uniforms`.)
     pub(crate) spot: [[f32; 4]; 4],
+    /// x: the `ground_bump` graphics option: fine relief read from the ground texture where no
+    /// normal map is supplied (Enhanced only). The rest is free.
+    pub(crate) ground: [f32; 4],
 }
 
 /// The period the sky's cloud patterns repeat with (m): 5 x the cloud field (14 km), 8 x
@@ -104,6 +112,11 @@ pub(crate) struct PostUniform {
     /// x how much of a metered shortfall (a picture darker than the light model expects: a
     /// tunnel, a dark cab) the eye makes up, the rest as post.wgsl's `c.x` does for a surplus
     pub(crate) e: [f32; 4],
+    /// The colour grade of the moment (lighting/grade.rs `ColorGrade::uniform`): white
+    /// balance and saturation, the shadows' lift and the tone curve, the highlights' tint.
+    pub(crate) f: [f32; 4],
+    pub(crate) g: [f32; 4],
+    pub(crate) h: [f32; 4],
 }
 
 /// The enhanced lighting (enhanced_common.wgsl `Enhanced`).
@@ -156,6 +169,34 @@ pub(crate) struct EnhancedUniform {
     /// height of the plane the field is taken on, w the share of the sun the main pass has
     /// already taken off for the clouds over the camera
     pub(crate) cloud_f2: [f32; 4],
+    /// `Lighting::pane_tilt`: sin and cos of the `inside` bus's pitch, then of its roll
+    pub(crate) pane_tilt: [f32; 4],
+    /// The weather overhaul's slots (enhanced_common.wgsl): the volumetric clouds
+    pub(crate) clouds_ext: [f32; 4],
+    pub(crate) clouds_ext2: [f32; 4],
+    /// the volumetric fog
+    pub(crate) vol_fog: [f32; 4],
+    pub(crate) vol_fog2: [f32; 4],
+    /// the precipitation
+    pub(crate) precip_ext: [f32; 4],
+    /// the player's bus's panes
+    pub(crate) glass_ext: [f32; 4],
+    /// the surfaces' PBR
+    pub(crate) pbr_ext: [f32; 4],
+    /// the ray tracing
+    pub(crate) rt_ext: [f32; 4],
+    /// The vehicles' road dirt (`vehicle_dirt::pack_all`): x how many, then their rows.
+    pub(crate) dirt_n: [f32; 4],
+    pub(crate) dirt:
+        [[f32; 4]; crate::vehicle_dirt::DIRT_VEHICLES * crate::vehicle_dirt::DIRT_ROWS],
+    /// The glass the vehicles' wipers have swept (`vehicle_dirt::pack_all`), right after the
+    /// dirt (a classic frame writes the two at once).
+    pub(crate) wipe: [[f32; 4]; crate::vehicle_dirt::WIPE_FIELDS * crate::vehicle_dirt::WIPE_ROWS],
+    /// Which bodies reach each cell of a grid over them (`vehicle_dirt::DirtGrid`), right
+    /// after the wiper fields.
+    pub(crate) dirt_grid: [f32; 4],
+    pub(crate) dirt_cells:
+        [[u32; 4]; crate::vehicle_dirt::GRID_CELLS * crate::vehicle_dirt::GRID_CELLS / 2],
 }
 
 #[repr(C)]

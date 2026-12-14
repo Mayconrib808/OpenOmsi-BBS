@@ -1547,7 +1547,7 @@ mod coop13_regressions {
         assert!((player.vehicle.position.x-5.0).abs() < 1e-6);
         assert!((player.vehicle.heading-360.0).abs() < 0.2);
         let position = player.vehicle.position;
-        player.tick(0.1, None, false, false);
+        player.tick(0.1, None, false, false, 1.0, true);
         assert_eq!(player.vehicle.position, position);
         assert_eq!(player.vehicle.host.clock.run_time, 123.0);
     }
