@@ -31,6 +31,17 @@ jobs:
       - name: Check the directory and lobby protocol routes
         working-directory: relay
         run: npm test
+  verified-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Require all Linux regressions, including the corrected stationary-passenger fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run watch 49224130721 --repo "$GITHUB_REPOSITORY" --exit-status --interval 45
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49224130721" | jq -e '.head_sha == "34677af3dfde2b9d310b1222c65c735db73c40f8" and .path == ".github/workflows/verify-2234.yml" and .conclusion == "success"'
   package:
     runs-on: windows-2022
     timeout-minutes: 185
@@ -68,17 +79,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Bridge regressions failed' }
           gh release download v0.3.60 --repo openOMSI-org/openOMSI --pattern openOMSI-0.3.60-windows-x64.zip --dir official
           if ($LASTEXITCODE -ne 0) { throw 'Official 0.3.60 download failed' }
-      - name: Wait for the exact native, server and launcher candidate
-        timeout-minutes: 155
+      - name: Verify Windows compilation and self-test, exact native source and launcher
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          gh run watch $env:NATIVE_RUN --repo $env:GITHUB_REPOSITORY --exit-status --interval 45
-          if ($LASTEXITCODE -ne 0) { throw 'Native integration did not pass' }
           $r=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:NATIVE_RUN" | ConvertFrom-Json
-          if ($r.status -ne 'completed' -or $r.conclusion -ne 'success' -or $r.head_sha -ne $env:NATIVE_HEAD -or $r.path -ne '.github/workflows/bridge-openomsi-03601.yml') { throw 'Native run mismatch' }
+          if ($r.status -ne 'completed' -or $r.head_sha -ne $env:NATIVE_HEAD -or $r.path -ne '.github/workflows/bridge-openomsi-03601.yml') { throw 'Native source mismatch' }
+          $jobs=(gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:NATIVE_RUN/jobs" | ConvertFrom-Json).jobs
+          foreach ($name in @('merge-and-tests','launcher-tests','windows-native-and-launcher')) {
+            if (@($jobs | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' }).Count -ne 1) { throw "Failed prerequisite $name" }
+          }
+          $asset=gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/16708199883" | ConvertFrom-Json
+          if ($asset.expired -or $asset.workflow_run.id -ne $env:NATIVE_RUN -or $asset.digest -ne 'sha256:d65037998811e836ff9d085c130b1c81185edbfb7814524ae797d79379c46010') { throw 'Windows artifact mismatch' }
       - uses: actions/download-artifact@v4
         with:
           name: Bridge-openOMSI-03601-P18-Windows-CANDIDATE

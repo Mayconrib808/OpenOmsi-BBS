@@ -110,6 +110,7 @@ def main():
 
     meta = js(native / 'BUILD-INFO.json')
     commit = meta['source_commit']
+    assert commit == '35e09aac7d451bfba21d54767f770f25d6ed9c97'
     assert len(commit) == 40 and all(c in '0123456789abcdef' for c in commit)
     assert meta['version'] == NATIVE and meta['upstream_commit'] == UPSTREAM and meta['protocol'] == 18
     assert meta['validation'] == 'compiled-and-startup-tested'
