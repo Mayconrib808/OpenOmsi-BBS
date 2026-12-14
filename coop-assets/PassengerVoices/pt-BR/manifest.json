@@ -136,25 +136,6 @@
         "normalization_type": "linear",
         "target_offset": "4.00"
       }
-    },
-    {
-      "source": "WhatsApp Audio 2026-11-02 at 13.37.30 (3).mp4",
-      "name": "ExitThanks_3.wav",
-      "meaning": "Tchau, tchau",
-      "source_sha256": "1ff61962061b740b294523f1cee64ffd32c967a1eb174f73e65c960b635e59dd",
-      "sha256": "1436d630ecbf2660b441510a2481a1c1cb8c2a93f7b0d62b43b6f2389e842611",
-      "normalization": {
-        "input_i": "-17.76",
-        "input_tp": "0.27",
-        "input_lra": "0.00",
-        "input_thresh": "-28.72",
-        "output_i": "-22.01",
-        "output_tp": "-4.00",
-        "output_lra": "0.00",
-        "output_thresh": "-32.97",
-        "normalization_type": "linear",
-        "target_offset": "6.01"
-      }
     }
   ]
 }

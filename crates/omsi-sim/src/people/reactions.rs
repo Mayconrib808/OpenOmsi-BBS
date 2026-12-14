@@ -121,7 +121,12 @@ impl PeopleSim {
     fn say_brazilian_reaction(&mut self,i:usize,kind:&str)->bool {
         let Some(dir)=self.brazilian_voice_dir.as_ref() else{return false;};
         if self.voices!=0 {return true;}
-        let count=if kind=="MissedStop" {2}else{3};
+        // Older installations may still have the metallic ExitThanks_3.wav.
+        let count = match kind {
+            "ExitThanks" | "MissedStop" => 2,
+            "OpenDoor" => 3,
+            _ => return false,
+        };
         let variant=(u64::from(self.people[i].id).wrapping_mul(0x9e3779b97f4a7c15)
             ^ (self.time.max(0.0) as u64/10)) % count + 1;
         let path=dir.join(format!("{kind}_{variant}.wav"));

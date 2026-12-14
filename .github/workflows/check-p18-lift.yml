@@ -27,3 +27,4 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - run: cargo check --locked --tests -p omsi-app
       - run: cargo test --locked -p omsi-sim --lib wheelchair
+      - run: cargo test --locked -p omsi-sim --lib optional_tests

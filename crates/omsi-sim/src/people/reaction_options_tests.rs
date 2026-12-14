@@ -159,3 +159,32 @@ fn boarding_requests_require_a_closed_door_and_available_capacity() {
     assert!(h.voice_lines.is_empty(),"passenger mute is respected");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn exit_thanks_skip_metallic_clip_even_after_in_place_update() {
+    let (root, mut h, _, i) = fixture("legacy_thanks");
+    let dir = root.join("voices_pt");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 1..=3 {
+        std::fs::write(dir.join(format!("ExitThanks_{n}.wav")), b"legacy").unwrap();
+    }
+    h.brazilian_voice_dir = Some(dir.clone());
+    h.voices = 0;
+    h.optional_features.passenger_exit_thanks = true;
+    h.people[i].id = (1..1000).find(|&id| exit_thanks_selected(id, 0)).unwrap();
+    let mut seen = [false; 2];
+    for tick in 0..12 {
+        h.time = (tick * 10) as f64;
+        h.thank_on_exit(i);
+        let line = h.voice_lines.pop().unwrap();
+        assert!(!line.driver_request);
+        if line.path == dir.join("ExitThanks_1.wav") {
+            seen[0] = true;
+        } else {
+            assert_eq!(line.path, dir.join("ExitThanks_2.wav"));
+            seen[1] = true;
+        }
+    }
+    assert_eq!(seen, [true, true]);
+    std::fs::remove_dir_all(root).unwrap();
+}
