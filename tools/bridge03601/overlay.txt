@@ -166,7 +166,6 @@
 100644 blob e41594d083964535ca0f5670cb89d04b79f45fba	crates/omsi-lan/src/game/sound_sync.rs
 100644 blob 84933b40d5b1a479190212dc22cd8384cc29cfe5	crates/omsi-launcher-core/src/passenger_connections_tests.rs
 100644 blob 0e5e8ef8f070684e65c6f9edae68a95c8a701aa2	crates/omsi-launcher-core/src/passenger_defaults.rs
-100644 blob 5230bcaaaef41411743c7d31fa9385ce2cce6ef3	crates/omsi-net/src/handover.rs
 100644 blob e244406f797d8ba7c3e8bc1f8f9ef2981fe56140	crates/omsi-net/src/receive_world.rs
 100644 blob 0fd01be081110bd9b152fa2b0d441eb41b47458d	crates/omsi-net/src/sounds.rs
 100644 blob 535e0f59cf697c700f5ad62981902c0ea9735949	crates/omsi-sim/examples/bcs_models.rs

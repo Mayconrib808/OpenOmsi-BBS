@@ -38,10 +38,10 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/bridge.index"
           git read-tree 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
           git update-index --index-info < tools/bridge03601/overlay.txt
-          test "$(git write-tree)" = 0361ac85bebfb7f4c7303e189961ccb03d3300bd
+          test "$(git write-tree)" = 97f4be066bb2745072320116145528d85c55d6f1
           cat tools/bridge03601/resolution-*.b64 | base64 -d | gzip -dc | git apply --cached --binary --whitespace=nowarn -
           tree=$(git write-tree)
-          test "$tree" = cbff3d98a5d781cc9446ca0721c1807a717a285f
+          test "$tree" = ee044a24539e0a8f2e0cf463b58b93e8396dac20
           merged=$(git commit-tree "$tree" -p "$parent" -p 426053f53d7eee6cd670a175e8507aa4b2b0b5a4 -m 'Bridge 2.2.3.4: integrate openOMSI 0.3.60.1 P18, launcher, MAN clearance and Torino S access')
           echo "integrated_sha=$merged" >> "$GITHUB_OUTPUT"
           git archive --format=tar.gz -o /tmp/openomsi-source.tar.gz "$merged"
