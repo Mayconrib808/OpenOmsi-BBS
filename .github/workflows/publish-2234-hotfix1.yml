@@ -1,0 +1,88 @@
+name: Publish signed Bridge 2.2.3.4-hotfix.1 with openOMSI 0.3.60.1
+on:
+  push:
+    branches: [publish/2.2.3.4-hotfix.1]
+    paths: [build-support/release2234-hotfix1/stable.json, .github/workflows/publish-2234-hotfix1.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: openomsi-update-distribution
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: "Verify exact 2.2.3.4-hotfix.1 Windows installer, game, Launcher and P18 candidate"
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'NODE'
+          const fs=require('fs'),{execFileSync}=require('child_process');
+          const p=require('./build-support/release2234-hotfix1/publication.json');
+          const r=JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/runs/'+p.candidate_run_id],{encoding:'utf8'}));
+          if(r.status!=='completed'||r.conclusion!=='success'||r.head_sha!==p.candidate_commit||r.path!=='.github/workflows/build-2234-hotfix1.yml')throw Error('Wrong or failed 2.2.3.4-hotfix.1 release candidate');
+          const baseline=JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/artifacts/16723092295'],{encoding:'utf8'}));
+          if(baseline.expired||baseline.workflow_run.id!==49225593837||baseline.digest!=='sha256:01b10fe556b51d99a0b8123e374f930d67ceac7d169563a435924087db60d96f')throw Error('Bootstrap artifact mismatch');
+          const arts=JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/runs/'+p.candidate_run_id+'/artifacts'],{encoding:'utf8'})).artifacts;
+          const art=arts.find(a=>a.name==='Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE');
+          if(!art||art.id!==p.candidate_artifact_id||art.digest!=='sha256:'+p.candidate_artifact_sha256||art.expired)throw Error('P18 artifact ID/digest does not match approved Windows candidate');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'run_id='+p.candidate_run_id+'\n');
+          NODE
+      - name: Check publisher syntax and preflight all signed releases
+        run: |
+          node --check build-support/release2234-hotfix1/publication.mjs
+          node build-support/release2234-hotfix1/publication.mjs validate-signatures
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: approved-2234-hotfix1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-FULL-CANDIDATE
+          run-id: 49225593837
+          github-token: ${{ github.token }}
+          path: approved-2234
+      - name: Verify install, launcher, hosts and immutable package inventory before deployment
+        run: |
+          node build-support/release2234-hotfix1/publication.mjs inspect-candidate
+          python3 build-support/release2234/restore.py
+          node build-support/release2234-hotfix1/publication.mjs prepare
+      - name: Existing update worker regression tests
+        run: node --test update-service/worker*.test.mjs
+      - run: node build-support/release2234-hotfix1/publication.mjs predeploy
+      - name: Deploy signed 2.2.3.4-hotfix.1 after verifying live predecessor
+        working-directory: distribution
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4.149.0 deploy --config wrangler.jsonc
+      - name: Verify signed live manifest and new/previous package hashes
+        run: |
+          for attempt in $(seq 1 12); do
+            if node build-support/release2234-hotfix1/publication.mjs verify-live; then exit 0; fi
+            test "$attempt" -lt 12 || exit 1
+            sleep 5
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-live-evidence
+          path: |
+            build-support/release2234-hotfix1/stable.json
+            build-support/release2234-hotfix1/publication.json
+            approved-2234-hotfix1/build-report.json
+            approved-2234-hotfix1/coop-spec.json
+            approved-2234-hotfix1/native-p18-controls.json
+            approved-2234-hotfix1/one-click-install-test.json
+          retention-days: 30
+          if-no-files-found: warn

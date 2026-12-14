@@ -1,0 +1,23 @@
+{
+  "version": "2.2.3.4-hotfix.1",
+  "sequence": 2026121401,
+  "previous_version": "2.2.3.4",
+  "previous_sequence": 2026121301,
+  "candidate_run_id": 49353997645,
+  "candidate_commit": "3497ae40d379ceb14a3ee0aca07c5b8df3679ac7",
+  "candidate_artifact_id": 16789474024,
+  "candidate_artifact_sha256": "f301fbdf267e254472577d75ea009b6a26ab0d3a2906be8760d18460ff3c5afe",
+  "metadata_artifact_id": 16789624007,
+  "metadata_sha256": "1f9306ea31db3a63712d8cf2c343b984e3ff24786414fd056f3aea83252c6570",
+  "installer_sha256": "c51635566be8f09b4e8a092fffdd21c795abcaa4b6d4db6f3e1d2acb2ffd89ae",
+  "installer_size": 25091072,
+  "setup_sha256": "8433a335c0290d8baa119df5de300b1cb0cef5e09d493538b6b2cc8a4fe25b0f",
+  "coop_archive_sha256": "c748454d3e6d40bc6e9f4cc85679026c087e1f2c14a7b00370daec41f09251aa",
+  "native_run_id": 49189092685,
+  "native_source_commit": "35e09aac7d451bfba21d54767f770f25d6ed9c97",
+  "native_version": "0.3.60.1-coop.18-candidate",
+  "native_game_sha256": "1000105ecc60a0156a3c96c05e886930384ee106a177365b885650bb52b0e931",
+  "desktop_launcher_sha256": "6fa125c24a6dd01fd89d339913d86bc6daa6c19bf045e6f589d13dc9367eacf9",
+  "desktop_launcher_cli_sha256": "87b2852647ba42d427accb679864e6d52a6dfd175268cc9c3646dbf889384b10",
+  "protocol": 18
+}
