@@ -144,8 +144,8 @@ def main():
     assert max(sizes) <= 256 << 20 and sum(sizes) <= 1536 << 20, (max(sizes), sum(sizes))
     parts, partdir = [], out / 'coop-assets'
     partdir.mkdir()
-    with archive.open('rb') as source:
-        while data := source.read(16 << 20):
+    with archive.open('rb') as archive_stream:
+        while data := archive_stream.read(16 << 20):
             digest = sha(data)
             (partdir / (digest + '.bin')).write_bytes(data)
             parts.append(dict(sha256=digest, size=len(data)))
