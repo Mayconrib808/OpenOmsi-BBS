@@ -1,7 +1,7 @@
 name: Deploy Cloudflare directory
 on:
   push:
-    branches: [main]
+    branches: [main, deploy/bridge-directory-p18-2234]
     paths: [.github/workflows/cloudflare-directory.yml]
   workflow_dispatch:
 permissions:
