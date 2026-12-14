@@ -99,6 +99,12 @@ struct SettingsPage: View {
         let enhanced = mode.hasPrefix("enhanced")
         // (Real-Time Ray Tracing is a switch of Enhanced; a file of the days of Enhanced+ names it as a mode)
         let traced = enhanced && (mode == "enhanced_plus" || store.flag("ray_tracing", false))
+        // (the upscalers this machine has beside the two that are always there: Apple MetalFX
+        // on a Mac; one at work takes the place of the anti-aliasing and the render scale)
+        let temporal = Choices.temporal(store.setting("temporal_upscalers"))
+        let temporalOn = temporal.contains { $0.0 == store.setting("upscaler")?.string } && !store.flag("triple_screen")
+        let generators = Choices.temporal(store.setting("frame_generation_choices"))
+        let generationOn = temporalOn && generators.contains { $0.0 == store.setting("upscaler")?.string }
         return Card("Graphics") {
             SettingSelect(label: "Graphics", key: "graphics", options: [("vanilla", "Vanilla (as OMSI 2)"), ("vanilla_plus", "Vanilla+"), ("enhanced", "Enhanced")])
             if enhanced {
@@ -106,25 +112,38 @@ struct SettingsPage: View {
             }
             PresetRow(mode: mode)
             OptimiseBlock()
-            SettingSelect(label: "Anti-aliasing", key: "msaa", options: Choices.msaa, heavy: { $0 == "8" && !traced })
-            SettingSelect(label: "Upscaling", key: "upscaler", options: [("default", "Standard (Catmull-Rom)"), ("fsr1", "AMD FSR 1 (experimental)")])
+            if !temporalOn {
+                SettingSelect(label: "Anti-aliasing", key: "msaa", options: Choices.msaa, heavy: { $0 == "8" && !traced })
+            }
+            SettingSelect(label: "Upscaling", key: "upscaler", options: [("default", "Standard (Catmull-Rom)"), ("fsr1", "AMD FSR 1 (experimental)")] + temporal, help: temporal.isEmpty ? nil : "Standard Catmull-Rom or AMD FSR 1 change at once; Apple MetalFX takes the place of the anti-aliasing and the render scale, from the next start")
+            if temporalOn {
+                SettingSelect(label: "Upscaling quality", key: "upscale_quality", options: Choices.upscaleQuality, help: "Native keeps the window's resolution and only smooths the edges; the lower the quality, the smaller the picture is drawn and the higher the frame rate", fallback: "quality")
+            }
+            if generationOn {
+                SettingSelect(label: "Frame generation", key: "frame_generation", options: [("off", "Off")] + generators, help: "Shows a generated frame between every two drawn ones: smoother motion for a little more input lag. Needs Apple MetalFX upscaling and works best from 30 drawn frames a second; with V-sync the game draws half the display's rate", fallback: "off")
+            }
             if store.setting("upscaler")?.string == "fsr1" {
                 SettingSelect(label: "FSR quality", key: "fsr_quality", options: [("ultra", "Ultra Quality (77%)"), ("quality", "Quality (67%)"), ("balanced", "Balanced (59%)"), ("performance", "Performance (50%)"), ("auto", "Automatic (keeps the frame rate)"), ("custom", "Use render scale")])
                 SettingSlider(label: "FSR sharpness", key: "fsr_sharpness", range: 0 ... 1, step: 0.05, fallback: 0.8) { "\(Int($0 * 100))%" }
             }
-            SettingSelect(label: "Render scale", key: "render_scale", options: Choices.renderScale)
+            if !temporalOn {
+                SettingSelect(label: "Render scale", key: "render_scale", options: Choices.renderScale)
+            }
             SettingSelect(label: "Anisotropic", key: "anisotropy", options: [("1", "Off"), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")])
+            SettingToggle(label: "Sun shadows", key: "shadows", fallback: true, help: "All graphics modes: the sun's shadows, drawn or ray-traced; independent of the quality preset")
             if !classic {
                 SettingSelect(label: "Shadow map", key: "shadow_size", options: Choices.shadowSize)
                 if !traced {
                     SettingToggle(label: "Ambient occlusion", key: "ssao", fallback: true)
-                    SettingToggle(label: "Sun shadows", key: "shadows", fallback: true)
                 }
                 SettingSelect(label: "Shadows cast by", key: "shadow_casters", options: [("all", "Every solid mesh"), ("omsi", "[shadow] meshes, as OMSI")])
                 SettingToggle(label: "Detail texturing up close", key: "detail_textures", fallback: true)
             }
+            SettingSlider(label: "Brightness", key: "brightness", range: 0 ... 2, step: 0.05, fallback: 1) { String(format: "%.0f %%", $0 * 100) }
             if enhanced {
+                SettingToggle(label: "Ground bump from texture", key: "ground_bump", fallback: false)
                 SettingSlider(label: "Night brightness", key: "night_brightness", range: 0 ... 3, step: 0.25, fallback: 0) { $0 < 0.01 ? off : String(format: "+%.2f", $0) }
+                SettingSlider(label: "Nightmap glow", key: "nightmap_glow", range: 0 ... 4, step: 0.25, fallback: 0) { $0 < 0.01 ? off : String(format: "%.2f", $0) }
                 SettingSlider(label: "LED glow", key: "led_glow", range: 0 ... 15, step: 1, fallback: 6) { $0 < 0.5 ? off : "\(Int($0))" }
                 SettingSlider(label: "LED mip strength", key: "led_mips", range: 0 ... 4, step: 0.05, fallback: 1.3) { $0 < 0.005 ? off : String(format: "%.2f", $0) }
             }
@@ -142,12 +161,16 @@ struct SettingsPage: View {
                 SettingSelect(label: "Light has shadows", key: "light_shadows", options: [("off", "Off"), ("street", "Street lamps and vehicles"), ("all", "Every light")])
                 SettingToggle(label: "Cloud shadows and light shafts", key: "cloud_shadows", fallback: true)
                 SettingToggle(label: "Glow of lights", key: "light_glow", fallback: true)
+                SettingToggle(label: "Volumetric fog", key: "volumetric_fog", fallback: true)
             }
             SettingSelect(label: "Vehicle smoke", key: "vehicle_smoke", options: [("all", "All vehicles"), ("player", "Player only"), ("off", "Off")], help: "Controls the vehicles' smoke particles, not scenery effects or glowing particles.")
             if (store.setting("reflections")?.double ?? 1) > 0.005 {
                 SettingSelect(label: enhanced ? "Real-Time Reflections" : "Puddles", key: "puddles", options: [("high", "High"), ("low", "Low"), ("off", "Off")])
             }
+            SettingToggle(label: "Lights on in a downpour", key: "rain_lights", fallback: true, help: "By day in a heavy rain some of the houses' windows are lit, as it gets dark enough to switch the light on")
+            SettingToggle(label: "Frosted windows", key: "window_frost", fallback: false, help: "In freezing weather the bus's panes grow a white film where the rain drops would be; a warm cabin and the defroster clear it again")
             SettingToggle(label: "Windy trees", key: "windy_trees", fallback: true)
+            SettingToggle(label: "Detailed trees", key: "detailed_trees", fallback: true, help: "Close up, the trees' leaf pictures no longer show as streaks seen from the side, and their crowns get shade; costs a little graphics time")
             if !classic {
                 SettingToggle(label: "Built-up snow on roads and roofs", key: "road_snow", fallback: false, help: "While it snows, snow builds up on the roads and on the vehicles' roofs, with ruts and tyre tracks, and thaws again; off: the weather's own snow on road, as in OMSI 2")
             }
@@ -160,7 +183,8 @@ struct SettingsPage: View {
         return Card("Display") {
             if !phone {
                 SettingToggle(label: "Fullscreen", key: "fullscreen")
-                SettingSelect(label: "Window size", key: "resolution", options: [("auto", "Automatic"), ("1280x720", "1280 x 720"), ("1280x800", "1280 x 800 (Steam Deck)"), ("1366x768", "1366 x 768"), ("1600x900", "1600 x 900"), ("1920x1080", "1920 x 1080"), ("1920x1200", "1920 x 1200"), ("2560x1440", "2560 x 1440"), ("3840x2160", "3840 x 2160")])
+                SettingSelect(label: "Window size", key: "resolution", options: [("auto", "Automatic"), ("1280x720", "1280 x 720"), ("1280x800", "1280 x 800 (Steam Deck)"), ("1366x768", "1366 x 768"), ("1600x900", "1600 x 900"), ("1920x1080", "1920 x 1080"), ("1920x1200", "1920 x 1200"), ("2560x1440", "2560 x 1440"), ("3440x1440", "3440 x 1440 (21:9)"), ("3840x2160", "3840 x 2160"), ("5120x1440", "5120 x 1440 (32:9)")])
+                SettingToggle(label: "16:9 HUD safe area", key: "hud_safe_area", help: "Centre the interface in a 16:9 area in very wide windows; off: OMSI 2's interface, anchored to the window edges")
                 SettingToggle(label: "V-sync", key: "vsync", fallback: true)
             }
             SettingToggle(label: "Simulation on its own thread", key: "sim_thread")
@@ -243,10 +267,11 @@ struct SettingsPage: View {
             SettingToggle(label: "Invert force feedback by default", key: "ff_invert")
             if !phone { note("Wheels with a saved direction use their own setting under Controls → Game controllers.") }
             SettingSlider(label: "Road texture vibration", key: "ff_road_vib", range: 0 ... 4, step: 0.05, fallback: 1) { vibration($0) }
+            SettingSlider(label: "Impact vibration", key: "ff_impact_vib", range: 0 ... 4, step: 0.05, fallback: 1) { vibration($0) }
             SettingSlider(label: "Engine vibration", key: "ff_engine_vib", range: 0 ... 4, step: 0.05, fallback: 1) { vibration($0) }
             SettingSlider(label: "Vibration fade-out", key: "ff_fade", range: 0 ... 1.5, step: 0.05, fallback: 0.28, round: 0.01) { $0 < 0.01 ? off : "\(Int(($0 * 1000).rounded())) ms" }
             button("Reset wheel settings", "arrow.counterclockwise") {
-                patch(["wheel_range": 900, "wheel_lock": 0, "cab_wheel_rotation": 0, "ff_invert": false, "ff_enabled": true, "ff_road_vib": 1, "ff_engine_vib": 1, "ff_fade": 0.28])
+                patch(["wheel_range": 900, "wheel_lock": 0, "cab_wheel_rotation": 0, "ff_invert": false, "ff_enabled": true, "ff_road_vib": 1, "ff_impact_vib": 1, "ff_engine_vib": 1, "ff_fade": 0.28])
             }
         }
     }
@@ -276,6 +301,7 @@ struct SettingsPage: View {
             SettingToggle(label: "Head moves with the bus", key: "head_movement", fallback: true)
             SettingToggle(label: "Camera glides between viewpoints", key: "driverview_smooth", fallback: true)
             SettingToggle(label: "Driver's hands in the cab view", key: "hands_in_cab")
+            SettingToggle(label: "Driver sits as in OMSI 2", key: "driver_like_omsi")
             if !phone {
                 SettingToggle(label: "Right mouse button turns the view, Shift+right zooms (off: right zooms as in OMSI, the wheel button turns)", key: "alt_view", fallback: true)
             }
@@ -343,7 +369,7 @@ struct SettingsPage: View {
     // --- sound -----------------------------------------------------------------------------
 
     private func volume(_ label: LocalizedStringKey, _ key: String, _ fallback: Double) -> some View {
-        SettingSlider(label: label, key: key, range: 0 ... 1, step: 0.05, fallback: fallback, round: 0.01) { pct($0) }
+        SettingSlider(label: label, key: key, range: 0 ... 1, step: 0.01, fallback: fallback, round: 0.01) { pct($0) }
     }
 
     private var sound: some View {
@@ -537,11 +563,25 @@ enum Choices {
     static let maxFps = [("0", "Screen refresh rate"), ("30", "30 fps"), ("45", "45 fps"), ("60", "60 fps"), ("120", "120 fps"), ("144", "144 fps"), ("1000", "Unlimited")]
     static let msaa = [("1", "Off"), ("2", "2x MSAA"), ("4", "4x MSAA"), ("8", "8x MSAA")]
     static let renderScale = [("auto", "Auto"), ("1", "100%"), ("0.85", "85%"), ("0.75", "75%"), ("0.67", "67%"), ("0.5", "50%")]
-    static let shadowSize = [("1024", "1024"), ("2048", "2048"), ("4096", "4096")]
+    static let upscaleQuality = [("native", "Native"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"), ("ultra_performance", "Ultra performance")]
+
+    /// The temporal upscalers the launcher's core found (`temporal_upscalers`), as the menu names them.
+    static func temporal(_ found: JSON?) -> [(String, String)] {
+        guard case .array(let names)? = found else { return [] }
+        return names.compactMap(\.string).compactMap { name in
+            switch name {
+            case "metalfx": return (name, "Apple MetalFX (experimental)")
+            case "fsr3": return (name, "AMD FSR 3 (experimental)")
+            case "dlss": return (name, "NVIDIA DLSS (experimental)")
+            default: return nil
+            }
+        }
+    }
+    static let shadowSize = [("256", "256"), ("512", "512"), ("1024", "1024"), ("2048", "2048"), ("4096", "4096")]
     static let cloudQuality = [("high", "High"), ("low", "Low")]
     static let rainQuality = [("high", "High"), ("medium", "Medium"), ("low", "Low")]
-    static let viewDistance = [("auto", "Default (1200 m)"), ("600", "600 m - fastest"), ("900", "900 m"), ("1200", "1200 m"), ("1500", "1500 m"), ("2000", "2000 m"), ("2500", "2500 m")]
-    static let objectDistance = [("auto", "Automatic"), ("500", "500 m"), ("750", "750 m"), ("900", "900 m"), ("1500", "1500 m"), ("3000", "3000 m")]
+    static let viewDistance = [("auto", "Default (1200 m)"), ("300", "300 m"), ("600", "600 m"), ("900", "900 m"), ("1200", "1200 m"), ("1500", "1500 m"), ("2000", "2000 m"), ("2500", "2500 m")]
+    static let objectDistance = [("auto", "Automatic"), ("300", "300 m"), ("500", "500 m"), ("750", "750 m"), ("900", "900 m"), ("1500", "1500 m"), ("3000", "3000 m")]
     static let smallObjects = [("0.005", "All"), ("0.013", "Normal"), ("0.02", "Fewer (faster)"), ("0.03", "Few (fastest)")]
     static let mirrorSize = [("0", "Off"), ("128", "Low (128)"), ("256", "Normal (256)"), ("512", "High (512)"), ("1024", "Very high (1024)")]
     static let mirrorRefresh = [("off", "None (frozen picture)"), ("eco", "Economical"), ("full", "Full"), ("every", "Every frame (smoothest)")]

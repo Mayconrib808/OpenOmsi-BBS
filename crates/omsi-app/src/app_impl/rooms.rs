@@ -26,6 +26,10 @@ impl RoomSwitch {
         self.connecting.is_some() || self.loading.is_some()
     }
 
+    pub(crate) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.connecting = None;
         self.ready = None;
@@ -280,6 +284,7 @@ fn prepare_room(room: PreparedJoin, mut args: Args, reload: bool) -> Result<Load
         args.situation_others.clear();
         args.situation_vars.clear();
         args.situation_strvars.clear();
+        args.situation_cars.clear();
     }
     lan::adopt_host_world(
         &mut config,

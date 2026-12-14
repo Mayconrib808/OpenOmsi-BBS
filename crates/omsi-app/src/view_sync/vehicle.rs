@@ -65,6 +65,7 @@ pub fn sync_vehicle_part(
     main: &omsi_sim::VehicleInstance,
     part: &mut omsi_sim::vehicle::TrailerPart,
     render: &mut VehicleRender,
+    budget: &mut usize,
 ) {
     sync_interior_lamps(
         renderer,
@@ -72,10 +73,10 @@ pub fn sync_vehicle_part(
         &part.ty,
         part.position,
         part.body_rotation(),
-        |li| interior_lamp_on(&part.ty, li, |n| main.var(n)),
+        |li| interior_lamp_on(&part.ty, li, |n| part.run_var(n).or_else(|| main.var(n))),
         render,
     );
-    sync_materials(renderer, scene, main, render);
+    sync_materials(renderer, scene, &PartVars { part, main }, render);
     for i in part.update_text_textures(main) {
         if let (Some(Some(tex)), Some(img)) = (
             render.text_textures.get(i),
@@ -94,6 +95,50 @@ pub fn sync_vehicle_part(
             );
         }
     }
+    if render.shared_script || render.displays_far {
+        return;
+    }
+    let mut rebound = Vec::new();
+    for (i, st) in part.script_textures.iter_mut().enumerate() {
+        if let (Some(Some(tex)), true) = (render.script_textures.get(i), *budget > 0) {
+            *budget = budget.saturating_sub(upload_script_texture(
+                renderer,
+                scene,
+                *tex,
+                st,
+                &mut rebound,
+            ));
+        }
+    }
+    renderer.rebind_textures(scene, &rebound);
+}
+
+/// What script texture `st` drew since it last went up, into texture `tex` (with its
+/// mipmaps made anew where it has them: such a texture goes into `rebound`). How many bytes
+/// went up, 0 for none.
+fn upload_script_texture(
+    renderer: &Renderer,
+    scene: &mut Scene,
+    tex: omsi_render::TextureId,
+    st: &mut omsi_sim::scripttex::ScriptTexture,
+    rebound: &mut Vec<omsi_render::TextureId>,
+) -> usize {
+    let Some(rgba) = st.take_upload() else {
+        return 0;
+    };
+    let n = rgba.len();
+    let img = Image {
+        width: st.width,
+        height: st.height,
+        rgba,
+        has_alpha: true,
+    };
+    if !st.mipmaps {
+        renderer.update_texture(scene, tex, &img);
+    } else if renderer.update_texture_mips(scene, tex, &img) {
+        rebound.push(tex);
+    }
+    n
 }
 
 /// Resolve a vehicle `[matl_freetex]` name. OMSI add-ons often write paths such as
@@ -105,7 +150,9 @@ pub(crate) fn find_vehicle_freetex(name: &str, dirs: &[&Path]) -> Option<PathBuf
     }
     let normalized = name.trim().replace('\\', "/");
     let parts: Vec<&str> = normalized.split('/').filter(|p| !p.is_empty()).collect();
-    let texture = parts.iter().position(|p| p.eq_ignore_ascii_case("Texture"))?;
+    let texture = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case("Texture"))?;
     let rel = parts.get(texture + 1..)?.join("/");
     if rel.is_empty() {
         return None;
@@ -124,7 +171,11 @@ fn freetex_key_is(key: Option<&str>, name: &str, mask: Option<u32>) -> bool {
     let Some((head, rest)) = key.split_at_checked(name.len()) else {
         return false;
     };
-    if !head.iter().zip(name).all(|(k, n)| *k == n.to_ascii_lowercase()) {
+    if !head
+        .iter()
+        .zip(name)
+        .all(|(k, n)| *k == n.to_ascii_lowercase())
+    {
         return false;
     }
     match mask {
@@ -160,7 +211,33 @@ impl LookVars for omsi_sim::VehicleInstance {
     }
 
     fn str_var(&self, name: &str) -> &str {
-        self.ty.program.str_var(name).and_then(|i| self.state.str_vars.get(i as usize)).map_or("", |s| s.trim())
+        self.ty
+            .program
+            .str_var(name)
+            .and_then(|i| self.state.str_vars.get(i as usize))
+            .map_or("", |s| s.trim())
+    }
+}
+
+/// A coupled part's variables: its own where it runs its scripts, else the vehicle's it is
+/// coupled to.
+struct PartVars<'a> {
+    part: &'a omsi_sim::vehicle::TrailerPart,
+    main: &'a omsi_sim::VehicleInstance,
+}
+
+impl LookVars for PartVars<'_> {
+    fn var(&self, name: &str) -> Option<f32> {
+        self.part
+            .run_var(name)
+            .or_else(|| LookVars::var(self.main, name))
+    }
+
+    fn str_var(&self, name: &str) -> &str {
+        match self.part.run.as_deref().and_then(|r| r.get_str(name)) {
+            Some(s) => s.trim(),
+            None => LookVars::str_var(self.main, name),
+        }
     }
 }
 
@@ -175,19 +252,34 @@ pub(crate) struct CarVars<'a> {
 
 impl LookVars for CarVars<'_> {
     fn var(&self, name: &str) -> Option<f32> {
-        omsi_script::compile::with_lower(name, |k| self.index.get(k).copied()).and_then(|i| self.vars.get(i as usize).copied())
+        omsi_script::compile::with_lower(name, |k| self.index.get(k).copied())
+            .and_then(|i| self.vars.get(i as usize).copied())
     }
 
     fn str_var(&self, name: &str) -> &str {
-        self.ty.program.str_var(name).and_then(|i| self.strs.get(i as usize)).map_or("", |s| s.trim())
+        self.ty
+            .program
+            .str_var(name)
+            .and_then(|i| self.strs.get(i as usize))
+            .map_or("", |s| s.trim())
     }
 }
 
 /// Whether `[interiorlight]` `li` of `ty` is on: OMSI enables the lamp when its variable is
 /// 0.5 or more, there is no dimming.
-pub(crate) fn interior_lamp_on(ty: &omsi_sim::VehicleType, li: usize, var: impl Fn(&str) -> Option<f32>) -> bool {
+pub(crate) fn interior_lamp_on(
+    ty: &omsi_sim::VehicleType,
+    li: usize,
+    var: impl Fn(&str) -> Option<f32>,
+) -> bool {
     let il = &ty.model.interior_lights[li];
-    il.variable.trim().parse::<f32>().ok().or_else(|| var(&il.variable)).unwrap_or(0.0) >= 0.5
+    il.variable
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .or_else(|| var(&il.variable))
+        .unwrap_or(0.0)
+        >= 0.5
 }
 
 pub(crate) fn sync_materials(
@@ -201,7 +293,12 @@ pub(crate) fn sync_materials(
         let mask = v.lights.as_ref().map(|l| {
             let mut mask = 0u32;
             for (k, (_, var)) in l.maps.iter().enumerate() {
-                let x = var.trim().parse::<f32>().ok().or_else(|| vehicle.var(var)).unwrap_or(0.0);
+                let x = var
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .or_else(|| vehicle.var(var))
+                    .unwrap_or(0.0);
                 // (on at 0.5, as each map's texture stage is, 0x7fe51f: a variable a script
                 // dims through 0.1 lit the map at full)
                 if x >= 0.5 {
@@ -222,7 +319,11 @@ pub(crate) fn sync_materials(
             // (the string read in place and compared with the name it had last time: the
             // name was copied, lower-cased and formatted for every free texture of every
             // vehicle each frame, though it changes only when a display does)
-            let current = if f.remote.is_some() { f.remote_key.as_str() } else { vehicle.str_var(&f.var) };
+            let current = if f.remote.is_some() {
+                f.remote_key.as_str()
+            } else {
+                vehicle.str_var(&f.var)
+            };
             if freetex_key_is(f.current.as_deref(), current, None) {
                 continue;
             }
@@ -237,7 +338,11 @@ pub(crate) fn sync_materials(
                 } else {
                     let resolved = find_vehicle_freetex(current, &dirs);
                     if resolved.is_none() {
-                        log::warn!("vehicle [matl_freetex] '{}' = {:?}: texture not found", f.var, current);
+                        log::warn!(
+                            "vehicle [matl_freetex] '{}' = {:?}: texture not found",
+                            f.var,
+                            current
+                        );
                     }
                     resolved.and_then(|path| f.load_picture(renderer, scene, path))
                 };
@@ -269,7 +374,11 @@ pub(crate) fn sync_materials(
                     halves |= f.halves;
                 }
                 if let (Some(m), Some(l)) = (mask, v.lights.as_mut()) {
-                    let tex = if m == 0 { None } else { l.composite(renderer, scene, m) };
+                    let tex = if m == 0 {
+                        None
+                    } else {
+                        l.composite(renderer, scene, m)
+                    };
                     spec.set_lightmap(tex);
                     halves = u32::MAX;
                 }
@@ -299,7 +408,11 @@ pub(crate) fn sync_materials(
                 } else {
                     // none on: no light map at all (the set's own materials have the last
                     // map, lit whatever its variable said)
-                    let tex = if mask == 0 { None } else { l.composite(renderer, scene, mask) };
+                    let tex = if mask == 0 {
+                        None
+                    } else {
+                        l.composite(renderer, scene, mask)
+                    };
                     let mut spec = v.spec.clone();
                     spec.set_lightmap(tex);
                     let p = spec.build(renderer, scene, v.base_tex);
@@ -312,8 +425,18 @@ pub(crate) fn sync_materials(
         }
         if let Some(inst) = render.instances.get(v.mesh) {
             let m = v.material(|n| vehicle.var(n));
-            if omsi_cfg::flags::OMSI_DEBUG_VARIANTS.var().is_some_and(|f| !f.is_empty() && v.var.to_ascii_lowercase().contains(&f.to_ascii_lowercase())) {
-                log::info!("variant mesh {} slot {} var {} = {:?}: material {m} (base {}, item {})", v.mesh, v.slot, v.var, vehicle.var(&v.var), v.base, v.item);
+            if omsi_cfg::flags::OMSI_DEBUG_VARIANTS.var().is_some_and(|f| {
+                !f.is_empty() && v.var.to_ascii_lowercase().contains(&f.to_ascii_lowercase())
+            }) {
+                log::info!(
+                    "variant mesh {} slot {} var {} = {:?}: material {m} (base {}, item {})",
+                    v.mesh,
+                    v.slot,
+                    v.var,
+                    vehicle.var(&v.var),
+                    v.base,
+                    v.item
+                );
             }
             renderer.set_material(scene, *inst, v.slot, m);
         }
@@ -370,7 +493,14 @@ pub(crate) fn sync_interior_lamps(
         }
         let total: u32 = distinct.iter().map(|d| d.len() as u32).sum();
         if omsi_cfg::flags::OMSI_DEBUG_INTERIOR.is_set() {
-            log::info!("interior lamps of {}: {} lamps, {} instances, {} meshes lit by sets {:?}", ty.def.path.display(), n, render.instances.len(), sets.len(), distinct);
+            log::info!(
+                "interior lamps of {}: {} lamps, {} instances, {} meshes lit by sets {:?}",
+                ty.def.path.display(),
+                n,
+                render.instances.len(),
+                sets.len(),
+                distinct
+            );
         }
         if total == 0 {
             return blocks;
@@ -405,13 +535,120 @@ pub(crate) fn sync_interior_lamps(
                     // light at `range` metres, stronger closer in, a quarter at twice
                     radius: 100.0,
                     core: il.range.max(0.01),
-                    color: [il.color[0] / 255.0, il.color[1] / 255.0, il.color[2] / 255.0],
+                    color: [
+                        il.color[0] / 255.0,
+                        il.color[1] / 255.0,
+                        il.color[2] / 255.0,
+                    ],
                     intensity: if on { 1.0 } else { 0.0 },
                     ..Default::default()
                 },
             );
         }
     }
+}
+
+/// The pending vehicle textures among `candidates` whose upload may wait: owned by this
+/// vehicle's own materials alone, and sampled by no visible instance, overlay or PBR map.
+/// Unknown usages (an instance or material that is not there) fail open: then none waits.
+///
+/// One pass over the scene's materials and instances for all of them: a pass for each
+/// texture cost tens of microseconds on a full map (4.7k materials, 4.2k instances), every
+/// frame, for every hidden display that keeps redrawing.
+fn private_textures_that_can_wait(
+    scene: &Scene,
+    instances: &[usize],
+    far: &[usize],
+    own_materials: &[omsi_render::MaterialId],
+    candidates: &[omsi_render::TextureId],
+) -> Vec<omsi_render::TextureId> {
+    const NONE: u32 = u32::MAX;
+    let mut candidates = candidates.to_vec();
+    candidates.sort_unstable();
+    candidates.dedup();
+    let Some(&top) = candidates.last() else {
+        return Vec::new();
+    };
+    // each candidate's place by texture id; `wait[k]` until a use of it is found
+    let mut slot = vec![NONE; top + 1];
+    for (k, &t) in candidates.iter().enumerate() {
+        slot[t] = k as u32;
+    }
+    let at = |t: Option<omsi_render::TextureId>| {
+        t.and_then(|t| slot.get(t).copied())
+            .filter(|&k| k != NONE)
+            .map(|k| k as usize)
+    };
+    let mut wait = vec![true; candidates.len()];
+    let mut owned = vec![false; candidates.len()];
+    // the textures a visible instance samples may not wait (none may if one is unknown)
+    let mark_visible = |i: usize, wait: &mut [bool], users: Option<&[bool]>| -> bool {
+        let Some(inst) = scene.instances.get(i) else {
+            return false;
+        };
+        if !inst.visible {
+            return true;
+        }
+        for &m in &inst.materials {
+            if users.is_some_and(|u| !u.get(m).copied().unwrap_or(true)) {
+                continue;
+            }
+            let Some(mat) = scene.materials.get(m) else {
+                return false;
+            };
+            for t in mat.textures() {
+                if let Some(k) = at(t) {
+                    wait[k] = false;
+                }
+            }
+        }
+        true
+    };
+    // the usual visible display needs only the vehicle's own instances
+    for (&id, maps) in &scene.pbr_maps {
+        for t in [Some(id), maps.normal, maps.orm] {
+            if let Some(k) = at(t) {
+                wait[k] = false;
+            }
+        }
+    }
+    for (id, _) in &scene.overlays {
+        if let Some(k) = at(Some(*id)) {
+            wait[k] = false;
+        }
+    }
+    for &i in instances.iter().chain(far) {
+        if !mark_visible(i, &mut wait, None) {
+            return Vec::new();
+        }
+    }
+    if !wait.contains(&true) {
+        return Vec::new();
+    }
+    // Do not defer a texture that other vehicles or future material switches could
+    // sample. Private ownership must be established, not assumed.
+    let mut users = vec![false; scene.materials.len()];
+    for (id, mat) in scene.materials.iter().enumerate() {
+        for t in mat.textures() {
+            if let Some(k) = at(t) {
+                users[id] = true;
+                if own_materials.contains(&id) {
+                    owned[k] = true;
+                } else {
+                    wait[k] = false;
+                }
+            }
+        }
+    }
+    for i in 0..scene.instances.len() {
+        if !mark_visible(i, &mut wait, Some(&users)) {
+            return Vec::new();
+        }
+    }
+    (0..candidates.len())
+        .filter(|&k| wait[k] && owned[k])
+        .map(|k| candidates[k])
+        .collect()
 }
 
 pub fn sync_vehicle_textures(
@@ -431,47 +668,76 @@ pub fn sync_vehicle_textures(
         |li| interior_lamp_on(&vehicle.ty, li, |n| vehicle.var(n)),
         render,
     );
-    for i in vehicle.update_text_textures() {
-        if let (Some(Some(tex)), Some(img)) = (
-            render.text_textures.get(i),
-            vehicle.text_textures[i].pending.take(),
-        ) {
-            let d = &vehicle.text_textures[i].def;
-            renderer.update_texture_mips(
-                scene,
-                *tex,
-                &Image {
-                    width: d.width.max(1) as u32,
-                    height: d.height.max(1) as u32,
-                    rgba: img,
-                    has_alpha: true,
-                },
-            );
+    // Coupled vehicles may share a texture whose material is switched later in
+    // this frame. Keep those uploads eager until all parts are synchronized.
+    let defer_private = vehicle.trailers.is_empty() && !render.shared_script;
+    let _ = vehicle.update_text_textures();
+    let scripts_due = !render.displays_far && *budget > 0;
+    let waiting = if defer_private {
+        let text = vehicle
+            .text_textures
+            .iter()
+            .zip(&render.text_textures)
+            .filter(|(t, _)| t.pending.is_some())
+            .filter_map(|(_, tex)| *tex);
+        let script = vehicle
+            .host
+            .script_textures
+            .iter()
+            .zip(&render.script_textures)
+            .filter(|(st, _)| scripts_due && st.has_pending_upload())
+            .filter_map(|(_, tex)| *tex);
+        let candidates: Vec<_> = text.chain(script).collect();
+        private_textures_that_can_wait(
+            scene,
+            &render.instances,
+            &render.far,
+            &render.own_materials,
+            &candidates,
+        )
+    } else {
+        Vec::new()
+    };
+    let mut rebound = Vec::new();
+    // A deferred image remains pending even if the string did not change again.
+    for (i, text) in vehicle.text_textures.iter_mut().enumerate() {
+        if text.pending.is_none() {
+            continue;
+        }
+        let Some(Some(tex)) = render.text_textures.get(i) else {
+            text.pending = None;
+            continue;
+        };
+        if waiting.contains(tex) {
+            continue;
+        }
+        if let Some(img) = text.pending.take() {
+            let d = &text.def;
+            let img = Image {
+                width: d.width.max(1) as u32,
+                height: d.height.max(1) as u32,
+                rgba: img,
+                has_alpha: true,
+            };
+            if renderer.update_texture_mips(scene, *tex, &img) {
+                rebound.push(*tex);
+            }
         }
     }
-    let mut rebound = Vec::new();
     for (i, st) in vehicle.host.script_textures.iter_mut().enumerate() {
         // (far away what the scripts redraw goes up every half second: `displays_far`)
         if !render.displays_far {
             if let Some(Some(tex)) = render.script_textures.get(i) {
-                if *budget == 0 {
+                if *budget == 0 || !st.has_pending_upload() || waiting.contains(tex) {
                     continue;
                 }
-                let Some(rgba) = st.take_upload() else { continue };
-                *budget = budget.saturating_sub(rgba.len());
-                let img = Image {
-                    width: st.width,
-                    height: st.height,
-                    rgba,
-                    has_alpha: true,
-                };
-                if st.mipmaps {
-                    if renderer.update_texture_mips(scene, *tex, &img) {
-                        rebound.push(*tex);
-                    }
-                } else {
-                    renderer.update_texture(scene, *tex, &img);
-                }
+                *budget = budget.saturating_sub(upload_script_texture(
+                    renderer,
+                    scene,
+                    *tex,
+                    st,
+                    &mut rebound,
+                ));
             }
         }
     }
@@ -494,7 +760,10 @@ mod freetex_key_tests {
     fn matches_the_key_made_of_the_same_name() {
         for name in ["", "Anz_Linie.BMP", "x#0", "Ä_Ziel", "a/b\\c"] {
             for mask in [None, Some(0), Some(3), Some(10), Some(u32::MAX)] {
-                assert!(freetex_key_is(Some(&key(name, mask)), name, mask), "{name:?} {mask:?}");
+                assert!(
+                    freetex_key_is(Some(&key(name, mask)), name, mask),
+                    "{name:?} {mask:?}"
+                );
             }
         }
     }
@@ -508,7 +777,11 @@ mod freetex_key_tests {
                 for b in names {
                     for mb in masks {
                         let same = key(a, ma) == key(b, mb);
-                        assert_eq!(freetex_key_is(Some(&key(a, ma)), b, mb), same, "{a:?} {ma:?} / {b:?} {mb:?}");
+                        assert_eq!(
+                            freetex_key_is(Some(&key(a, ma)), b, mb),
+                            same,
+                            "{a:?} {ma:?} / {b:?} {mb:?}"
+                        );
                     }
                 }
             }
@@ -529,11 +802,12 @@ mod freetex_path_tests {
         std::fs::create_dir_all(wanted.parent().unwrap()).unwrap();
         std::fs::write(&wanted, b"x").unwrap();
         let dirs = [vehicle_texture.as_path()];
-        let found = find_vehicle_freetex(
-            r"..\Texture\mb_pmon\alerta_FalhaCambio.bmp",
-            &dirs,
-        );
+        let found = find_vehicle_freetex(r"..\Texture\mb_pmon\alerta_FalhaCambio.bmp", &dirs);
         assert_eq!(found.as_deref(), Some(wanted.as_path()));
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+#[cfg(test)]
+#[path = "vehicle_private_tests.rs"]
+mod private_texture_tests;

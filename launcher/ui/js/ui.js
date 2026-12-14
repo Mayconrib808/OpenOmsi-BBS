@@ -192,8 +192,8 @@ export function Notice({ kind = '', icon, children }) {
   return html`<div class=${'notice ' + kind}><${Icon} name=${icon || (kind ? 'alert' : 'info')} /><div class="grow">${children}</div></div>`;
 }
 
-export function Tag({ kind = '', children }) {
-  return html`<span class=${'tag ' + kind}>${children}</span>`;
+export function Tag({ kind = '', title, children }) {
+  return html`<span class=${'tag ' + kind} title=${title}>${children}</span>`;
 }
 
 /** A dialog over the page; Escape and a click beside it close it. */
@@ -247,7 +247,7 @@ export function useConfirm() {
   const node = q && html`<${Dialog} title=${q.title} onClose=${() => (q.resolve(false), setQ(null))} footer=${html`
       <${Button} label="Cancel" onClick=${() => (q.resolve(false), setQ(null))} />
       <${Button} kind=${q.danger ? 'danger' : 'primary'} label=${q.yes || 'OK'} onClick=${() => (q.resolve(true), setQ(null))} />`}>
-    <p class="dim">${t(q.text)}</p>
+    ${[].concat(q.text).map((x) => html`<p class="dim">${t(x)}</p>`)}
   </${Dialog}>`;
   return [ask, node];
 }

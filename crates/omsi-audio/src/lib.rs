@@ -2,6 +2,7 @@
 
 pub mod mixer;
 pub mod greeting;
+pub mod packs;
 pub mod radio;
 pub mod radio_fx;
 pub mod soundset;

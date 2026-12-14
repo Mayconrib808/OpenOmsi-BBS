@@ -5,6 +5,7 @@ use super::*;
 /// CPU seconds this process has used so far (all threads): on Windows from the system,
 /// which has no `ps`; elsewhere from `ps`.
 #[cfg(windows)]
+#[rustfmt::skip]
 pub(crate) fn process_cpu_seconds() -> Option<f64> {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -38,6 +39,7 @@ pub(crate) fn process_cpu_seconds() -> Option<f64> {
 /// The CPU time the calling thread has used (s): what the frame's own work costs, whatever
 /// else the machine runs meanwhile - wall-clock stage times grow with every other busy
 /// program, a thread's CPU time hardly.
+#[rustfmt::skip]
 pub(crate) fn thread_cpu_seconds() -> Option<f64> {
     #[cfg(unix)]
     {
@@ -65,6 +67,7 @@ pub(crate) fn thread_cpu_seconds() -> Option<f64> {
 /// The instructions the process has retired (macOS): the work done, counted the same however
 /// busy the machine is and whichever cores ran it - CPU times grow when other programs push
 /// the game's threads onto the efficiency cores.
+#[rustfmt::skip]
 pub(crate) fn process_instructions() -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
@@ -92,6 +95,7 @@ pub(crate) fn is_omsi_root(p: &Path) -> bool {
 
 /// Say that the game cannot start, where the player sees it: a dialog when there is no
 /// terminal to print to (a double click, the launcher), and the log as always.
+#[rustfmt::skip]
 pub(crate) fn fatal_dialog(title: &str, text: &str) {
     log::error!("{title}: {text}");
     // started from a terminal (the message is right there) or by a test harness
@@ -144,10 +148,12 @@ pub(crate) fn own_keys(root: &Path) -> std::collections::HashSet<i32> {
 /// own assignment ([`crate::stock_keys::STOCK_KEYS`]): the player's own. Told apart from the
 /// built-in list, not from the installation's file - a player who edited that file had
 /// every change overridden by the game's conveniences (Z / X / C, Shift+number).
+#[rustfmt::skip]
 pub(crate) fn own_bindings(root: &Path, modifier: i32) -> std::collections::HashSet<i32> {
     own_bindings_in(&keyboard_cfg(root), modifier)
 }
 
+#[rustfmt::skip]
 fn own_bindings_in(file: &Path, modifier: i32) -> std::collections::HashSet<i32> {
     let Ok(m) = omsi_content::KeyboardCfg::load(file) else { return Default::default() };
     let stock: std::collections::HashSet<(String, i32, i32)> = crate::stock_keys::STOCK_KEYS.iter().map(|(a, k, md)| (a.to_ascii_lowercase(), *k, *md)).collect();
@@ -166,8 +172,7 @@ pub(crate) use omsi_cfg::content_dir;
 /// "Could not save: access is denied (os error 5)" (#1673). The launcher lists the saves
 /// there as well.
 pub(crate) fn save_fallback_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".openomsi").join("content"))
+    Some(omsi_cfg::folders::user_dir()?.join("content"))
 }
 
 /// Where the last working installation was remembered.
@@ -177,6 +182,7 @@ pub(crate) fn root_memo() -> Option<PathBuf> {
 }
 
 /// Find the OMSI 2 installation without being told where it is.
+#[rustfmt::skip]
 pub(crate) fn find_root() -> Option<PathBuf> {
     let mut first: Vec<PathBuf> = Vec::new();
     if let Some(p) = omsi_cfg::flags::OMSI_ROOT.os().map(PathBuf::from) {
@@ -188,8 +194,8 @@ pub(crate) fn find_root() -> Option<PathBuf> {
         }
     }
     // the folder the launcher was told about (Setup)
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        if let Ok(t) = std::fs::read_to_string(PathBuf::from(home).join(".openomsi/launcher.json")) {
+    if let Some(dir) = omsi_cfg::folders::user_dir() {
+        if let Ok(t) = std::fs::read_to_string(dir.join("launcher.json")) {
             if let Some(r) = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|v| v.get("root").and_then(|r| r.as_str()).map(PathBuf::from)) {
                 first.push(r);
             }
@@ -199,6 +205,7 @@ pub(crate) fn find_root() -> Option<PathBuf> {
 }
 
 /// Use the native supported API for both windowed and offscreen rendering.
+#[rustfmt::skip]
 pub(crate) fn graphics_instance() -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     if crate::server::SERVER_MODE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -267,6 +274,7 @@ impl std::fmt::Debug for GraphicsApi {
 /// Is ANGLE there to be tried: on Windows, with Google's `libEGL.dll` and `libGLESv2.dll`
 /// next to the game (the package brings them; without them it is left out, with a line in
 /// the log once).
+#[rustfmt::skip]
 fn angle_available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| {
@@ -291,6 +299,7 @@ fn angle_available() -> bool {
 /// are there; elsewhere Vulkan, then OpenGL. Settings → Graphics API (`graphics_api`) or
 /// OMSI_BACKEND=vulkan|dx12|gl|angle puts one first: a driver whose Vulkan misbehaves is
 /// got round.
+#[rustfmt::skip]
 pub(crate) fn backend_order() -> Vec<GraphicsApi> {
     if cfg!(any(target_os = "macos", target_os = "ios")) {
         return vec![GraphicsApi::Native(wgpu::Backends::METAL)];
@@ -328,6 +337,7 @@ pub(crate) fn backend_order() -> Vec<GraphicsApi> {
 
 static VULKAN_FIRST: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
 
+#[rustfmt::skip]
 fn vulkan_first(wanted: &str) -> bool {
     VULKAN_FIRST
         .get_or_init(|| {
@@ -350,20 +360,24 @@ fn vulkan_first(wanted: &str) -> bool {
         .is_some()
 }
 
+#[rustfmt::skip]
 fn auto_api(wanted: &str) -> bool {
     matches!(wanted.trim().to_ascii_lowercase().as_str(), "" | "auto")
 }
 
+#[rustfmt::skip]
 fn vulkan_adapter(wanted: &str, lost_mark: Option<&str>, adapters: &[(wgpu::DeviceType, u32, u32)]) -> Option<(u32, u32)> {
     let (_, vendor, device) = *adapters.iter().find(|a| a.0 == wgpu::DeviceType::DiscreteGpu)?;
     let lost = lost_mark.is_some_and(|m| m.trim() == vulkan_lost_mark(vendor, device));
     (auto_api(wanted) && vendor == 0x1002 && !lost).then_some((vendor, device))
 }
 
+#[rustfmt::skip]
 fn vulkan_lost_mark(vendor: u32, device: u32) -> String {
     format!("{}|{vendor:04x}-{device:04x}", omsi_platform::VERSION)
 }
 
+#[rustfmt::skip]
 pub(crate) fn mark_vulkan_lost() {
     let (Some(Some((vendor, device))), Some(p)) = (VULKAN_FIRST.get(), vulkan_lost_path()) else { return };
     if let Some(dir) = p.parent() {
@@ -372,29 +386,33 @@ pub(crate) fn mark_vulkan_lost() {
     let _ = std::fs::write(p, vulkan_lost_mark(*vendor, *device));
 }
 
+#[rustfmt::skip]
 fn vulkan_pin_after(pin: Option<(u32, u32)>, mut made: impl Iterator<Item = Option<GraphicsApi>>) -> Option<(u32, u32)> {
     pin.filter(|_| !made.any(|b| b == Some(GraphicsApi::Native(wgpu::Backends::DX12))))
 }
 
+#[rustfmt::skip]
 fn vulkan_passed_over(pin: Option<(u32, u32)>, backend: wgpu::Backend, vendor: u32, device: u32) -> bool {
     backend == wgpu::Backend::Vulkan && pin.is_some_and(|p| p != (vendor, device))
 }
 
 fn vulkan_lost_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".openomsi").join("vulkan-lost"))
+    Some(omsi_cfg::folders::user_dir()?.join("vulkan-lost"))
 }
 
 /// A renderer in software on the processor (wgpu calls it a CPU adapter: WARP, llvmpipe,
 /// SwiftShader).
+#[rustfmt::skip]
 fn is_software(info: &wgpu::AdapterInfo) -> bool {
     software_adapter(&info.name, info.device_type)
 }
 
+#[rustfmt::skip]
 fn software_adapter(name: &str, device_type: wgpu::DeviceType) -> bool {
     device_type == wgpu::DeviceType::Cpu || name.contains("Microsoft Basic Render Driver") || name.contains("llvmpipe")
 }
 
+#[rustfmt::skip]
 fn backend_instance(api: GraphicsApi) -> wgpu::Instance {
     let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
     d.backend_options.gl.context_lock_timeout = Some(GL_CONTEXT_LOCK_TIMEOUT);
@@ -417,6 +435,7 @@ fn backend_instance(api: GraphicsApi) -> wgpu::Instance {
 /// processor's graphics - on Vulkan, DirectX 12 and OpenGL, and only when none opens is the
 /// game given up, saying so. (Where the last try stands is kept: a renderer whose pipelines
 /// then fail to build is followed by the next adapter.)
+#[rustfmt::skip]
 struct Opener {
     window: std::sync::Arc<winit::window::Window>,
     options: omsi_render::RenderOptions,
@@ -442,6 +461,7 @@ struct Opener {
     vulkan_pin: Option<(u32, u32)>,
 }
 
+#[rustfmt::skip]
 impl Opener {
     fn new(instance: &wgpu::Instance, window: &std::sync::Arc<winit::window::Window>, options: omsi_render::RenderOptions) -> Opener {
         Opener {
@@ -542,6 +562,8 @@ pub(crate) struct RendererStart {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub format: wgpu::TextureFormat,
+    pub backend: wgpu::Backend,
+    progress: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     building: Option<std::thread::JoinHandle<Option<Result<Renderer>>>>,
     built: Option<Result<Renderer>>,
     what: String,
@@ -550,7 +572,7 @@ pub(crate) struct RendererStart {
 
 /// The stack of the thread the pipelines are built on: the shader translation recurses
 /// deeply on big shaders (the main thread's 1 MB on Windows was not always enough on ANGLE).
-const BUILD_STACK: usize = 32 << 20;
+pub(crate) const BUILD_STACK: usize = 32 << 20;
 
 /// The pipelines are what the window waits for: built at the main thread's priority. On
 /// macOS a new thread's default quality of service had Metal's shader compiler serve it
@@ -570,6 +592,7 @@ fn as_urgent_as_the_main_thread() {
     }
 }
 
+#[rustfmt::skip]
 impl RendererStart {
     /// The graphics device for `window`, on `instance` or the next interface and adapter that
     /// can (`instance` then becomes that one's, see `Opener`); its pipelines are
@@ -579,23 +602,34 @@ impl RendererStart {
         let Some((opened, what, inst)) = opener.next() else { return Err(opener.give_up()) };
         *instance = inst;
         let (device, queue, format) = (opened.device().clone(), opened.queue().clone(), opened.format());
-        let mut start = RendererStart { device, queue, format, building: None, built: None, what, opener };
-        // ANGLE's window takes its sRGB pictures encoded by the renderer (`SrgbEncode`), and
-        // its pipelines are compiled on a thread of its own already: built on the spot.
-        let angle = opened.adapter_info().backend == wgpu::Backend::Gl && opened.adapter_info().name.contains("ANGLE");
-        if angle {
-            start.built = Some(omsi_render::catch(|| pollster::block_on(opened.finish())).unwrap_or_else(|| Err(anyhow!("failed while its pipelines were built"))));
-            return Ok(start);
+        let mut start = RendererStart { device, queue, format, backend: opened.adapter_info().backend, progress: Default::default(), building: None, built: None, what, opener };
+        start.compile(opened);
+        Ok(start)
+    }
+
+    fn compile(&mut self, opened: omsi_render::Opened) {
+        self.backend = opened.adapter_info().backend;
+        self.progress.store(0, std::sync::atomic::Ordering::Relaxed);
+        // ANGLE's compiler handoff requires the window thread.
+        if opened.adapter_info().backend == wgpu::Backend::Gl && opened.adapter_info().name.contains("ANGLE") {
+            self.built = Some(omsi_render::catch(|| pollster::block_on(opened.finish())).unwrap_or_else(|| Err(anyhow!("failed while its pipelines were built"))));
+            return;
         }
+        let progress = self.progress.clone();
         let spawned = std::thread::Builder::new().name("renderer pipelines".into()).stack_size(BUILD_STACK).spawn(move || {
             as_urgent_as_the_main_thread();
-            omsi_render::catch(|| pollster::block_on(opened.finish()))
+            omsi_render::catch(|| pollster::block_on(opened.finish_reporting(&|done| {
+                progress.store(done, std::sync::atomic::Ordering::Relaxed);
+            })))
         });
         match spawned {
-            Ok(h) => start.building = Some(h),
-            Err(e) => start.built = Some(Err(anyhow!("no thread for the pipelines: {e}"))),
+            Ok(h) => self.building = Some(h),
+            Err(e) => self.built = Some(Err(anyhow!("no thread for the pipelines: {e}"))),
         }
-        Ok(start)
+    }
+
+    pub(crate) fn completed_pipeline_groups(&self) -> usize {
+        self.progress.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the window can be drawn into before the renderer is there (not on ANGLE).
@@ -603,70 +637,46 @@ impl RendererStart {
         self.building.is_some()
     }
 
-    /// The pipelines are built (or their build failed): `wait` returns at once.
+    /// Whether this attempt finished and can be collected without joining a live worker.
     pub(crate) fn is_done(&self) -> bool {
         self.building.as_ref().is_none_or(|h| h.is_finished())
     }
 
-    /// The renderer, once its pipelines are built. A build that failed is followed by the
-    /// next adapter and interface, as before (on this thread: the
-    /// window keeps the picture it has meanwhile); its renderer is then on another device
-    /// than `device`.
-    pub(crate) fn wait(mut self, instance: &mut wgpu::Instance) -> Result<Renderer> {
-        let mut built = match (self.built.take(), self.building.take()) {
+    /// A failed build starts the next eligible adapter. Keep the initial device
+    /// and queue for the early presenter until it can hand off to the finished renderer.
+    pub(crate) fn poll(&mut self, instance: &mut wgpu::Instance) -> Option<Result<Renderer>> {
+        if !self.is_done() {
+            return None;
+        }
+        let built = match (self.built.take(), self.building.take()) {
             (Some(b), _) => b,
             (None, Some(h)) => h.join().ok().flatten().unwrap_or_else(|| Err(anyhow!("failed while its pipelines were built"))),
             (None, None) => Err(anyhow!("renderer pipelines: not built")),
         };
-        loop {
-            match built {
-                Ok(r) => {
-                    if !self.opener.failures.is_empty() {
-                        log::warn!("graphics: drawing on {}; before it {}", self.what, self.opener.failures.join("; "));
-                    }
-                    return Ok(r);
+        match built {
+            Ok(r) => {
+                if !self.opener.failures.is_empty() {
+                    log::warn!("graphics: drawing on {}; before it {}", self.what, self.opener.failures.join("; "));
                 }
-                Err(e) => {
-                    log::warn!("graphics: {} could not be opened: {e:#}", self.what);
-                    self.opener.failures.push(format!("{}: {e:#}", self.what));
-                }
+                Some(Ok(r))
             }
-            let Some((opened, what, inst)) = self.opener.next() else { return Err(self.opener.give_up()) };
-            *instance = inst;
-            self.what = what;
-            built = omsi_render::catch(|| pollster::block_on(opened.finish())).unwrap_or_else(|| Err(anyhow!("failed while its pipelines were built")));
+            Err(e) => {
+                log::warn!("graphics: {} could not be opened: {e:#}", self.what);
+                self.opener.failures.push(format!("{}: {e:#}", self.what));
+                let Some((opened, what, inst)) = self.opener.next() else { return Some(Err(self.opener.give_up())) };
+                *instance = inst;
+                self.what = what;
+                self.compile(opened);
+                None
+            }
         }
     }
-}
-
-/// A picture of `color` alone into `surface`, shown (no pipeline needed: a clear). False when
-/// the window gave no picture to draw into (hidden, covered, being resized).
-pub(crate) fn present_clear(surface: &mut SurfaceState<'_>, device: &wgpu::Device, queue: &wgpu::Queue, window: &winit::window::Window, color: wgpu::Color) -> bool {
-    let frame = match surface.acquire() {
-        wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-            let size = crate::platform::surface_size(window);
-            surface.resize_on(device, size.width, size.height);
-            return false;
-        }
-        _ => return false,
-    };
-    let view = frame.texture.create_view(&Default::default());
-    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("first picture") });
-    drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("first picture"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store } })],
-        ..Default::default()
-    }));
-    queue.submit([enc.finish()]);
-    window.pre_present_notify();
-    frame.present();
-    true
 }
 
 /// Tell the player why the game cannot go on, also where there is no window yet (a message
 /// box on Windows, the desktop's own message dialog on Linux; the log and the terminal
 /// everywhere).
+#[rustfmt::skip]
 pub(crate) fn fatal_message(text: &str) {
     log::error!("{text}");
     eprintln!("openOMSI: {text}");
@@ -689,6 +699,7 @@ pub(crate) fn fatal_message(text: &str) {
 /// terminal (#2458: a Steam Deck without WebKitGTK just did nothing). Not without a desktop,
 /// nor in a background run.
 #[cfg(target_os = "linux")]
+#[rustfmt::skip]
 fn linux_message(text: &str) {
     let desktop = std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
     if !desktop || std::env::var_os("OMSI_BACKGROUND").is_some_and(|v| !v.is_empty() && v != "0") {
@@ -709,6 +720,7 @@ fn linux_message(text: &str) {
 
 /// The commit this binary was built from, so a log or a screenshot says which version is
 /// running, and the release version (both stamped by omsi-platform's `build.rs`).
+#[rustfmt::skip]
 pub use omsi_platform::{BUILD, VERSION};
 
 /// A window of `w` x `h` points made to fit the screen it opens on, and placed in its
@@ -717,12 +729,14 @@ pub use omsi_platform::{BUILD, VERSION};
 /// size as asked and no place.
 /// The game runs inside gamescope (a Steam Deck's Gaming Mode, a Steam Machine): one
 /// window, shown over the whole screen.
+#[rustfmt::skip]
 pub(crate) fn under_gamescope() -> bool {
     std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some() || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_ascii_lowercase().contains("gamescope"))
 }
 
 /// The screen the game opens on: the one the launcher stands on (`OMSI_SCREEN_AT`, the
 /// launcher's middle), else the main one (#1959: it always opened on the main screen).
+#[rustfmt::skip]
 pub(crate) fn home_monitor(event_loop: &winit::event_loop::ActiveEventLoop) -> Option<winit::monitor::MonitorHandle> {
     let at = omsi_cfg::flags::OMSI_SCREEN_AT.var().and_then(|v| {
         let (x, y) = v.split_once(',')?;
@@ -738,6 +752,7 @@ pub(crate) fn home_monitor(event_loop: &winit::event_loop::ActiveEventLoop) -> O
     .or_else(|| event_loop.available_monitors().next())
 }
 
+#[rustfmt::skip]
 pub(crate) fn fit_window(event_loop: &winit::event_loop::ActiveEventLoop, w: f64, h: f64) -> (winit::dpi::LogicalSize<f64>, Option<winit::dpi::PhysicalPosition<i32>>) {
     let Some(m) = home_monitor(event_loop) else {
         return (winit::dpi::LogicalSize::new(w, h), None);
@@ -751,6 +766,7 @@ pub(crate) fn fit_window(event_loop: &winit::event_loop::ActiveEventLoop, w: f64
 /// `want` points fitted into a screen of `screen` pixels at `scale` (the size kept to 90 %
 /// of its width and 85 % of its height - a title bar and a task bar take some - with the
 /// shape kept), and where it starts for the screen's middle (pixels).
+#[rustfmt::skip]
 pub(crate) fn fit_rect(want: (f64, f64), screen: (f64, f64), scale: f64) -> ((f64, f64), (i32, i32)) {
     let (sw, sh) = (screen.0 / scale, screen.1 / scale);
     let k = (sw * 0.9 / want.0).min(sh * 0.85 / want.1).min(1.0);
@@ -775,6 +791,7 @@ pub(crate) fn window_icon() -> Option<winit::window::Icon> {
 /// world (`World::settings`). (A field, not statics: a second drive in the same process
 /// starts from its own.)
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[rustfmt::skip]
 pub(crate) struct SessionSettings {
     /// Enhanced+ (ray tracing) asked for by `--enhanced-plus` or OMSI_ENHANCED_PLUS=1
     /// whatever the settings say (see `Settings::render_options`).
@@ -789,14 +806,18 @@ pub(crate) struct SessionSettings {
     pub(crate) sound_scenery: f32,
     pub(crate) mirror_size: u32,
     pub(crate) rain_quality: u8,
+    /// The `pax_stop_numbers_exact` setting (#3154), read when the map index is built.
+    pub(crate) pax_stop_numbers_exact: bool,
 }
 
+#[rustfmt::skip]
 impl Default for SessionSettings {
     fn default() -> SessionSettings {
-        SessionSettings { enhanced_plus: false, enhanced: false, classic: false, clouds: true, sound_scenery: 1.0, mirror_size: 256, rain_quality: 2 }
+        SessionSettings { enhanced_plus: false, enhanced: false, classic: false, clouds: true, sound_scenery: 1.0, mirror_size: 256, rain_quality: 2, pax_stop_numbers_exact: false }
     }
 }
 
+#[rustfmt::skip]
 impl SessionSettings {
     /// A game session's: the settings, the arguments and the switches.
     pub(crate) fn for_session(settings: &crate::settings::Settings, args: &crate::Args) -> SessionSettings {
@@ -811,6 +832,7 @@ impl SessionSettings {
             sound_scenery: settings.vol_scenery,
             mirror_size: settings.mirror_size,
             rain_quality: crate::rain::quality_of(&settings.rain_quality),
+            pax_stop_numbers_exact: settings.pax_stop_numbers_exact,
         }
     }
 
@@ -834,7 +856,7 @@ impl SessionSettings {
     /// whatever they say.
     pub(crate) fn render_options(&self, settings: &crate::settings::Settings) -> omsi_render::RenderOptions {
         let o = settings.render_options();
-        omsi_render::RenderOptions { ray_tracing: o.ray_tracing || self.enhanced_plus, no_enhanced: o.no_enhanced && !self.enhanced, ..o }
+        omsi_render::RenderOptions { ray_tracing: o.ray_tracing || self.enhanced_plus, no_enhanced: o.no_enhanced && !self.enhanced, classic_only: self.classic && !self.enhanced && !self.enhanced_plus, ..o }
     }
 
     /// The world's settings from these (see `scene::host::SceneSettings`).
@@ -842,6 +864,7 @@ impl SessionSettings {
         world.settings.set_sound_scenery(self.sound_scenery);
         world.settings.set_mirror_size(self.mirror_size);
         world.settings.set_rain_quality(self.rain_quality);
+        world.settings.set_stop_numbers_exact(self.pax_stop_numbers_exact);
     }
 
     /// The scene's graphics kind (Vanilla before Enhanced, as the showroom may ask both).
@@ -857,9 +880,9 @@ impl SessionSettings {
     }
 }
 
-
 /// The game's settings a world reads as it opens (see `scene::host::OpenSettings`), from the
 /// settings file at that moment.
+#[rustfmt::skip]
 pub(crate) fn install_scene_settings() {
     crate::scene::host::install_open_settings(|| crate::scene::host::OpenSettings { max_parked: crate::settings::Settings::load().ai_max_parked as i64 });
 }
@@ -916,101 +939,4 @@ pub(crate) fn attach_parent_console() {
 }
 
 #[cfg(test)]
-mod own_key_tests {
-    /// OMSI's own file as it comes has no key of the player's own.
-    #[test]
-    fn the_stock_file_has_none_of_the_players() {
-        let root = std::path::Path::new("../../../OMSI 2 Original");
-        if !root.join("Inputs/keyboard.cfg").exists() {
-            return;
-        }
-        let stock = omsi_cfg::original_keyboard_cfg(root);
-        assert!(super::own_bindings_in(&stock, 0).is_empty());
-        assert!(super::own_bindings_in(&stock, omsi_content::input::KEY_SHIFT).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod window_tests {
-    use super::software_adapter;
-
-    /// The software renderers come after every graphics chip (#770).
-    #[test]
-    fn software_renderers_are_told_from_chips() {
-        use wgpu::DeviceType::*;
-        assert!(software_adapter("Microsoft Basic Render Driver", Cpu));
-        assert!(software_adapter("Microsoft Basic Render Driver", Other));
-        assert!(software_adapter("llvmpipe (LLVM 15.0.7, 256 bits)", Cpu));
-        assert!(!software_adapter("Intel(R) HD Graphics 2500", IntegratedGpu));
-        assert!(!software_adapter("NVIDIA GeForce RTX 3050 Laptop GPU", DiscreteGpu));
-    }
-
-    #[test]
-    fn auto_opens_vulkan_only_on_a_discrete_amd_radeon() {
-        use wgpu::DeviceType::{DiscreteGpu, IntegratedGpu};
-        let amd = (DiscreteGpu, 0x1002, 0x744c);
-        let apu = (IntegratedGpu, 0x1002, 0x164e);
-        let nvidia = (DiscreteGpu, 0x10de, 0x2684);
-        let pick = |wanted, mark: Option<&str>, a: &[_]| super::vulkan_adapter(wanted, mark, a);
-        assert_eq!(pick("auto", None, &[apu, amd]), Some((0x1002, 0x744c)));
-        assert_eq!(pick("", None, &[amd]), Some((0x1002, 0x744c)));
-        assert_eq!(pick("auto", None, &[apu]), None);
-        assert_eq!(pick("auto", None, &[apu, nvidia]), None);
-        assert_eq!(pick("auto", None, &[nvidia, amd]), None);
-        assert_eq!(pick("vulkan", None, &[amd]), None);
-        assert_eq!(pick("dx12", None, &[amd]), None);
-        let mark = super::vulkan_lost_mark(0x1002, 0x744c);
-        assert_eq!(pick("auto", Some(&mark), &[amd]), None);
-        assert_eq!(pick("auto", Some("0.0.1|1002-744c"), &[amd]), Some((0x1002, 0x744c)));
-        assert_eq!(pick("auto", Some(&super::vulkan_lost_mark(0x1002, 0x73bf)), &[amd]), Some((0x1002, 0x744c)));
-    }
-
-    #[test]
-    fn the_other_vulkan_adapters_are_tried_once_directx_12_could_not_draw() {
-        use super::{vulkan_passed_over, vulkan_pin_after, GraphicsApi};
-        use wgpu::Backend::{Dx12, Vulkan};
-        let (radeon, apu) = ((0x1002, 0x744c), (0x1002, 0x164e));
-        let [vulkan, dx12, gl] = [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL].map(|b| Some(GraphicsApi::Native(b)));
-        let skipped = |pin, backend, (vendor, device)| vulkan_passed_over(pin, backend, vendor, device);
-        let pin = vulkan_pin_after(Some(radeon), [None, vulkan].into_iter());
-        assert_eq!(pin, Some(radeon));
-        assert!(!skipped(pin, Vulkan, radeon));
-        assert!(skipped(pin, Vulkan, apu));
-        assert!(!skipped(pin, Dx12, apu));
-        let pin = vulkan_pin_after(pin, [None, vulkan, dx12].into_iter());
-        assert_eq!(pin, None);
-        assert!(!skipped(pin, Vulkan, apu));
-        assert_eq!(vulkan_pin_after(None, [None, vulkan, dx12, gl].into_iter()), None);
-        assert!(!skipped(None, Vulkan, apu));
-    }
-
-    #[test]
-    fn the_window_fits_a_small_screen_and_sits_in_its_middle() {
-        // 1920 x 1200 at 125 %: 1600 x 900 points would be 2000 px wide
-        let ((w, h), (x, y)) = super::fit_rect((1600.0, 900.0), (1920.0, 1200.0), 1.25);
-        assert!(w * 1.25 <= 1920.0 * 0.9 + 1.0 && h * 1.25 <= 1200.0 * 0.85 + 1.0, "{w} x {h}");
-        assert!(((w / h) - 16.0 / 9.0).abs() < 0.01);
-        assert!((x as f64 - (1920.0 - w * 1.25) / 2.0).abs() <= 1.0);
-        assert!(y > 0);
-        // a big screen keeps the size asked for
-        let ((w, h), _) = super::fit_rect((1600.0, 900.0), (3840.0, 2160.0), 1.5);
-        assert_eq!((w, h), (1600.0, 900.0));
-    }
-}
-
-#[cfg(all(test, windows))]
-mod cpu_time_tests {
-    /// OMSI_PROFILE's CPU time is read on Windows, which has no `ps` (whose whole seconds
-    /// elsewhere would not show 200 ms).
-    #[test]
-    fn the_process_cpu_time_is_read_and_grows() {
-        let before = super::process_cpu_seconds().expect("CPU time");
-        let t = std::time::Instant::now();
-        let mut x = 0u64;
-        while t.elapsed().as_millis() < 200 {
-            x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
-        }
-        let after = super::process_cpu_seconds().expect("CPU time");
-        assert!(after > before, "{before} -> {after}");
-    }
-}
+include!("startup_tests.rs");

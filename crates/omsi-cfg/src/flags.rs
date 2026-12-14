@@ -3,9 +3,8 @@
 //! The switches grew one call site at a time (`omsi_cfg::env::var_os("OMSI_X").is_some()`),
 //! hundreds of them, documented only where they are read. Here each one has a name, a type,
 //! a default, a kind (debug log, test hook, A/B switch, tuning, set-up) and a line of
-//! documentation; `docs/DEBUG_FLAGS.md` is written from this list, and the tests below fail
-//! when a name in the source is missing here or the document is out of date
-//! (`OMSI_FLAGS_BLESS=1 cargo test -p omsi-cfg flags` writes it again).
+//! documentation; the tests below fail when a name in the source is missing here or from
+//! `docs/DEBUG_FLAGS.md`.
 //!
 //! Reading a flag costs an atomic load after the first time: the value is taken once from
 //! [`crate::env`] (which caches the environment for the whole process, so a flag and a
@@ -80,13 +79,30 @@ pub struct Flag {
 }
 
 impl Flag {
-    const fn new(name: &'static str, ty: Ty, kind: Kind, read: Read, default: &'static str, doc: &'static str) -> Flag {
-        Flag { name, ty, kind, read, default, doc, value: OnceLock::new() }
+    const fn new(
+        name: &'static str,
+        ty: Ty,
+        kind: Kind,
+        read: Read,
+        default: &'static str,
+        doc: &'static str,
+    ) -> Flag {
+        Flag {
+            name,
+            ty,
+            kind,
+            read,
+            default,
+            doc,
+            value: OnceLock::new(),
+        }
     }
 
     /// The value, as `omsi_cfg::env::var_os` gives it, without a copy.
     pub fn os(&self) -> Option<&OsStr> {
-        self.value.get_or_init(|| crate::env::var_os(self.name)).as_deref()
+        self.value
+            .get_or_init(|| crate::env::var_os(self.name))
+            .as_deref()
     }
 
     /// Set at all (`env::var_os(..).is_some()`).
@@ -117,13 +133,19 @@ impl Flag {
 
 impl std::fmt::Debug for Flag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Flag").field("name", &self.name).field("ty", &self.ty).field("kind", &self.kind).finish()
+        f.debug_struct("Flag")
+            .field("name", &self.name)
+            .field("ty", &self.ty)
+            .field("kind", &self.kind)
+            .finish()
     }
 }
 
 /// The registered flag of this name.
 pub fn find(name: &str) -> Option<&'static Flag> {
-    ALL.binary_search_by(|f| f.name.cmp(name)).ok().map(|i| ALL[i])
+    ALL.binary_search_by(|f| f.name.cmp(name))
+        .ok()
+        .map(|i| ALL[i])
 }
 
 macro_rules! flags {
@@ -141,6 +163,7 @@ macro_rules! flags {
 flags! {
     OMSI_AI_MODEL_LOCK: Bool, Switch, Use, "off", "AI cars steer no further than their model's own steering lock (no 60 degree allowance for tight turns).";
     OMSI_AI_WAY_ONLY: Bool, Switch, Use, "off", "AI vehicles stand on their way with the plain ground sampler, as before (A/B).";
+    OMSI_AI_YIELD_OUT_CHANGE: Bool, Switch, Use, "off", "AI cars change to a free neighbouring lane at once when the player's bus indicates out of a stop; off: they stop and let it out (A/B).";
     OMSI_AMBIENCE_DENSITY: Text, Debug, Once, "1", "The ambience's one-shots (birds, the far life, thunder, the objects' calls) this many times as often (a number), or only some of them (slot=factor,…: bird.geese=40) - what fits the place, season and hour stays the same (for demos and checks).";
     OMSI_AMBIENCE_DIR: Text, Setup, Use, "-", "The folder of the ambience's recordings (its pack.json), instead of `ambience` beside the program or in ~/.openomsi.";
     OMSI_API_BLESS: Bool, Test, Use, "off", "cargo test -p omsi-plugin api_manifest: write docs/plugin-api.json and the reference tables of docs/PLUGINS.md again from the plugin API registry.";
@@ -178,6 +201,7 @@ flags! {
     OMSI_CHECK_WALLS: Bool, Test, Use, "off", "Check: everybody inside a bus who stands away from its walkways.";
     OMSI_CHECK_WHEELS: Bool, Test, Use, "off", "Map check: probe the ground along every lane's wheel tracks (invisible walls, humps, holes).";
     OMSI_CHURN: Text, Test, Use, "-", "Offscreen: x,y - load the tiles round that point and unload/reload the start area (streaming test).";
+    OMSI_CLASSIC_UNPACKED_VARYINGS: Bool, Test, Use, "off", "AMD Vulkan: use the unpacked classic vertex/fragment interface for A/B profiling.";
     OMSI_CLICK_ALL: Bool, Test, Use, "off", "Check: aim at every clickable item of the cab and report which one would actually be operated.";
     OMSI_CLOUDFLARED: Text, Setup, Use, "-", "Path of the cloudflared binary for the LAN tunnel (searched after the game's folder, before the PATH).";
     OMSI_CLOUDFLARED_OWN: Bool, Test, Use, "off", "LAN tunnel: only the game's own downloaded cloudflared, to test the download.";
@@ -190,9 +214,11 @@ flags! {
     OMSI_DEBUG_AI_WIDE: Bool, Debug, Use, "off", "Log every tenth of a second an AI car standing over 1.5 m beside its way.";
     OMSI_DEBUG_ANIM: Text, Debug, Once, "-", "Log the animations of the meshes whose file name contains this text.";
     OMSI_DEBUG_BOARDS: Bool, Debug, Use, "off", "Log boarding at bus stops.";
+    OMSI_DEBUG_CABLES: Bool, Debug, Use, "off", "Log every control cable value a train car reads when it changes.";
     OMSI_DEBUG_CAMERA: Num, Debug, Once, "1", "Camera arm log: 1 the types and what stops the arm, 2 also every frame.";
     OMSI_DEBUG_CAR: Num, Debug, Use, "-", "Log the state of the AI car with this id every step.";
     OMSI_DEBUG_CAREER: Bool, Debug, Use, "off", "Log the jolts the career scoring counts.";
+    OMSI_DEBUG_CAR_VARS: Text, Debug, Use, "-", "Log each change, per car of a train, of the script variables and strings whose name contains one of these comma-separated texts.";
     OMSI_DEBUG_COLLISION: Bool, Debug, Use, "off", "Log the player's collision state.";
     OMSI_DEBUG_CONES: Bool, Debug, Use, "off", "Log the light coronas and beams prepared per frame.";
     OMSI_DEBUG_CULL: Num, Debug, Frame, "off", "Log what near and in the picture is left out of the draw list, and why.";
@@ -281,6 +307,7 @@ flags! {
     OMSI_ENHANCED_PLUS: Bool, Tuning, Use, "settings", "Enhanced+ (ray traced) graphics for this run.";
     OMSI_ENV_PHOTO: Num, Debug, Use, "1", "0 leaves the environment photo out of the debug views.";
     OMSI_FAKE_GPU_ERROR: Text, Test, Frame, "-", "Fault injection: open, open-panic, pipeline, lost-build, build, lost, frame, mesh - the GPU error to simulate. Only in builds with omsi-render's `test-hooks` feature (on by default).";
+    OMSI_FG_SHOW: Text, Debug, Use, "-", "Frame generation: generated or drawn - the window shows only that kind of frame, to look at it alone.";
     OMSI_FIXED_SCALE: Bool, Switch, Use, "off", "Keep the render scale fixed (no dynamic resolution).";
     OMSI_FLASHLIGHT: Bool, Test, Use, "off", "Offscreen: the player's flashlight is on (in the window it is Alt+F).";
     OMSI_FLEET_AHEAD: Num, Test, Use, "FLEET_AHEAD", "Minutes ahead the timetable fleet is planned (for tests).";
@@ -298,14 +325,18 @@ flags! {
     OMSI_GL_TEXTURE_UNITS: Bool, Switch, Use, "off", "Use the texture-unit layout of the OpenGL backend on any device.";
     OMSI_GPU_ARRAYS: Text, Switch, Use, "-", "textures, nostorage or lighttextures: take that texture array path on any device.";
     OMSI_GPU_LIMITS: Text, Test, Use, "-", "default or downlevel: request only the WebGPU default (or downlevel) limits. Set by the small_chip test.";
+    OMSI_GPU_TEXTURES: Bool, Debug, Use, "off", "Log every GPU texture the renderer makes (label, size, format, bytes) - created, not net of frees.";
     OMSI_GPU_TIMERS: Bool, Debug, Use, "off", "Measure GPU time per pass with timestamp queries.";
     OMSI_GPU_TIMERS_RAW: Bool, Debug, Use, "off", "With OMSI_GPU_TIMERS: the passes in the order the GPU finished them.";
+    OMSI_GPU_TIMERS_SECTIONS: Bool, Debug, Use, "off", "With OMSI_GPU_TIMERS: time Main Pass sections (may perturb GPU scheduling).";
+    OMSI_GRADE: Text, Tuning, Once, "on", "0: Enhanced draws without its colour grade (white balance, saturation, the shadows' lift by the sun's height and the weather), for comparisons.";
     OMSI_GRAPHICS: Text, Tuning, Use, "settings", "vanilla, vanilla_plus or enhanced: another renderer for one run.";
     OMSI_GROUND_GAP: Text, Debug, Use, "-", "Offscreen CSV (or -): how far every drawn tyre stands over or sinks into the ground.";
     OMSI_GROUND_GAP_RADIUS: Num, Debug, Use, "150", "With OMSI_GROUND_GAP: the radius in metres.";
     OMSI_GROUND_LANES: Bool, Debug, Use, "off", "Along every street lane, every metre, how far the ground lies over or under the lane.";
     OMSI_GROUND_SAMPLE: Text, Test, Use, "-", "Offscreen CSV: what the wheels stand on every metre along the lanes near the start.";
     OMSI_GUARD_DEADLINE: Num, Switch, Use, "120", "The start guard: seconds the launcher may take to its first frames before its start counts as hung (it is then ended and the guard heals the installation).";
+    OMSI_GUARD_DIALOG_ANSWER: Text, Test, Use, "-", "With OMSI_GUARD_DIALOG_FILE: yes answers the start guard's questions with Yes (scripts/guard-e2e.sh).";
     OMSI_GUARD_DIALOG_FILE: Text, Test, Use, "-", "The start guard writes the messages it would show the player into this file instead (scripts/guard-e2e.sh).";
     OMSI_GUARD_FORCE: Bool, Test, Use, "off", "The start guard also watches a development build (one run from a cargo target folder).";
     OMSI_GUARD_STATE: Text, Setup, Use, "-", "Set by the start guard for the process it notes: <pid>:<its state file> (what the watcher reads).";
@@ -343,6 +374,7 @@ flags! {
     OMSI_MIRROR_ENHANCED: Bool, Switch, Frame, "off", "Draw the mirrors with the enhanced shading again.";
     OMSI_MIRROR_HUD: Num, Tuning, Use, "settings", "Mirror HUD mode (number).";
     OMSI_MOBILE: Bool, Test, Use, "off", "The phone layout on a computer (screen cut-outs).";
+    OMSI_MOD_UPLOAD_KIB_PER_SEC: Num, Tuning, Once, "1024", "Aggregate encrypted mod upload rate in KiB/s across all workers; 0 is unlimited, positive values clamp to 64-1048576. Read at first upload; gameplay UDP is separate.";
     OMSI_MUTE: Bool, Test, Use, "off", "Mix everything as usual but play nothing.";
     OMSI_NAV_2D: Bool, Test, Use, "off", "Navigator pictures with flat houses (the nav_3d setting off).";
     OMSI_NAV_CONTOURS: Bool, Test, Use, "off", "Offscreen: the city map in its terrain view (contour lines and their heights, when the map's package has them).";
@@ -353,6 +385,7 @@ flags! {
     OMSI_NAV_PROBE: Text, Test, Use, "-", "x,y[,r]: the network lanes that start or end within r of that point.";
     OMSI_NAV_SCHEDULE: Bool, Test, Use, "off", "Navigation map shows the schedule.";
     OMSI_NOZCHECK_BIAS: Bool, Switch, Use, "off", "The old reading of [matl_noZcheck] (A/B).";
+    OMSI_NO_ADAPTIVE_GPU_TIMERS: Bool, Debug, Use, "off", "Disable automatic shadow-budget GPU timing (explicit profiling still works).";
     OMSI_NO_ANIMPARENT: Bool, Switch, Use, "off", "Every mesh animated on its own, without [animparent] (A/B).";
     OMSI_NO_AO: Bool, Switch, Frame, "off", "No ambient occlusion pass.";
     OMSI_NO_AO_REACH: Bool, Switch, Frame, "off", "The depth prepass that only the ambient occlusion needs draws the far scenery too, past the occlusion's reach (A/B).";
@@ -388,9 +421,11 @@ flags! {
     OMSI_NO_LIGHT_MAP: Bool, Switch, Use, "off", "No night light maps on the tiles (A/B).";
     OMSI_NO_MAP_CACHE: Bool, Test, Use, "off", "Read the map's navigator layers (houses, ground, paving) again instead of from the cache.";
     OMSI_NO_MATERIAL_SPLINE_BATCHING: Bool, Switch, Use, "off", "No batching of splines by material.";
+    OMSI_NO_MIRROR_OCCLUSION: Bool, Debug, Use, "off", "Render all requested mirrors without GPU visibility queries for A/B profiling.";
     OMSI_NO_MODEL_ORDER: Bool, Switch, Use, "off", "Draw the opaque parts of ordered models first again (A/B).";
     OMSI_NO_MSAA_PREPASS: Bool, Switch, Frame, "off", "No depth prepass with multisampling.";
     OMSI_NO_NAV_CULL: Bool, Switch, Use, "off", "The navigator draws all of its ground and houses every frame, not only what its camera sees (A/B).";
+    OMSI_NO_OPAQUE_DEPTH_SORT: Bool, Switch, Frame, "off", "Force original material batch ordering even when depth sorting is enabled.";
     OMSI_NO_OWN_VEHICLE_LAMP_BLOCK: Bool, Switch, Frame, "off", "Other vehicles' lamps light the player's vehicle inside and the street beyond it through its body again (A/B).";
     OMSI_NO_PBR: Bool, Switch, Use, "off", "No PBR materials.";
     OMSI_NO_PIPELINE_CACHE: Bool, Switch, Use, "off", "Compile every pipeline at each start (no ~/.openomsi/cache/pipelines-*.bin).";
@@ -425,6 +460,7 @@ flags! {
     OMSI_ONLY_MESH: Text, Test, Use, "-", "a|b: draw only the meshes whose file names contain one of the parts.";
     OMSI_ONLY_OBJECT: Text, Test, Use, "-", "Load only the objects whose file name contains this text.";
     OMSI_ONLY_SURFACES: Bool, Test, Frame, "off", "Draw only the surfaces.";
+    OMSI_OPAQUE_DEPTH_SORT: Bool, Switch, Frame, "off", "Opt into front-to-back opaque batch ordering for controlled GPU-overdraw benchmarks.";
     OMSI_OPENXR: Bool, Tuning, Use, "off", "Start in OpenXR (VR) mode.";
     OMSI_OPENXR_MIRROR_RATE: Num, Tuning, Use, "settings", "VR: mirror redraw rate (negative: every mirror each frame).";
     OMSI_OPENXR_SCALE: Num, Tuning, Use, "settings", "VR: render scale of the eyes.";
@@ -438,6 +474,7 @@ flags! {
     OMSI_PAX_WAITING: Num, Test, Use, "-", "Number of passengers waiting at each stop.";
     OMSI_PHOTO: Text, Test, Use, "-", "Photo mode settings for a test, key=value by commas: orbit (dist, around, up), kmh (the bus moving), focal (mm), dof, fstop (f-number), focus (m; none: on the bus), motion, shutter (1/s), filter (0..10), vignette, grain, exposure (EV), aspect (0..7), grid (0..3), quality (0..3).";
     OMSI_PICK_BUSES: Text, Test, Use, "-", "cargo test -p omsi-app installed_switches_stay_reachable_from_inside: more .bus files to check, by commas (under the root, or absolute).";
+    OMSI_PLUGIN_FULL_ACCESS_DEV: Text, Setup, Use, "none", "Plugin names, comma separated, that get full access without the question (a developer's own plugins while they change; a warning is logged for each).";
     OMSI_PLUGIN_HOST32: Text, Setup, Use, "beside the game", "Path of omsi-plugin-host32.exe.";
     OMSI_PLUGIN_PROCESS_ALLOW: Text, Setup, Use, "none", "Optional native process preapproval: absolute path to a JSON manifest binding plugin content and in-folder helpers to SHA256 hashes. The interactive game otherwise asks the player. Changes revoke consent; packages must declare process. Approved programs run with the game account permissions.";
     OMSI_POPULATION_SHOTS: Bool, Test, Use, "off", "Offscreen: pictures of the framed population spawns.";
@@ -450,13 +487,15 @@ flags! {
     OMSI_PROFILE_JSON: Text, Debug, Use, "-", "With OMSI_PROFILE: the session summary written after --exit-after or when the game is closed (after the 15 s warm-up) as JSON into this file, see scripts/compare-performance.py.";
     OMSI_PUDDLE_F0: Num, Tuning, Use, "0.08", "Puddle reflectance at normal incidence (0.02 to 0.2).";
     OMSI_PUDDLE_THICKNESS: Num, Tuning, Use, "0.12", "Puddle water film thickness.";
-    OMSI_REALISTIC_ROAD: Bool, Switch, Use, "off", "The setting \"Realistic road physics\" on for this run (A/B against the OMSI 2 model: slip-angle tyres, surfaces, road roughness, wind).";
+    OMSI_REALISTIC_ROAD: Bool, Switch, Use, "off", "Developer only: drive with the withdrawn realistic road model (slip-angle tyres, surfaces, road roughness, wind) instead of OMSI 2's; not supported for play.";
     OMSI_RECORD: Num, Test, Use, "-", "Offscreen --drive: a picture every 1/this second into <out>_frames/ and the run's mixed sound into <out>.wav (films with sound).";
     OMSI_RECORD_FROM: Num, Test, Use, "0", "With OMSI_RECORD: start the film this many seconds into the drive.";
     OMSI_RENDER_CLOCK: Num, Test, Use, "0", "Seconds the animation clock starts on (offscreen pictures).";
     OMSI_RENDER_OCCLUDED: Bool, Test, Use, "off", "Draw frames into a texture while the window is hidden (macOS gives none).";
     OMSI_REPAIR_BODY_DEPTH: Bool, Switch, Use, "off", "The old guess for [matl_alpha] 2 vehicle bodies (A/B).";
     OMSI_ROAD_CUT: Bool, Switch, Once, "off", "Take the ground away under every road surface (Omsi.exe does not).";
+    OMSI_ROAD_DIRT: Text, Test, Use, "-", "spray,film,dust,wet[,slush,mud]: the road dirt every vehicle carries (0..1 each), whatever it gathered - pictures of the procedural dirt without driving for an hour first.";
+    OMSI_ROAD_DIRT_RATE: Num, Test, Use, "1", "How many times faster the vehicles gather road dirt (procedural_dirt): 60 lays an hour's dirt in a minute of driving, for trying it out.";
     OMSI_ROAD_PHOTO: Bool, Test, Use, "off", "Map check: photograph the road network from above and report grass where a carriageway should be.";
     OMSI_ROAD_PHOTO_N: Num, Test, Use, "400", "With OMSI_ROAD_PHOTO: number of sample points.";
     OMSI_ROAD_PHOTO_SIDE: Num, Test, Use, "0", "With OMSI_ROAD_PHOTO: metres to either side of the carriageway.";
@@ -465,14 +504,16 @@ flags! {
     OMSI_ROAD_SNOW_GRID: Bool, Test, Use, "off", "With the roads' snow: a 4 m grid in the track field instead of the lanes' ruts (to see it lie on the world).";
     OMSI_ROAD_SNOW_LOG: Bool, Test, Use, "off", "With the roads' snow: log its cover, the snow fallen, the weather and what it costs a frame (mean, worst, rut texels drawn) every ten seconds.";
     OMSI_ROOT: Text, Setup, Use, "found", "The OMSI 2 installation folder (also the content root for tests that need real content).";
-    OMSI_RT_REFL_HALF: Bool, Switch, Use, "off", "Trace reflections at half size.";
+    OMSI_RT_REFL_FULL: Bool, Switch, Use, "off", "Trace reflections at full size (half size by default).";
     OMSI_RUNNER_CHANCE: Num, Tuning, Use, "0.05", "Chance a late passenger runs for a bus standing at a stop (0: never, 1: every bus).";
     OMSI_SAFE_GPU: Num, Setup, Use, "0", "Restarts after a lost graphics device: lighter on the card each time. Set at runtime on Android and by the restart.";
     OMSI_SAFE_MODE: Bool, Setup, Use, "off", "Safe mode, set by the start guard after failed starts: the basic render pipelines and no plugins.";
+    OMSI_SCENE_BRANCH_MODE: Text, Debug, Use, "auto", "Enhanced shader branch strategy: auto, conservative, or optimized for A/B profiling.";
     OMSI_SCENE_DIGEST: Bool, Test, Use, "off", "Log a hash of the renderer's scene (its instances in order, their places, materials and parameters) before each offscreen picture: two runs whose renderers saw the same calls log the same digests.";
     OMSI_SCREEN_AT: Text, Setup, Once, "-", "x,y: the screen (a point on the desktop, pixels) the game window opens on; the launcher sets it to where it stands.";
     OMSI_SEED: Num, Test, Use, "random", "Seed of the scripts' random numbers (repeat a session).";
     OMSI_SERIAL_PIPELINES: Bool, Switch, Use, "off", "Compile the renderer's pipelines one after the other on one thread, as before (A/B).";
+    OMSI_SHADER_HOT: Text, Test, Use, "-", "Read the renderer's WGSL from this copy of a renderer crate's `src` folder (1: the source tree the game was built from), not the copy compiled in: trying shaders without a rebuild.";
     OMSI_SHADOW_FAR_EVERY_FRAME: Bool, Switch, Frame, "off", "Redraw the far shadow map every frame.";
     OMSI_SHADOW_NEAR_EVERY_FRAME: Bool, Switch, Frame, "off", "Redraw the near shadow map every frame.";
     OMSI_SIM_THREAD: Text, Switch, Use, "the setting", "Window: the AI traffic's, the people's and the scenery scripts' steps on a thread of their own while the picture is drawn (one frame later): 0 / false / off / no: on the main thread, anything else: on their thread, over the `sim_thread` setting (off by default); the offscreen run ignores it.";
@@ -480,6 +521,7 @@ flags! {
     OMSI_SKIP_PIPE: Text, Test, Frame, "-", "Pipeline kinds to leave out of the main pass (comma-separated numbers).";
     OMSI_SKY_CUBE_EVERY_FRAME: Bool, Switch, Frame, "off", "Enhanced: redraw a slice of the sky cube every frame again, not at most 60 a second (A/B).";
     OMSI_SPOT_SELECT: Num, Test, Use, "-", "Turn on spotlight n (headlight pictures).";
+    OMSI_STEAM_TRACE: Bool, Debug, Use, "off", "Print the Steam connection's packets to stderr (the launcher's OMSI 2 download).";
     OMSI_STORM: Text, Tuning, Use, "-", "activity[,azimuth]: a thunderstorm of this activity (0..1) over the place whatever the weather; with an azimuth (degrees, 0 east, 90 north) the flash stands frozen there at its first stroke (for checks).";
     OMSI_SURFACE_BIAS: Num, Tuning, Use, "-24", "Depth bias of road surfaces.";
     OMSI_SURFACE_FLUSH: Num, Tuning, Once, "0.12", "Height in metres under which a surface counts as flush with the road.";
@@ -491,6 +533,7 @@ flags! {
     OMSI_TEST_CONTENT: Text, Test, Test, "-", "Content root for tests that need real OMSI content.";
     OMSI_TEST_LEGACY_TROLLEY_DRIVE: Bool, Test, Test, "off", "Test only: set by the trolley test on the child process it starts to run itself with the realistic physics on.";
     OMSI_TEST_PACKAGE_MAP: Text, Test, Test, "-", "Test only: the global.cfg of a map that carries a package, for the launcher route map test (`cargo test -p omsi-launcher-model the_package_of_a_real_map_is_exported -- --ignored`).";
+    OMSI_TEST_REUSE_RICH_SCENE_VARIANTS: Bool, Test, Test, "off", "Test only: share full-feature scene pipelines in the DX12 WARP pixel test; production builds ignore this flag.";
     OMSI_TEST_WINE_DIR: Text, Test, Test, "-", "Plugin demo test: folder holding omsi-plugin-host.exe for Wine.";
     OMSI_TEXTURE_MEMORY: Num, Tuning, Use, "settings", "Texture budget in MB.";
     OMSI_TEXTURE_RAIN: Bool, Switch, Use, "off", "OMSI 2's own texture rain on the glass instead of the drops.";
@@ -500,6 +543,7 @@ flags! {
     OMSI_TOMORROW_API_KEY: Text, Setup, Use, "private key file", "Private Tomorrow.io API key for map-selected weather; never include it in map configs or logs.";
     OMSI_TOMORROW_CACHE_DIR: Text, Setup, Use, "settings/weather-cache", "Private Tomorrow.io response cache and shared request-budget directory.";
     OMSI_TOMORROW_KEY_FILE: Text, Setup, Use, "settings/tomorrow-api-key.txt", "Private text file containing the player's Tomorrow.io API key.";
+    OMSI_TONEMAP: Text, Tuning, Once, "agx", "natural, agx or neutral: Enhanced's tone curve (the old natural curve, AgX, Khronos PBR Neutral).";
     OMSI_TONE_CONTRAST: Text, Tuning, Once, "1", "day[,night]: tone mapping contrast.";
     OMSI_TOUCH: Bool, Test, Use, "off", "The on-screen touch controls on a computer.";
     OMSI_TRACE_AI: Text, Debug, Use, "-", "CSV: every AI car's pose, steering and speed every frame.";
@@ -521,7 +565,10 @@ flags! {
     OMSI_TROLLEY_UP: Bool, Test, Use, "off", "Start with the trolleybus's poles put on the wire by themselves (tests and demos).";
     OMSI_TYRE_SUSPENSION: Bool, Switch, Once, "off", "The old suspension with wheel mass, tyre and bump stops (A/B).";
     OMSI_UI_PREVIEW: Text, Test, Use, "target/ui-preview.png", "Plugin UI preview test: the picture's path.";
+    OMSI_UPDATE_KEY: Text, Test, Use, "-", "With OMSI_UPDATE_URL: one more Ed25519 public key (hex) the signed manifests of those releases may be signed with (scripts/guard-e2e.sh).";
     OMSI_UPDATE_URL: Text, Setup, Use, "built-in", "Another release description (URL or file:///...json) for the update check.";
+    OMSI_USER_DIR: Text, Setup, Use, "~/.openomsi", "The settings folder (settings, logs, caches), instead of ~/.openomsi or the one openomsi-folders.cfg names.";
+    OMSI_VARIABLE_SEASONS: Bool, Switch, Use, "off", "Let each plant change its seasonal texture on its own date in the 15 days before or after the map's [addseason] date, by date (the date's look still prevails). A season chosen with --season is unchanged.";
     OMSI_VIDEO_MEMORY: Num, Tuning, Use, "settings", "What the game may hold on the graphics card all together (textures, meshes, render targets), in MB.";
     OMSI_VOICE_TEST_TONE: Text, Test, Use, "-", "Voice chat: the microphone is a synthetic tone (1 = 440 Hz, or a pitch in Hz) and the device is never opened - tests of the whole chain without a person.";
     OMSI_WARM_FRAMES: Num, Test, Use, "0", "Offscreen: frames drawn before the picture.";
@@ -545,7 +592,9 @@ mod tests {
     }
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() {
@@ -571,16 +620,26 @@ mod tests {
             if rel == Path::new("omsi-cfg/src/flags.rs") {
                 continue;
             }
-            let krate = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+            let krate = rel
+                .components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_default();
             for line in std::fs::read_to_string(&f).unwrap_or_default().lines() {
                 let code = code_part(line);
                 for (pat, close) in [("\"OMSI_", true), ("flags::OMSI_", false)] {
                     let mut rest = code;
                     while let Some(i) = rest.find(pat) {
                         let name = &rest[i + pat.len() - 5..];
-                        let end = name.find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).unwrap_or(name.len());
+                        let end = name
+                            .find(|c: char| {
+                                !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                            })
+                            .unwrap_or(name.len());
                         if end > 5 && (!close || name[end..].starts_with('"')) {
-                            out.entry(name[..end].to_string()).or_default().insert(krate.clone());
+                            out.entry(name[..end].to_string())
+                                .or_default()
+                                .insert(krate.clone());
                         }
                         rest = &name[end..];
                     }
@@ -605,35 +664,6 @@ mod tests {
         line
     }
 
-    fn markdown(crates: &BTreeMap<String, BTreeSet<String>>) -> String {
-        let mut s = String::from(
-            "# OMSI_* environment variables\n\n\
-             Generated from `crates/omsi-cfg/src/flags.rs` - edit the list there and run\n\
-             `OMSI_FLAGS_BLESS=1 cargo test -p omsi-cfg flags` to write this file again.\n\n\
-             - **Type** - `bool`: on when set to anything (`0` and empty included); `num`: the whole value parsed as a number;\n  \
-             `text`: a path, a list or a mode.\n\
-             - **Kind** - `debug`: more logging, dumps and traces only; `test`: drives a test, check pass or offscreen run, or injects\n  \
-             a fault; `switch`: A/B or kill switch; `tuning`: a real setting for one run; `setup`: folders, programs, URLs;\n  \
-             `build`: read when compiling.\n\
-             - **Read** - `once` per process; `use`: each time the code passing it runs (start-up, loading, per step);\n  \
-             `frame`: every frame in `Renderer::render_inner`; `test`: tests and examples only.\n\n\
-             Values are read once per process and cached (`omsi_cfg::env`): changing the environment of a running game has no\n\
-             effect. On Android, `openOMSI/env.txt` holds `NAME=value` lines that are set before the game starts.\n\n",
-        );
-        let kinds = [(Kind::Debug, "Debug output"), (Kind::Test, "Test hooks"), (Kind::Switch, "A/B and kill switches"), (Kind::Tuning, "Tuning"), (Kind::Setup, "Set-up"), (Kind::Build, "Build")];
-        for (kind, title) in kinds {
-            s += &format!("## {title}\n\n| Name | Type | Default | Read | Crates | Description |\n|---|---|---|---|---|---|\n");
-            for f in ALL.iter().filter(|f| f.kind == kind) {
-                let c = crates.get(f.name).map(|c| c.iter().map(|k| k.trim_start_matches("omsi-")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-                let ty = format!("{:?}", f.ty).to_lowercase();
-                let read = format!("{:?}", f.read).to_lowercase();
-                s += &format!("| `{}` | {ty} | {} | {read} | {c} | {} |\n", f.name, f.default.replace('|', "\\|"), f.doc.replace('|', "\\|"));
-            }
-            s += "\n";
-        }
-        s
-    }
-
     #[test]
     fn flags_sorted_and_unique() {
         for w in ALL.windows(2) {
@@ -647,29 +677,53 @@ mod tests {
     fn flags_match_source() {
         let src = names_in_source();
         let missing: Vec<&String> = src.keys().filter(|n| find(n).is_none()).collect();
-        assert!(missing.is_empty(), "OMSI_* names in the code but not in omsi_cfg::flags (add them there): {missing:?}");
-        let unused: Vec<&str> = ALL.iter().map(|f| f.name).filter(|n| !src.contains_key(*n)).collect();
-        assert!(unused.is_empty(), "flags no code names any more (remove them from omsi_cfg::flags): {unused:?}");
+        assert!(
+            missing.is_empty(),
+            "OMSI_* names in the code but not in omsi_cfg::flags (add them there): {missing:?}"
+        );
+        let unused: Vec<&str> = ALL
+            .iter()
+            .map(|f| f.name)
+            .filter(|n| !src.contains_key(*n))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "flags no code names any more (remove them from omsi_cfg::flags): {unused:?}"
+        );
     }
 
     #[test]
     fn flags_doc_up_to_date() {
-        let want = markdown(&names_in_source());
-        let path = repo().join("docs/DEBUG_FLAGS.md");
-        if std::env::var_os("OMSI_FLAGS_BLESS").is_some() {
-            std::fs::write(&path, &want).unwrap();
-        }
-        let have = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-        assert!(have == want, "docs/DEBUG_FLAGS.md is out of date: OMSI_FLAGS_BLESS=1 cargo test -p omsi-cfg flags");
+        // docs/DEBUG_FLAGS.md is written by hand, grouped by area: every name the code
+        // reads must have its row there
+        let doc = std::fs::read_to_string(repo().join("docs/DEBUG_FLAGS.md")).unwrap_or_default();
+        let missing: Vec<String> = names_in_source()
+            .into_keys()
+            .filter(|n| !doc.contains(&format!("`{n}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/DEBUG_FLAGS.md does not document {missing:?}"
+        );
     }
 
     #[test]
     fn cached_as_env() {
         // the flag reads through `env`'s cache: what `env` saw first is what the flag sees
         unsafe { std::env::set_var("OMSI_FLAGS_TEST_PROBE", "2.5") };
-        let f = Flag::new("OMSI_FLAGS_TEST_PROBE", Ty::Num, Kind::Test, Read::Test, "-", "");
+        let f = Flag::new(
+            "OMSI_FLAGS_TEST_PROBE",
+            Ty::Num,
+            Kind::Test,
+            Read::Test,
+            "-",
+            "",
+        );
         let f: &'static Flag = Box::leak(Box::new(f));
-        assert_eq!(crate::env::var("OMSI_FLAGS_TEST_PROBE").as_deref(), Ok("2.5"));
+        assert_eq!(
+            crate::env::var("OMSI_FLAGS_TEST_PROBE").as_deref(),
+            Ok("2.5")
+        );
         unsafe { std::env::set_var("OMSI_FLAGS_TEST_PROBE", "7") };
         assert!(f.is_set());
         assert_eq!(f.var(), Some("2.5"));

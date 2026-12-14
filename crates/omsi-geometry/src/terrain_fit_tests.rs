@@ -666,6 +666,68 @@ fn road_constraint_keeps_ground_under_a_bridge_and_blends_outside_its_rim() {
     );
 }
 
+/// A road strip along `c` with these (offset, height) points across it, 40 stations long.
+fn road_strip(c: &SplineCurve, xs: &[(f64, f64)]) -> MeshData {
+    let mut m = MeshData::default();
+    let k = xs.len() as u32;
+    for i in 0..=40 {
+        for &(x, z) in xs {
+            m.positions
+                .push(c.offset_point(i as f64 * c.length / 40.0, x, z).as_vec3());
+        }
+        if i > 0 {
+            for j in 0..k - 1 {
+                let a = (i - 1) * k + j;
+                m.indices.extend([a, a + k, a + 1, a + 1, a + k, a + k + 1]);
+            }
+        }
+    }
+    m
+}
+
+#[test]
+fn ground_past_a_segment_joint_stays_under_the_road_in_a_curved_trough() {
+    // A road of four aligned segments in a bend, laid 0.3-0.7 m under the saved ground.
+    // Past the joint of two segments a point beside the road's edge was weighed by its
+    // distance to the end of the segment before it (moved back onto that end), almost
+    // nothing: that end's fade, near zero there, won over the next segment's rim and the
+    // ground stood at the saved height - a spike over the road at every joint.
+    let across: &[(f64, f64)] = &[(-3.5, 0.0), (0.0, 0.05), (3.45, 0.0)];
+    let mut text = "[texture]\na.bmp\n[profile]\n0\n".to_string();
+    for (x, z) in across {
+        text.push_str(&format!("[profilepnt]\n{x}\n{z}\n0\n0\n"));
+    }
+    let def = Spline::parse(&omsi_cfg::CfgFile::from_str("road.sli", &text));
+    let mut start = DVec3::new(60.0, 100.0, -0.3);
+    let mut heading = 37.0;
+    let (mut profiles, mut roads) = (Vec::new(), Vec::new());
+    for _ in 0..4 {
+        let mut c = curve(start.to_array(), heading, 45.0);
+        c.grad_start = -0.5;
+        c.grad_end = -0.5;
+        profiles.push(test_profile(&def, &c, false, 1, DVec3::ZERO));
+        roads.push(road_strip(&c, across));
+        start = c.point_at(c.length);
+        heading = c.heading_at(c.length);
+    }
+    let profiles: Vec<_> = profiles.iter().map(|p| (p, DVec3::ZERO)).collect();
+    let ceilings: Vec<_> = roads.iter().map(|m| (m, DVec3::ZERO)).collect();
+    let fitted = build_fitted_terrain_mesh_with_roads(&ground(), &profiles, &[], &ceilings);
+    closed_tile(&fitted);
+    for road in &roads {
+        for t in road.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| road.positions[t[i] as usize].as_dvec3());
+            for i in 0..=8 {
+                for j in 0..=(8 - i) {
+                    let p = a + (b - a) * (i as f64 / 8.0) + (c - a) * (j as f64 / 8.0);
+                    let over = sample(&fitted, p.x, p.y) - p.z;
+                    assert!(over < 0.01, "ground {over:.3} m over the road at {p:?}");
+                }
+            }
+        }
+    }
+}
+
 /// Synthetic load/mesh-size comparison; no original map content is required.
 #[test]
 #[ignore = "opt-in release performance measurement"]
@@ -1070,7 +1132,10 @@ fn a_ditch_ending_short_of_the_border_still_moves_both_sides_alike() {
         for i in 0..200 {
             let y = 28.0 + i as f64 * 0.1;
             let (a, b) = (sample(&left, tile_size(), y), sample(&right, 0.0, y));
-            assert!((a - b).abs() < 0.0001, "end {end} m before the border, y {y}: {a} != {b}");
+            assert!(
+                (a - b).abs() < 0.0001,
+                "end {end} m before the border, y {y}: {a} != {b}"
+            );
         }
     }
 }
@@ -1080,13 +1145,137 @@ fn a_spline_in_a_cutting_is_left_to_the_hole_but_a_trough_is_not() {
     let c = curve([40.0, 40.0, 0.0], 0.0, 0.0);
     let profile = test_profile(&ditch(), &c, false, 1, DVec3::ZERO);
     let mut hill = ground();
-    assert!(!profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]), "flat ground");
+    assert!(
+        !profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]),
+        "flat ground"
+    );
     for v in hill.heights.iter_mut() {
         *v = 0.5;
     }
-    assert!(!profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]), "a lip 0.5 m under the hill");
+    assert!(
+        !profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]),
+        "a lip 0.5 m under the hill"
+    );
     for v in hill.heights.iter_mut() {
         *v = 5.0;
     }
-    assert!(profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]), "a 5 m cutting");
+    assert!(
+        profile_in_cutting(&profile, DVec3::ZERO, &hill, &[]),
+        "a 5 m cutting"
+    );
+}
+
+#[test]
+fn the_rim_of_a_nearly_vertical_face_hands_the_ground_a_bounded_slope() {
+    let mesh = MeshData {
+        positions: vec![
+            glam::Vec3::new(0.0, 0.0, 0.0),
+            glam::Vec3::new(1.0, 0.0, 0.0),
+            glam::Vec3::new(0.5, 0.00001, 1.0),
+        ],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    };
+    let rims = terrain_fit_surface::boundary(&mesh, DVec3::ZERO);
+    assert_eq!(rims.len(), 3);
+    for (_, gradient) in rims {
+        assert!(
+            gradient.x.abs() < 1e-9 && (gradient.y - 3.0).abs() < 1e-9,
+            "gradient {gradient:?}"
+        );
+    }
+}
+
+#[test]
+fn the_rim_of_a_gentle_face_keeps_its_slope() {
+    let mesh = MeshData {
+        positions: vec![
+            glam::Vec3::new(0.0, 0.0, 0.0),
+            glam::Vec3::new(1.0, 0.0, 0.0),
+            glam::Vec3::new(0.0, 1.0, 0.5),
+        ],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    };
+    for (_, gradient) in terrain_fit_surface::boundary(&mesh, DVec3::ZERO) {
+        assert!(
+            gradient.x.abs() < 1e-9 && (gradient.y - 0.5).abs() < 1e-9,
+            "gradient {gradient:?}"
+        );
+    }
+}
+
+fn street_with_vertical_kerbs() -> Spline {
+    // Pavement 0.25, carriageway 0.10, the kerb faces straight up and down: two profile
+    // points at the same x, as stock and add-on profiles have them (#4451).
+    let points = [
+        (-5.0, 0.25),
+        (-3.0, 0.25),
+        (-3.0, 0.10),
+        (3.0, 0.10),
+        (3.0, 0.25),
+        (5.0, 0.25),
+    ];
+    let mut text =
+        "[heightprofile]\n-5\n5\n0.25\n0.25\n[texture]\nstreet.bmp\n[profile]\n0\n".to_string();
+    for (x, z) in points {
+        text.push_str(&format!("[profilepnt]\n{x}\n{z}\n0\n0\n"));
+    }
+    Spline::parse(&omsi_cfg::CfgFile::from_str("street.sli", &text))
+}
+
+#[test]
+fn vertical_kerbs_keep_the_ground_under_the_carriageway() {
+    let def = street_with_vertical_kerbs();
+    for (pos, heading, radius) in [
+        ([100.0, 100.0, 0.0], 0.0, 0.0),
+        ([100.0, 100.0, 0.0], 23.0, 0.0),
+        ([100.0, 100.0, 0.0], 61.0, -55.0),
+    ] {
+        let c = curve(pos, heading, radius);
+        let profile = test_profile(&def, &c, false, 4, DVec3::ZERO);
+        let mesh = build_fitted_terrain_mesh(&ground(), &[(&profile, DVec3::ZERO)]);
+        closed_tile(&mesh);
+        let visible = build_spline_mesh(&def, &c, false, DVec3::ZERO);
+        let mut worst = f64::NEG_INFINITY;
+        for i in 1..40 {
+            let s = c.length * i as f64 / 40.0;
+            // the carriageway right up to both kerbs, and the pavements to the profile's edge
+            let carriageway = (0..=60).map(|j| -2.999 + 5.998 * j as f64 / 60.0);
+            let pavements = (0..=20).flat_map(|j| {
+                let x = 3.001 + 1.9 * j as f64 / 20.0;
+                [-x, x]
+            });
+            for x in carriageway.chain(pavements) {
+                let p = c.offset_point(s, x, 0.0);
+                worst = worst.max(sample(&mesh, p.x, p.y) - sample(&visible, p.x, p.y));
+            }
+        }
+        assert!(
+            worst <= 0.002,
+            "ground pokes {worst:.3} m through the street (heading {heading}, radius {radius})"
+        );
+    }
+}
+
+#[test]
+fn a_vertical_step_leans_its_upper_point_towards_its_own_side() {
+    let mut chain = vec![
+        [-5.0, 0.25],
+        [-3.0, 0.25],
+        [-3.0, 0.10],
+        [3.0, 0.10],
+        [3.0, 0.25],
+        [3.01, 0.25],
+    ];
+    terrain_fit_surface::lean_vertical_steps(&mut chain);
+    assert_eq!(chain[1], [-3.03, 0.25]);
+    assert_eq!(chain[2], [-3.0, 0.10]);
+    assert_eq!(chain[3], [3.0, 0.10]);
+    // (no more than half the way to the next point)
+    assert!((chain[4][0] - 3.005).abs() < 1e-6 && chain[4][0] < chain[5][0]);
+    // a step at the profile's very end has nothing to lean into
+    let mut end = vec![[0.0, 0.10], [2.0, 0.10], [2.0, 0.25]];
+    terrain_fit_surface::lean_vertical_steps(&mut end);
+    assert_eq!(end[2], [2.0, 0.25]);
 }

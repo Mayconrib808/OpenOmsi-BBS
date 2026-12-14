@@ -10,7 +10,8 @@ $ProgressPreference = 'SilentlyContinue'
 $ReleaseUrl = 'https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.1/streamline-sdk-v2.14.1.zip'
 $Files = @(
     'sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'nvngx_dlss.dll',
-    'NVIDIA-Streamline-LICENSE.txt', 'nvngx_dlss.license.txt',
+    'sl.dlss_g.dll', 'nvngx_dlssg.dll', 'sl.reflex.dll', 'sl.pcl.dll',
+    'NVIDIA-Streamline-LICENSE.txt', 'nvngx_dlss.license.txt', 'reflex.license.txt',
     'NVIDIA-Streamline-NOTICE.txt'
 )
 $ResolvedGame = (Resolve-Path -LiteralPath $GameDirectory).Path
@@ -29,7 +30,8 @@ $RunningGame = @(Get-CimInstance Win32_Process -Filter "Name = 'openomsi.exe'" |
 if ($RunningGame.Count -gt 0) {
     throw 'Close openOMSI before installing NVIDIA DLSS files'
 }
-if (((Get-Item -LiteralPath $ResolvedGame -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+$GameItem = Get-Item -LiteralPath $ResolvedGame -Force
+if ($GameItem.LinkType -or ($GameItem.Target -and $GameItem.Target.Count -gt 0)) {
     throw 'For safety, installation through a reparse-point game directory is disabled'
 }
 
@@ -48,7 +50,7 @@ try {
     Invoke-WebRequest -Uri $ReleaseUrl -OutFile $Archive -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 300 -Headers @{ 'User-Agent' = 'openOMSI-Launcher' }
 
     # This pinned source-controlled script verifies the full SDK archive SHA256,
-    # extracts ONLY the four allowlisted production DLLs, checks every NVIDIA
+    # extracts ONLY the eight allowlisted production DLLs, checks every NVIDIA
     # Authenticode signature, and copies the vendor's own licenses and notice.
     & $PackagingScript -Archive $Archive -Destination $Stage
 
@@ -72,7 +74,7 @@ try {
         $Target = Join-Path $ResolvedGame $Name
         if (Test-Path -LiteralPath $Target) {
             $Existing = Get-Item -LiteralPath $Target -Force
-            if (($Existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $Existing.PSIsContainer) {
+            if ($Existing.LinkType -or ($Existing.Target -and $Existing.Target.Count -gt 0) -or $Existing.PSIsContainer) {
                 throw ('Refusing to replace a link or directory: ' + $Name)
             }
             Move-Item -LiteralPath $Target -Destination (Join-Path $Backup $Name) -ErrorAction Stop
@@ -82,7 +84,7 @@ try {
         $Installed.Add($Name)
     }
     $Finished = $true
-    Write-Output 'NVIDIA Streamline DLSS 2.14.1 installed from the official verified SDK.'
+    Write-Output 'NVIDIA Streamline DLSS and DLSS Frame Generation 2.14.1 installed from the official verified SDK.'
 }
 catch {
     $OriginalError = $_

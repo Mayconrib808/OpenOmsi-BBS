@@ -114,7 +114,14 @@ impl Reach {
 /// put seats, ticket machines and body panels in front of switches that are clicked through
 /// them (the O560's stop request behind the driver's seat, the Lion's City G's roof hatches
 /// behind its body). From outside (`outside`) any part of the body hides what is behind it.
-pub(crate) fn reach_into(ty: &omsi_sim::VehicleType, props: &[omsi_sim::vehicle::MeshProps], xf_of: impl Fn(usize) -> glam::Mat4, o: Vec3, dir: Vec3, outside: bool) -> Reach {
+pub(crate) fn reach_into(
+    ty: &omsi_sim::VehicleType,
+    props: &[omsi_sim::vehicle::MeshProps],
+    xf_of: impl Fn(usize) -> glam::Mat4,
+    o: Vec3,
+    dir: Vec3,
+    outside: bool,
+) -> Reach {
     if !outside {
         return Reach::ANY;
     }
@@ -126,11 +133,19 @@ pub(crate) fn reach_into(ty: &omsi_sim::VehicleType, props: &[omsi_sim::vehicle:
 /// (`[mouseevent]` meshes) are left out - among them the nearest wins anyway - and so are
 /// shadow meshes, meshes the outside view does not draw (`[viewpoint]`) and slots a script
 /// has faded out; walls and windows alike hide.
-pub(crate) fn hiding_part(ty: &omsi_sim::VehicleType, props: &[omsi_sim::vehicle::MeshProps], xf_of: impl Fn(usize) -> glam::Mat4, o: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+pub(crate) fn hiding_part(
+    ty: &omsi_sim::VehicleType,
+    props: &[omsi_sim::vehicle::MeshProps],
+    xf_of: impl Fn(usize) -> glam::Mat4,
+    o: Vec3,
+    dir: Vec3,
+) -> Option<(usize, f32)> {
     let mut nearest: Option<(usize, f32)> = None;
     for (i, vm) in ty.meshes.iter().enumerate() {
         let def = &ty.model.meshes[vm.def_index];
-        let Some(p) = props.get(i).filter(|p| p.visible) else { continue };
+        let Some(p) = props.get(i).filter(|p| p.visible) else {
+            continue;
+        };
         if def.mouse_event.is_some() || def.is_shadow || !drawn_in_view(def.viewpoint, true) {
             continue;
         }
@@ -139,9 +154,17 @@ pub(crate) fn hiding_part(ty: &omsi_sim::VehicleType, props: &[omsi_sim::vehicle
             continue;
         }
         let hides = |slot: usize| p.slot_alpha.get(slot).is_none_or(|&a| a > 0.01);
-        let tris: Vec<u32> = vm.data.ranges.iter().filter(|r| hides(r.2 as usize)).flat_map(|r| (r.0..r.0 + r.1).step_by(3)).collect();
+        let tris: Vec<u32> = vm
+            .data
+            .ranges
+            .iter()
+            .filter(|r| hides(r.2 as usize))
+            .flat_map(|r| (r.0..r.0 + r.1).step_by(3))
+            .collect();
         // (a face the eye stands in hides nothing)
-        if let Some(t) = omsi_geometry::ray_triangles(o, dir, &vm.data, &xf, &tris).filter(|&t| t > 0.02) {
+        if let Some(t) =
+            omsi_geometry::ray_triangles(o, dir, &vm.data, &xf, &tris).filter(|&t| t > 0.02)
+        {
             if nearest.is_none_or(|(_, n)| t < n) {
                 nearest = Some((i, t));
             }
@@ -178,7 +201,7 @@ pub(crate) fn best_mouseevent_hit(hits: &[(f32, f32, usize)]) -> Option<usize> {
 
 #[cfg(test)]
 mod mouseevent_pick_tests {
-    use super::{best_mouseevent_hit, MOUSEEVENT_PICK_DEPTH_BAND};
+    use super::{MOUSEEVENT_PICK_DEPTH_BAND, best_mouseevent_hit};
 
     #[test]
     fn aachen_ibox_d11_wins_when_d10_is_closer_but_off_aim() {
@@ -216,8 +239,18 @@ mod mouseevent_pick_tests {
 /// (`u`/`v` from 0 to 1, `v` down from the top), for the nearest such surface. The nearest
 /// triangle of a mesh decides: a bezel of the same mesh in front of the screen takes the click
 /// away from it. `also`: script textures clicked like pages (those `.opl` plugins draw).
-pub(crate) fn pick_html_in(vehicle: &omsi_sim::VehicleInstance, origin: DVec3, dir: Vec3, also: &[usize]) -> Option<(usize, f32, f32)> {
-    let pages: Vec<usize> = vehicle.html_textures.iter().map(|t| t.script_index).chain(also.iter().copied()).collect();
+pub(crate) fn pick_html_in(
+    vehicle: &omsi_sim::VehicleInstance,
+    origin: DVec3,
+    dir: Vec3,
+    also: &[usize],
+) -> Option<(usize, f32, f32)> {
+    let pages: Vec<usize> = vehicle
+        .html_textures
+        .iter()
+        .map(|t| t.script_index)
+        .chain(also.iter().copied())
+        .collect();
     if pages.is_empty() {
         return None;
     }
@@ -229,7 +262,11 @@ pub(crate) fn pick_html_in(vehicle: &omsi_sim::VehicleInstance, origin: DVec3, d
         }
         let def = &vehicle.ty.model.meshes[vm.def_index];
         let shows_page = |n: Option<i32>| n.is_some_and(|n| pages.contains(&(n.max(0) as usize)));
-        if !def.materials.iter().any(|m| shows_page(m.use_script_texture)) {
+        if !def
+            .materials
+            .iter()
+            .any(|m| shows_page(m.use_script_texture))
+        {
             continue;
         }
         let xf = vehicle.mesh_local_transform(i);
@@ -251,7 +288,12 @@ pub(crate) fn pick_html_in(vehicle: &omsi_sim::VehicleInstance, origin: DVec3, d
             .filter(|n| pages.contains(n));
         let Some(page) = page else { continue };
         if best.is_none_or(|b| hit.t < b.0) {
-            best = Some((hit.t, page, hit.uv.x.clamp(0.0, 1.0), hit.uv.y.clamp(0.0, 1.0)));
+            best = Some((
+                hit.t,
+                page,
+                hit.uv.x.clamp(0.0, 1.0),
+                hit.uv.y.clamp(0.0, 1.0),
+            ));
         }
     }
     best.map(|(_, page, u, v)| (page, u, v))
@@ -304,7 +346,8 @@ fn pick_trailer_in_filtered_view(vehicle:&omsi_sim::VehicleInstance,origin:DVec3
             let tris = omsi_geometry::cone_triangles(o, dir, spread * 2.0 + 1e-4, data, &xf);
             (!tris.is_empty()).then_some((ti, i, xf, tris, data))
         })
-    }).collect();
+        })
+        .collect();
     for (ring, dirs) in rings.iter().enumerate() {
         let limit = reach.limit(ring);
         let mut hits: Vec<(f32, f32, usize)> = Vec::new();
@@ -341,26 +384,53 @@ fn pick_trailer_in_filtered_view(vehicle:&omsi_sim::VehicleInstance,origin:DVec3
 
 #[cfg(test)]
 mod reach_tests {
-    use super::{pick_in, reach_into, Reach};
+    use super::{Reach, pick_in_view, reach_into};
     use glam::{DVec3, Mat4, Vec3};
 
     /// A square of 1 m across `y` = `at`, facing the origin, its one slot showing `texture`.
-    fn wall(at: f32, texture: &str, mouse: bool, def_index: usize) -> (omsi_sim::vehicle::VehicleMesh, omsi_model::MeshDef) {
+    fn wall(
+        at: f32,
+        texture: &str,
+        mouse: bool,
+        def_index: usize,
+    ) -> (omsi_sim::vehicle::VehicleMesh, omsi_model::MeshDef) {
         let data = omsi_geometry::MeshData {
-            positions: vec![Vec3::new(-0.5, at, -0.5), Vec3::new(0.5, at, -0.5), Vec3::new(0.5, at, 0.5), Vec3::new(-0.5, at, 0.5)],
+            positions: vec![
+                Vec3::new(-0.5, at, -0.5),
+                Vec3::new(0.5, at, -0.5),
+                Vec3::new(0.5, at, 0.5),
+                Vec3::new(-0.5, at, 0.5),
+            ],
             indices: vec![0, 1, 2, 0, 2, 3],
             ranges: vec![(0, 6, 0)],
             ..Default::default()
         };
-        let material = omsi_o3d::Material { diffuse: [1.0; 4], specular: [0.0; 3], emissive: [0.0; 3], specular_power: 0.0, texture: texture.into() };
-        let glass = omsi_model::MaterialDef { texture: texture.into(), alpha: 2, alpha_set: true, ..Default::default() };
+        let material = omsi_o3d::Material {
+            diffuse: [1.0; 4],
+            specular: [0.0; 3],
+            emissive: [0.0; 3],
+            specular_power: 0.0,
+            texture: texture.into(),
+            metallic_roughness: None,
+        };
+        let glass = omsi_model::MaterialDef {
+            texture: texture.into(),
+            alpha: 2,
+            alpha_set: true,
+            ..Default::default()
+        };
         let mesh = omsi_sim::vehicle::VehicleMesh {
             def_index,
             data,
             pick_geometry: Default::default(),
             file: Default::default(),
+            stamp: 0,
             materials: vec![material],
-            overrides: if texture == "glass.dds" { vec![glass.clone()] } else { Vec::new() },
+            overrides: if texture == "glass.dds" {
+                vec![glass.clone()]
+            } else {
+                Vec::new()
+            },
             pivot: Mat4::IDENTITY,
             viewpoint: 0,
             skin: Vec::new(),
@@ -368,7 +438,11 @@ mod reach_tests {
         };
         let def = omsi_model::MeshDef {
             mouse_event: mouse.then(|| "switch".to_string()),
-            materials: if texture == "glass.dds" { vec![glass] } else { Vec::new() },
+            materials: if texture == "glass.dds" {
+                vec![glass]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         };
         (mesh, def)
@@ -396,12 +470,22 @@ mod reach_tests {
             mesh_bounds: Vec::new(),
             mesh_boxes: Vec::new(),
         };
-        omsi_sim::VehicleInstance::new(std::sync::Arc::new(ty), omsi_sim::VehicleHost::new(Default::default()))
+        omsi_sim::VehicleInstance::new(
+            std::sync::Arc::new(ty),
+            omsi_sim::VehicleHost::new(Default::default()),
+        )
     }
 
     fn picks(v: &omsi_sim::VehicleInstance, outside: bool) -> Option<usize> {
-        let reach = reach_into(&v.ty, &v.mesh_props, |i| v.mesh_local_transform(i), Vec3::ZERO, Vec3::Y, outside);
-        pick_in(v, v.position, Vec3::Y, 0.0, reach, outside).map(|(i, _)| i)
+        let reach = reach_into(
+            &v.ty,
+            &v.mesh_props,
+            |i| v.mesh_local_transform(i),
+            Vec3::ZERO,
+            Vec3::Y,
+            outside,
+        );
+        pick_in_view(v, v.position, Vec3::Y, 0.0, reach, outside).map(|(i, _)| i)
     }
 
     /// From outside a switch behind any part of the bus cannot be clicked through it, glass
@@ -415,7 +499,18 @@ mod reach_tests {
         assert_eq!(picks(&bus("glass.dds", 1.2), false), Some(1));
         assert_eq!(picks(&bus("dash.dds", 1.004), false), Some(1));
         assert_eq!(picks(&bus("dash.dds", 0.995), true), Some(1));
-        assert_eq!(pick_in(&bus("dash.dds", 1.2), DVec3::ZERO, Vec3::Y, 0.0, Reach::ANY, false).map(|h| h.0), Some(1));
+        assert_eq!(
+            pick_in_view(
+                &bus("dash.dds", 1.2),
+                DVec3::ZERO,
+                Vec3::Y,
+                0.0,
+                Reach::ANY,
+                false
+            )
+            .map(|h| h.0),
+            Some(1)
+        );
     }
 
     #[test]
@@ -592,29 +687,60 @@ mod reach_tests {
     #[test]
     #[ignore = "needs the installed content; set OMSI_ROOT"]
     fn installed_switches_stay_reachable_from_inside() {
-        let Some(root) = omsi_cfg::flags::OMSI_ROOT.live_os().map(std::path::PathBuf::from) else {
+        let Some(root) = omsi_cfg::flags::OMSI_ROOT
+            .live_os()
+            .map(std::path::PathBuf::from)
+        else {
             eprintln!("skipped: set OMSI_ROOT");
             return;
         };
-        let mut files: Vec<String> = ["Vehicles/MAN_SD202/MAN_D92.bus", "Vehicles/MAN_NL_NG/MAN_EN92_main.bus", "Vehicles/MAN_NL_NG/MAN_GN92_main.bus"].map(String::from).to_vec();
-        files.extend(std::env::var("OMSI_PICK_BUSES").unwrap_or_default().split(',').filter(|f| !f.trim().is_empty()).map(|f| f.trim().to_string()));
+        let mut files: Vec<String> = [
+            "Vehicles/MAN_SD202/MAN_D92.bus",
+            "Vehicles/MAN_NL_NG/MAN_EN92_main.bus",
+            "Vehicles/MAN_NL_NG/MAN_GN92_main.bus",
+        ]
+        .map(String::from)
+        .to_vec();
+        files.extend(
+            std::env::var("OMSI_PICK_BUSES")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|f| !f.trim().is_empty())
+                .map(|f| f.trim().to_string()),
+        );
         let mut lost = Vec::new();
         for file in &files {
-            let ty = omsi_sim::VehicleType::load(&root, &root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-            let mut v = omsi_sim::VehicleInstance::new(std::sync::Arc::new(ty), omsi_sim::VehicleHost::new(Default::default()));
+            let ty = omsi_sim::VehicleType::load(&root, &root.join(file))
+                .unwrap_or_else(|e| panic!("{file}: {e}"));
+            let mut v = omsi_sim::VehicleInstance::new(
+                std::sync::Arc::new(ty),
+                omsi_sim::VehicleHost::new(Default::default()),
+            );
             // (a few frames standing: the scripts set which parts and switches show)
             for _ in 0..3 {
                 v.update(1.0 / 30.0);
             }
             // (the driver's cameras and the passengers': a switch in the saloon is for the
             // views there, not for the driver behind the cab wall)
-            let eyes: Vec<Vec3> = v.ty.def.cameras_driver.iter().chain(&v.ty.def.cameras_pax).map(|c| Vec3::from(c.pos)).collect();
-            assert!(!v.ty.def.cameras_driver.is_empty(), "{file}: no driver camera");
+            let eyes: Vec<Vec3> =
+                v.ty.def
+                    .cameras_driver
+                    .iter()
+                    .chain(&v.ty.def.cameras_pax)
+                    .map(|c| Vec3::from(c.pos))
+                    .collect();
+            assert!(
+                !v.ty.def.cameras_driver.is_empty(),
+                "{file}: no driver camera"
+            );
             let half_width = v.ty.def.bounding_box.map(|b| b[0] * 0.5);
             let (mut switches, mut reachable) = (0, 0);
             for (i, vm) in v.ty.meshes.iter().enumerate() {
                 let def = &v.ty.model.meshes[vm.def_index];
-                if def.mouse_event.is_none() || !v.mesh_props.get(i).is_some_and(|p| p.visible) || vm.data.indices.len() < 3 {
+                if def.mouse_event.is_none()
+                    || !v.mesh_props.get(i).is_some_and(|p| p.visible)
+                    || vm.data.indices.len() < 3
+                {
                     continue;
                 }
                 let xf = v.mesh_local_transform(i);
@@ -625,24 +751,46 @@ mod reach_tests {
                 let aims: Vec<Vec3> = (0..samples)
                     .flat_map(|k| {
                         let f = k * faces / samples;
-                        let corner = |c: usize| xf.transform_point3(vm.data.positions[vm.data.indices[f * 3 + c] as usize]);
+                        let corner = |c: usize| {
+                            xf.transform_point3(
+                                vm.data.positions[vm.data.indices[f * 3 + c] as usize],
+                            )
+                        };
                         let mid = (corner(0) + corner(1) + corner(2)) / 3.0;
-                        [mid, mid.lerp(corner(0), 0.8), mid.lerp(corner(1), 0.8), mid.lerp(corner(2), 0.8)]
+                        [
+                            mid,
+                            mid.lerp(corner(0), 0.8),
+                            mid.lerp(corner(1), 0.8),
+                            mid.lerp(corner(2), 0.8),
+                        ]
                     })
                     .collect();
                 let picked = |with_parts: bool| {
                     eyes.iter().any(|&eye| {
                         aims.iter().any(|&aim| {
                             let dir = (aim - eye).normalize_or_zero();
-                            let reach = if with_parts { reach_into(&v.ty, &v.mesh_props, |m| v.mesh_local_transform(m), eye, dir, false) } else { Reach::ANY };
-                            pick_in(&v, v.position + eye.as_dvec3(), dir, 0.0, reach, false).is_some_and(|h| h.0 == i)
+                            let reach = if with_parts {
+                                reach_into(
+                                    &v.ty,
+                                    &v.mesh_props,
+                                    |m| v.mesh_local_transform(m),
+                                    eye,
+                                    dir,
+                                    false,
+                                )
+                            } else {
+                                Reach::ANY
+                            };
+                            pick_in_view(&v, v.position + eye.as_dvec3(), dir, 0.0, reach, false)
+                                .is_some_and(|h| h.0 == i)
                         })
                     })
                 };
                 let name = def.mouse_event.clone().unwrap_or_default();
                 // (on the body's outer skin, or wider: a button for outside)
                 let side = aims.iter().map(|a| a.x.abs()).sum::<f32>() / aims.len() as f32;
-                let outside = half_width.is_some_and(|h| side >= h - 0.03) || name.ends_with("_external");
+                let outside =
+                    half_width.is_some_and(|h| side >= h - 0.03) || name.ends_with("_external");
                 if !picked(false) || outside || name == "ticketprinter_getticket" {
                     continue;
                 }
@@ -653,17 +801,37 @@ mod reach_tests {
                     // (what hides it, along the first aim from the first camera)
                     let (eye, aim) = (eyes[0], aims[0]);
                     let dir = (aim - eye).normalize_or_zero();
-                    let hider = super::hiding_part(&v.ty, &v.mesh_props, |m| v.mesh_local_transform(m), eye, dir);
+                    let hider = super::hiding_part(
+                        &v.ty,
+                        &v.mesh_props,
+                        |m| v.mesh_local_transform(m),
+                        eye,
+                        dir,
+                    );
                     let what = hider.map(|(m, t)| {
-                        let file = v.ty.meshes[m].file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                        format!("{file} at {t:.3} m, switch at {:.3} m", (aim - eye).length())
+                        let file = v.ty.meshes[m]
+                            .file
+                            .file_name()
+                            .map(|f| f.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        format!(
+                            "{file} at {t:.3} m, switch at {:.3} m",
+                            (aim - eye).length()
+                        )
                     });
-                    lost.push(format!("{file}: {} behind {}", def.mouse_event.clone().unwrap_or_default(), what.unwrap_or_default()));
+                    lost.push(format!(
+                        "{file}: {} behind {}",
+                        def.mouse_event.clone().unwrap_or_default(),
+                        what.unwrap_or_default()
+                    ));
                 }
             }
             eprintln!("{file}: {reachable} of {switches} switches reachable from inside");
         }
-        assert!(lost.is_empty(), "switches lost to the parts in front of them: {lost:#?}");
+        assert!(
+            lost.is_empty(),
+            "switches lost to the parts in front of them: {lost:#?}"
+        );
     }
 }
 

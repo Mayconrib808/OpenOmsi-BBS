@@ -6,15 +6,19 @@
 //! and sound like, and taking the lanes and the vehicle types from the world, is omsi-app's
 //! `traffic` (its `Traffic` is a `TrafficSim` with its pictures and sounds).
 
-pub mod body_link;
+pub mod accident;
+#[cfg(test)]
+mod accident_tests;
 pub mod admission;
 pub mod berths;
+pub mod blind_spot;
 pub mod blocks;
+pub mod body_link;
+#[cfg(test)]
+mod body_tests;
 pub mod bus_service;
 pub mod control;
 pub mod deadlock;
-pub mod fixed_step;
-pub mod horn;
 pub mod illegal_parking;
 pub mod greetings;
 pub mod density;
@@ -22,51 +26,53 @@ pub mod extended_density;
 pub mod dormant;
 pub mod emergency;
 pub mod response;
+#[cfg(test)]
+mod emergency_tests;
+pub mod fixed_step;
+pub mod foot_grid;
+pub mod horn;
+#[cfg(test)]
+mod junction_tests;
 pub mod junctions;
 pub mod lateral;
+#[cfg(test)]
+mod lateral_tests;
 pub mod light_paths;
 pub mod lights;
+#[cfg(test)]
+mod livery_tests;
 pub mod mirror;
 pub mod model;
 pub mod obstacles;
-pub mod foot_grid;
 pub mod parked;
 pub mod planning;
+#[cfg(test)]
+mod population_tests;
 pub mod random;
+#[cfg(test)]
+mod request_tests;
+#[cfg(test)]
+mod scenario_tests;
 pub mod scenery;
+#[cfg(test)]
+pub(crate) mod service_tests;
 pub mod setup;
+#[cfg(test)]
+mod signal_tests;
 pub mod stats;
+#[cfg(test)]
+mod tests;
 pub mod tick;
 pub mod viewer;
 pub mod waving;
-#[cfg(test)]
-mod body_tests;
-#[cfg(test)]
-mod scenario_tests;
-#[cfg(test)]
-mod junction_tests;
-#[cfg(test)]
-pub(crate) mod service_tests;
-#[cfg(test)]
-mod population_tests;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod lateral_tests;
-#[cfg(test)]
-mod emergency_tests;
-#[cfg(test)]
-mod signal_tests;
-#[cfg(test)]
-mod request_tests;
 
 use crate::ai_motion::{
-    back_in_ramp, pull_out_ramps, AiBody, MotionKind, BACK_IN_LAT_ACCEL, PULL_OUT_ACCEL,
-    PULL_OUT_CLEARANCE,
+    AiBody, BACK_IN_LAT_ACCEL, MotionKind, PULL_OUT_ACCEL, PULL_OUT_CLEARANCE, back_in_ramp,
+    pull_out_ramps,
 };
 use crate::collision::Obb;
 use crate::traffic::{
-    arrival_time, AiState, Aspect, LaneKind, Lead, Network, TrafficLightController, MAX_BRAKE,
+    AiState, Aspect, LaneKind, Lead, MAX_BRAKE, Network, TrafficLightController, arrival_time,
 };
 use crate::vehicle::AiFrame;
 use crate::{VehicleInstance, VehicleType};
@@ -104,7 +110,9 @@ fn spread_schemes(n: usize, h: u64) -> Vec<usize> {
         stride += 1;
     }
     let start = (h % n.max(1) as u64) as usize;
-    (0..n.min(AI_SCHEMES)).map(|i| (start + i * stride) % n).collect()
+    (0..n.min(AI_SCHEMES))
+        .map(|i| (start + i * stride) % n)
+        .collect()
 }
 
 pub struct TrafficSim {
@@ -125,6 +133,10 @@ pub struct TrafficSim {
     /// can; on some maps a parked car stands in the lane with no way round, and the traffic
     /// behind it waits for good.
     pub drive_through_parked: bool,
+    /// `OMSI_AI_YIELD_OUT_CHANGE`: a car coming up behind the player's bus indicating out
+    /// of a stop changes to a free neighbouring lane at once, instead of stopping and
+    /// letting the bus out (OMSI's behaviour). Off by default.
+    pub yield_out_lane_change: bool,
     /// Tiles whose lanes the network has (lanes stay once they are in).
     pub lane_tiles: hashbrown::HashSet<(i32, i32)>,
     /// Counts the times tiles brought their lanes: whoever resolved something against the
@@ -145,6 +157,9 @@ pub struct TrafficSim {
     /// Map holidays; other calendar and Chrono rules retain their stock behavior.
     pub holiday_calendar: omsi_map::Calendar,
     pub is_public_holiday: bool,
+    /// Each group's curves by day of the week and holidays (`extended_trafficdens.txt`,
+    /// #2206), by its place in `groups`; empty without the file.
+    pub extended: Vec<Option<omsi_map::extended_dens::DensityGroup>>,
     /// Each group's place in `unsched_vehgroups.txt`, the number a path's `[rule]
     /// trafficdensity` names it by (None: the map has no such file, and every group drives
     /// wherever the lane's density lets traffic).
@@ -154,6 +169,7 @@ pub struct TrafficSim {
     /// the second, and so on. It applies on the paths without a rule for the group.
     pub uvg_defaults: Arc<Vec<i32>>,
     pub cars: Vec<AiCar>,
+    pub trolley_wires: Option<Arc<omsi_trolley::WireNet>>,
     /// The random cars out of range (see `DormantCar`).
     pub dormant: Vec<DormantCar>,
     /// `time` when the dormant cars last moved on.
@@ -163,6 +179,9 @@ pub struct TrafficSim {
     pub(crate) lane_weight_sums: (usize, Vec<f64>),
     pub rng: u64,
     pub scheme_salt: u64,
+    /// The livery of the bus the player drives: the random traffic of the same vehicle file
+    /// draws another paint, number and plate (see `omsi_sim::livery`, #3477).
+    pub player_livery: Option<crate::livery::PlayerLivery>,
     scheme_sets: std::sync::Mutex<HashMap<std::path::PathBuf, Vec<usize>>>,
     /// Target number of cars around the camera.
     pub target: usize,
@@ -196,6 +215,9 @@ pub struct TrafficSim {
     pub time_scale: f64,
     /// Day of the week (0 Monday … 6 Sunday) for the traffic density curves.
     pub weekday: i32,
+    /// Today is a public holiday, and in the school holidays (the map's `Holidays.txt`), for
+    /// the curves of `extended`.
+    pub holidays: (bool, bool),
     /// Street lights on → AI vehicles switch their lights on.
     pub night: bool,
     /// The light of the day, for the cars' `Envir_Brightness` (see `sync`).
@@ -227,6 +249,10 @@ pub struct TrafficSim {
     /// `model::personality` draws it, about 0.8 s). Below 1.0 a queue pulls away closer
     /// together; `model::scale_reaction` keeps it from going under `PULL_OUT_WAIT`.
     pub reaction_factor: f32,
+    /// The `ai_honk_factor` setting: a factor on the time a driver waits before he honks at
+    /// somebody who just stands in front of him, and between his later honks. 1.0 keeps the
+    /// drawn 20-45 s (15-30 s between repeats), a factor below 1.0 makes traffic honk sooner.
+    pub honk_factor: f32,
     /// `--no-timetable-buses`: the timetable runs for the player's duty, but puts no AI
     /// bus on the road (#1762).
     pub no_timetable_buses: bool,
@@ -291,6 +317,9 @@ pub struct TrafficSim {
     /// The player's tram or train on the rails, set before each `tick`: it asks the lights on
     /// the track ahead as an AI one does (they stayed red for the player).
     pub player_rail: Option<PlayerRail>,
+    /// The player's vehicle's sections (`lights::tail_parts`), set before each `tick`: the
+    /// lights of the lanes they stand on stay asked until the last has left (#3248).
+    pub player_tail: Vec<lights::TailPart>,
     /// The map's signalling blocks (`signals.cfg`) and its configured points.
     pub blocks: blocks::BlockSys,
     pub switch_board: blocks::SwitchBoard,
@@ -349,6 +378,7 @@ pub struct TrafficSim {
     /// Cars the last `tick` took off the road (their ids): their sounds and pictures are
     /// for the game to let go (see omsi-app's `Traffic::tick`).
     pub retired: Vec<u64>,
+    pub accident: accident::Accidents,
     /// The cars that honked since the game last asked (`horn`): id and whether it is a heavy
     /// vehicle. The stock cars' sounds have nothing on `ev_AI_Horn`, so the game plays
     /// OMSI's own AI horn for them.

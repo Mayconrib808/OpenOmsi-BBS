@@ -5,14 +5,15 @@
 //! puts the buses on the road with them.
 
 pub mod announce;
+pub mod departure;
 mod duty;
 mod ibis;
 mod route;
 mod sim;
-mod times;
-mod tours;
 #[cfg(test)]
 pub(crate) mod tests;
+mod times;
+mod tours;
 
 use crate::traffic::LaneKey;
 use hashbrown::{HashMap, HashSet};
@@ -108,6 +109,18 @@ impl PlannedStop {
     pub fn calls(&self) -> bool {
         self.stops && self.closed.is_none()
     }
+}
+
+pub fn next_calling_stop(stops: &[PlannedStop], next: usize) -> usize {
+    (next..stops.len())
+        .find(|&i| stops[i].calls())
+        .unwrap_or_else(|| {
+            if stops.iter().any(|stop| stop.calls()) {
+                stops.len()
+            } else {
+                next.min(stops.len().saturating_sub(1))
+            }
+        })
 }
 
 /// Which way a trip runs through one of its stops: the direction it arrives on and the one
@@ -249,5 +262,9 @@ pub const DAY: f64 = 86_400.0;
 pub fn hhmm(t: f64) -> String {
     // (yesterday's trips of a night tour taken after midnight are before 0:00)
     let t = if t < 0.0 { t + DAY } else { t };
-    format!("{:02}:{:02}", (t / 3600.0) as i32, ((t % 3600.0) / 60.0) as i32)
+    format!(
+        "{:02}:{:02}",
+        (t / 3600.0) as i32,
+        ((t % 3600.0) / 60.0) as i32
+    )
 }

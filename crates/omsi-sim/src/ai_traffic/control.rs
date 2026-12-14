@@ -31,7 +31,11 @@ impl TrafficSim {
         self.berths.release_car(c.id);
         self.removals[cause as usize] += 1;
         if self.debug_population {
-            log::info!("population t={:.1}: car {} taken off ({cause:?})", self.time, c.id);
+            log::info!(
+                "population t={:.1}: car {} taken off ({cause:?})",
+                self.time,
+                c.id
+            );
         }
         c
     }
@@ -41,7 +45,10 @@ impl TrafficSim {
     /// (see [`TrafficSim::space_taken_back`]). The cars are taken in the order they stand
     /// in the list, as the view sync took them one by one.
     pub fn take_parked(&mut self) -> Option<(AiCar, ParkPlan)> {
-        let i = self.cars.iter().position(|c| c.park.is_some_and(|p| p.done))?;
+        let i = self
+            .cars
+            .iter()
+            .position(|c| c.park.is_some_and(|p| p.done))?;
         let plan = self.cars[i].park?;
         Some((self.take_off(i, Removal::Finished), plan))
     }
@@ -49,7 +56,10 @@ impl TrafficSim {
     /// The parked object is back in the space of `plan`: a car of the traffic may park
     /// there no more, it is one of the lane's parked cars again.
     pub fn space_taken_back(&mut self, plan: &ParkPlan) {
-        self.parked.entry(plan.lane).or_default().push((plan.s, plan.lat));
+        self.parked
+            .entry(plan.lane)
+            .or_default()
+            .push((plan.s, plan.lat));
     }
 
     /// Take the car of id `id` off the road (`cause`), if it is on it.
@@ -86,7 +96,10 @@ impl TrafficSim {
         let n = new.len();
         if n > 0 {
             let added = self.net.extend(new, 1.5);
-            log::debug!("traffic: {n} lanes added for timetable routes that drive a one-way path the other way ({:?})", added);
+            log::debug!(
+                "traffic: {n} lanes added for timetable routes that drive a one-way path the other way ({:?})",
+                added
+            );
         }
         n
     }
@@ -121,8 +134,14 @@ impl TrafficSim {
         let pts: Vec<DVec3> = (0..=n)
             .map(|i| {
                 let t = i as f64 / n as f64;
-                let (h00, h10, h01, h11) = (2.0 * t * t * t - 3.0 * t * t + 1.0, t * t * t - 2.0 * t * t + t, -2.0 * t * t * t + 3.0 * t * t, t * t * t - t * t);
-                let xy = p0.truncate() * h00 + t0 * len_t * h10 + p1.truncate() * h01 + t1 * len_t * h11;
+                let (h00, h10, h01, h11) = (
+                    2.0 * t * t * t - 3.0 * t * t + 1.0,
+                    t * t * t - 2.0 * t * t + t,
+                    -2.0 * t * t * t + 3.0 * t * t,
+                    t * t * t - t * t,
+                );
+                let xy =
+                    p0.truncate() * h00 + t0 * len_t * h10 + p1.truncate() * h01 + t1 * len_t * h11;
                 DVec3::new(xy.x, xy.y, p0.z + (p1.z - p0.z) * t)
             })
             .collect();
@@ -132,14 +151,24 @@ impl TrafficSim {
         l.density = 0.0;
         l.no_cars = true;
         let added = self.net.extend(vec![l], 1.5);
-        log::debug!("traffic: a {len:.0} m connector lane {} from lane {a} to lane {b} for a timetable route", added.start);
+        log::debug!(
+            "traffic: a {len:.0} m connector lane {} from lane {a} to lane {b} for a timetable route",
+            added.start
+        );
         Some(added.start)
     }
 
     /// Hand timetable bus `ci` the next trip of its tour: its route from the lane it is on
     /// (`route[0]` is that lane, `s` where it is on it) and the trip's stops. It stays where
     /// it stands; a stop right there is served in place (its layover).
-    pub fn reroute(&mut self, ci: usize, route: Vec<usize>, s: f32, stops: Vec<(usize, f32, f32, f64, i64, f32)>, layover: bool) {
+    pub fn reroute(
+        &mut self,
+        ci: usize,
+        route: Vec<usize>,
+        s: f32,
+        stops: Vec<(usize, f32, f32, f64, i64, f32)>,
+        layover: bool,
+    ) {
         let net = &self.net;
         let car = &mut self.cars[ci];
         let lane = car.state.lane;
@@ -152,7 +181,10 @@ impl TrafficSim {
         car.state.ahead.clear();
         car.state.plan_next(net);
         car.gone = false;
-        let stops = stops.into_iter().map(super::bus_service::Stop::from_tuple).collect();
+        let stops = stops
+            .into_iter()
+            .map(super::bus_service::Stop::from_tuple)
+            .collect();
         let id = car.id;
         self.berths.release_car(id);
         let car = &mut self.cars[ci];
@@ -164,6 +196,43 @@ impl TrafficSim {
                 car.bus = Some(Box::new(b));
             }
         }
+    }
+
+    /// Put timetable bus `ci` standing at `s` on `lane`, where its tour's next trip begins a
+    /// few metres from where its last one ended with no road between them. False when
+    /// another vehicle stands there.
+    pub fn hop(&mut self, ci: usize, lane: usize, s: f32) -> bool {
+        let at = self.net.lanes[lane].at(s).0;
+        let room = self.cars[ci].state.length.max(12.0) as f64;
+        let near = |p: DVec3| (p - at).truncate().length() < room;
+        let mut others = self.cars.iter().enumerate().filter(|(j, _)| *j != ci);
+        if others.any(|(_, c)| near(c.vehicle.position))
+            || self
+                .player
+                .iter()
+                .chain(&self.others_now)
+                .any(|b| near(b.0))
+        {
+            return false;
+        }
+        let kind = motion_kind(self.net.lanes[lane].kind);
+        let (net, car) = (&self.net, &mut self.cars[ci]);
+        let st = &mut car.state;
+        st.lane = lane;
+        st.s = s;
+        st.speed = 0.0;
+        st.acc = 0.0;
+        st.lateral = 0.0;
+        st.lateral_target = 0.0;
+        st.lateral_ramp = (0.0, 0.0, 0.0, 1.0);
+        st.change = None;
+        st.planned_next = None;
+        st.prev_lane = None;
+        st.ahead.clear();
+        st.route.clear();
+        st.route_index = 0;
+        car.body = place_body(net, &car.state, &mut car.vehicle, kind);
+        true
     }
 
     /// Let timetable bus `ci` go at the end of its trip: it drives on as other traffic and
@@ -197,7 +266,12 @@ impl TrafficSim {
     /// The AI on the roads: (cars, buses, cars asleep far from everybody, parked cars).
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let buses = self.cars.iter().filter(|c| c.is_bus()).count();
-        (self.cars.len() - buses, buses, self.dormant.len(), self.parked.values().map(Vec::len).sum())
+        (
+            self.cars.len() - buses,
+            buses,
+            self.dormant.len(),
+            self.parked.values().map(Vec::len).sum(),
+        )
     }
 
     /// Front, rear and side collision zones of AI vehicles (for the player's collisions),
@@ -217,12 +291,15 @@ impl TrafficSim {
                 // bulldozer. Use the model heading so reversed vehicles and buses agree
                 // with their visible body and impact zones.
                 let h = c.vehicle.body_heading().to_radians();
-                let v = glam::DVec2::new(h.sin(), h.cos()) * c.state.speed as f64;
+                // (and the slide a blow gave it: a pushed car seen standing took every
+                // later touch as a fresh blow at the bus's full speed and flew off)
+                let v = glam::DVec2::new(h.sin(), h.cos()) * c.state.speed as f64
+                    + c.body.impact_velocity();
                 let (mass, id) = (c.vehicle.physics.mass_kg, c.id);
                 let rear = c.vehicle.trailers.iter().filter_map(move |t| {
-                    t.ty.def.bounding_box.map(|bb| {
-                        impact_zones(bb, t.position, t.body_heading(), v, mass, id)
-                    })
+                    t.ty.def
+                        .bounding_box
+                        .map(|bb| impact_zones(bb, t.position, t.body_heading(), v, mass, id))
                 });
                 std::iter::once(impact_zones(
                     bb,
@@ -241,6 +318,20 @@ impl TrafficSim {
     /// Deliver the player's moving-vehicle contacts to the AI cars so their collision
     /// scripts and per-instance damage visuals respond to the same impact.
     pub fn player_impacts(&mut self, impacts: Vec<crate::vehicle::DynamicImpact>) {
+        if self.mirror {
+            self.accident.for_host(&impacts);
+        }
+        self.player_impacts_by(impacts, accident::LOCAL, 0);
+    }
+
+    /// The hits of `player` (`accident::LOCAL`, or a LAN client's session id, with the
+    /// number the client gave them).
+    pub fn player_impacts_by(
+        &mut self,
+        impacts: Vec<crate::vehicle::DynamicImpact>,
+        player: u32,
+        seq: u32,
+    ) {
         for impact in impacts {
             let Some(id) = impact
                 .obstacle_id
@@ -253,11 +344,30 @@ impl TrafficSim {
             let Some(car) = self.cars.iter_mut().find(|car| car.id == id) else {
                 continue;
             };
-            car.body.collision_impulse(
+            // (a push with no energy - the bus leaning on the car - moves it and is no accident)
+            let crash = impact.energy > 0.0;
+            if crash && car.body.is_loose() {
+                self.accident.hit_again(car.id, player, seq);
+            } else if crash
+                && !self.mirror
+                && !car.vehicle.ty.def.fixed
+                && car.body.kind == crate::ai_motion::MotionKind::Road
+                && self.accident.may_knock(player, seq)
+            {
+                car.body.set_loose(true);
+                self.accident.knock(car.id, player, seq);
+            }
+            let dv = car.body.collision_impulse(
                 impact.push.truncate(),
                 impact.speed,
                 impact.mass,
                 car.vehicle.physics.mass_kg,
+            );
+            car.body.collision_spin(
+                (impact.point - car.vehicle.position).truncate(),
+                impact.push.truncate(),
+                dv,
+                2.0 * car.half_width,
             );
             let inverse = car.vehicle.body_rotation().inverse();
             let point = inverse.transform_point3((impact.point - car.vehicle.position).as_vec3());
@@ -278,7 +388,11 @@ impl TrafficSim {
     /// Keep a scheduled bus at its stop for at least `secs` more with the doors open:
     /// passengers are still queueing at a door or stepping in.
     /// The passengers' wishes for the timetable buses' next stops (see `stop_wishes`).
-    pub fn set_stop_wishes(&mut self, alighting: hashbrown::HashSet<u64>, waiting: hashbrown::HashSet<i64>) {
+    pub fn set_stop_wishes(
+        &mut self,
+        alighting: hashbrown::HashSet<u64>,
+        waiting: hashbrown::HashSet<i64>,
+    ) {
         self.stop_wishes = Some((alighting, waiting));
     }
 

@@ -18,7 +18,6 @@ impl VehicleInstance {
         // a model.cfg read again with other slots or lights kept the old ones)
         self.props_plan = PropsPlan::default();
         self.program_ids = std::sync::OnceLock::new();
-        self.cable_back_only = (0, Vec::new());
     }
 
     /// The `.bus` file read again (`def`, as `Vehicle::load` gives it): its cameras, mirrors,
@@ -27,7 +26,11 @@ impl VehicleInstance {
     /// changed (the scripts' wheel variables are laid out per axle).
     pub fn reload_definition(&mut self, mut def: Vehicle) -> Result<(), String> {
         if def.axles.len() != self.ty.def.axles.len() {
-            return Err(format!("the axles changed ({} to {}): place the bus anew", self.ty.def.axles.len(), def.axles.len()));
+            return Err(format!(
+                "the axles changed ({} to {}): place the bus anew",
+                self.ty.def.axles.len(),
+                def.axles.len()
+            ));
         }
         // the box cut down to the model, as `VehicleType::load` does it
         if let (Some(bb), Some((lo, hi))) = (def.bounding_box.as_mut(), self.ty.model_box()) {
@@ -65,7 +68,8 @@ impl VehicleInstance {
         // the rigid body: made from the new file, put where the old one was and moving as
         // it moved
         if let Some(old) = self.rigid.take() {
-            let mut rb = crate::rigid::RigidBody::from_definition(&self.ty.def, &self.ty.hub_heights(0));
+            let mut rb =
+                crate::rigid::RigidBody::from_definition(&self.ty.def, &self.ty.hub_heights(0));
             rb.orientation = old.orientation;
             rb.position = old.position + (old.orientation * (rb.cog - old.cog)).as_dvec3();
             rb.velocity = old.velocity;
@@ -77,6 +81,17 @@ impl VehicleInstance {
             rb.coupled = old.coupled;
             rb.spawned_inside = old.spawned_inside;
             rb.wheel_walls = old.wheel_walls;
+            // The road model and what the road and the weather are now are the session's,
+            // not the file's: the body made anew took the default model, the dry road's
+            // grip until the next frame's weather, and dropped the player's tag-axle
+            // steering for good.
+            rb.realistic = old.realistic;
+            rb.friction = old.friction;
+            rb.wetness = old.wetness;
+            rb.air_density = old.air_density;
+            rb.wind = old.wind;
+            rb.road_s = old.road_s;
+            rb.set_tag_axle_steering(old.tag_axle_steering);
             for (i, (n, o)) in rb.wheels.iter_mut().zip(&old.wheels).enumerate() {
                 n.spring_factor = self.spring_factor(i / 2, i % 2);
                 n.spin = o.spin;
@@ -102,7 +117,12 @@ impl VehicleInstance {
     /// same order (the meshes on the graphics card stay), with its animations, visibility
     /// variables and lights. Anything else waits for the bus to be placed anew.
     pub fn reload_model(&mut self, model: Model) -> Result<(), String> {
-        let files = |m: &Model| m.meshes.iter().map(|d| d.file.to_ascii_lowercase()).collect::<Vec<_>>();
+        let files = |m: &Model| {
+            m.meshes
+                .iter()
+                .map(|d| d.file.to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        };
         if files(&model) != files(&self.ty.model) {
             return Err("its meshes changed: place the bus anew to see them".into());
         }
@@ -114,9 +134,16 @@ impl VehicleInstance {
             .iter()
             .map(|m| MeshAnimator::new(&ty.model.meshes[m.def_index], m.pivot, |n| program.var(n)))
             .collect();
-        crate::anim::link_parents(&mut animators, &ty.meshes.iter().map(|m| &ty.model.meshes[m.def_index]).collect::<Vec<_>>());
+        crate::anim::link_parents(
+            &mut animators,
+            &ty.meshes
+                .iter()
+                .map(|m| &ty.model.meshes[m.def_index])
+                .collect::<Vec<_>>(),
+        );
         self.animators = animators;
         // (the cab wheel scaled again: the new animators have the model's factors)
+        self.cab_wheel = Default::default();
         self.apply_cab_wheel_rotation();
         Ok(())
     }
@@ -147,7 +174,11 @@ impl VehicleInstance {
             return Err("the variables changed: place the bus anew".into());
         }
         if !program.errors.is_empty() {
-            return Err(format!("{} errors compiling: {}", program.errors.len(), program.errors[0]));
+            return Err(format!(
+                "{} errors compiling: {}",
+                program.errors.len(),
+                program.errors[0]
+            ));
         }
         self.retyped(|ty| ty.program = Arc::new(program));
         Ok(())
@@ -160,7 +191,17 @@ mod tests {
 
     fn bus() -> VehicleInstance {
         let mut def = Vehicle::default();
-        def.axles = vec![omsi_vehicle::Axle { long: 3.0, ..Default::default() }, omsi_vehicle::Axle { long: -3.0, driven: true, ..Default::default() }];
+        def.axles = vec![
+            omsi_vehicle::Axle {
+                long: 3.0,
+                ..Default::default()
+            },
+            omsi_vehicle::Axle {
+                long: -3.0,
+                driven: true,
+                ..Default::default()
+            },
+        ];
         def.mass = 12.0;
         def.bounding_box = Some([2.5, 12.0, 3.0, 0.0, 0.0, 1.5]);
         let ty = Arc::new(VehicleType {
@@ -198,17 +239,57 @@ mod tests {
         v.reload_definition(def.clone()).unwrap();
         assert_eq!(v.ty.def.bounding_box, Some([2.5, 10.0, 3.0, 0.0, 0.5, 1.5]));
         assert_eq!(v.ty.def.cameras_reflexion.len(), 1);
-        assert_eq!(other.def.cameras_reflexion.len(), 0, "the type of the others stays");
+        assert_eq!(
+            other.def.cameras_reflexion.len(),
+            0,
+            "the type of the others stays"
+        );
         assert_eq!(v.physics.mass_kg, 15_000.0);
         assert_eq!(v.physics.speed, 5.0);
         let rb = v.rigid.as_ref().unwrap();
-        assert_eq!((rb.mass, rb.velocity, rb.wheels[0].spin), (15_000.0, Vec3::new(0.0, 5.0, 0.0), 12.0));
+        assert_eq!(
+            (rb.mass, rb.velocity, rb.wheels[0].spin),
+            (15_000.0, Vec3::new(0.0, 5.0, 0.0), 12.0)
+        );
         assert_eq!(rb.orientation, pose.1);
-        assert!((rb.position - pose.0).length() < 1e-6, "same centre of gravity");
+        assert!(
+            (rb.position - pose.0).length() < 1e-6,
+            "same centre of gravity"
+        );
         // one axle less: refused, nothing changed
         def.axles.pop();
         assert!(v.reload_definition(def).is_err());
         assert_eq!(v.ty.def.axles.len(), 2);
+    }
+
+    /// The road model, the road's grip in this weather and the player's tag-axle steering
+    /// are the session's: a `.bus` file read again keeps them, whichever model is the
+    /// default for new bodies.
+    #[test]
+    fn a_bus_file_read_again_keeps_the_road_model_and_the_weather() {
+        for realistic in [false, true] {
+            let mut v = bus();
+            v.enable_rigid_body();
+            let rb = v.rigid.as_mut().unwrap();
+            rb.realistic = realistic;
+            rb.friction = 0.3;
+            rb.wetness = 1.4;
+            rb.wind = Vec3::new(3.0, 0.0, 0.0);
+            let tag = crate::rigid::TagAxleSteering {
+                axle: 1,
+                multiplier: 0.5,
+                fade_start_kmh: 20.0,
+                fade_end_kmh: 40.0,
+            };
+            rb.set_tag_axle_steering(Some(tag));
+            let def = v.ty.def.clone();
+            v.reload_definition(def).unwrap();
+            let rb = v.rigid.as_ref().unwrap();
+            assert_eq!(rb.realistic, realistic);
+            assert_eq!((rb.friction, rb.wetness), (0.3, 1.4));
+            assert_eq!(rb.wind, Vec3::new(3.0, 0.0, 0.0));
+            assert_eq!(rb.tag_axle_steering, Some(tag));
+        }
     }
 
     #[test]
@@ -219,7 +300,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("omsi_reload_vars_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("vars.txt"), "extra_var\n").unwrap();
-        let other = compile(&CompileInput { varlists: vec![dir.join("vars.txt")], ..Default::default() });
+        let other = compile(&CompileInput {
+            varlists: vec![dir.join("vars.txt")],
+            ..Default::default()
+        });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(v.reload_program(other).is_err());
     }

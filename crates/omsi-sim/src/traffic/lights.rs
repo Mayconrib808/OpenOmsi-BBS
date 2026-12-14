@@ -17,17 +17,23 @@ pub struct LightStop {
 }
 
 /// How far before its stop line a vehicle asks a light for green when the program gives no
-/// `[approachdist]` (m): about four seconds at town speed.
-pub const DEFAULT_APPROACH: f32 = 50.0;
+/// `[approachdist]` (m). Omsi.exe's `.sco` reader (0x7b4214) starts every `[traffic_light]`
+/// with an approach distance of 10 m, and its path search (0x716970) asks the light only
+/// once the path start is nearer than that; a default of 50 m had a demand light turn for
+/// a car four seconds before it came to the line.
+pub const DEFAULT_APPROACH: f32 = 10.0;
 
-/// From how far before the stop line (m) a rail vehicle asks a light whose program gives
-/// no distance (unset or 0, as level crossings mostly do): about its braking distance from
-/// 100 km/h, so the barriers are down when it comes.
-pub const RAIL_ASK_DISTANCE: f32 = 600.0;
+/// How far ahead (m) the path search of a vehicle the player drives runs (Omsi.exe 0x7e2574
+/// calls the search 0x716970 with 500 m): the lights on the rails it finds are asked.
+pub const PLAYER_SEARCH_RANGE: f32 = 500.0;
 
 /// A vehicle waiting with its front within this of the stop line (m) asks its light, the
 /// `[approachdist]` notwithstanding (with 0 a car half a metre short never asked).
 pub const WAITING_AT_LINE: f32 = 3.0;
+
+/// How far before its stop the clock rests (s): close enough to keep the phase that ends
+/// there, and inside the wire's 0.05 s step so a client can be sent the same phase.
+const HOLD_MARGIN: f64 = 1e-5;
 
 /// The `TrafficLightPhase` of an object no crossing light drives: a signal without a
 /// `[varparent]`, one whose crossing has no program, any other scripted object. Omsi.exe
@@ -35,6 +41,87 @@ pub const WAITING_AT_LINE: f32 = 3.0;
 /// of its parent crossing ("RefreshAmpelParenting", 0x77d460) and, failing that, to a
 /// shared dummy variable in .bss (0x8619a4), which reads 0: red, not "no light".
 pub const UNLINKED_PHASE: i32 = 0;
+
+/// A whole light program: the lights, the cycle, their request distances and the stop and
+/// jump points. Held apart from the clock so that a crossing can keep more than one of them
+/// and change over at a time of day.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LightProgram {
+    pub lights: Vec<Vec<(i32, f32)>>,
+    pub cycle: f32,
+    pub approach: Vec<Option<f32>>,
+    pub stops: Vec<LightStop>,
+}
+
+impl LightProgram {
+    /// From the `[traffic_light]` program of a crossing object: (per light: phases as
+    /// (state, seconds), `[approachdist]`), the `[traffic_lights_group]` cycle, the stop and
+    /// jump points.
+    pub fn from_parts(
+        lights: Vec<(Vec<(i32, f32)>, Option<f32>)>,
+        cycle: Option<f32>,
+        stops: &[[f32; 3]],
+        jumps: &[[f32; 4]],
+    ) -> LightProgram {
+        let approach = lights.iter().map(|l| l.1).collect();
+        let mut p = LightProgram {
+            lights: lights.into_iter().map(|l| l.0).collect(),
+            cycle: cycle.unwrap_or(0.0),
+            approach,
+            stops: Vec::new(),
+        };
+        // A point names its light by number. Omsi.exe (0x687ffc, building the crossing's
+        // program) takes light 0 for a number below 0 or past the last light: a point on a
+        // light the crossing does not have waits for that light's requests, which never came,
+        // and a stop "until somebody asks" held its crossing for good.
+        let count = p.lights.len();
+        let light = |n: f32| {
+            let i = n.max(0.0) as usize;
+            if i < count { i } else { 0 }
+        };
+        for s in stops {
+            p.stops.push(LightStop {
+                light: light(s[0]),
+                time: s[1],
+                if_request: s[2] > 0.5,
+                jump_to: None,
+            });
+        }
+        for j in jumps {
+            p.stops.push(LightStop {
+                light: light(j[0]),
+                time: j[1],
+                if_request: j[2] > 0.5,
+                jump_to: Some(j[3]),
+            });
+        }
+        p
+    }
+}
+
+/// A `[traffic_light_time]` program of a crossing (openOMSI's own line in the .sco): the
+/// program run from `from` to `to`, seconds of the day. Covers the rush hour with the
+/// longer greens of one program and the night with another (a flashing yellow is a program
+/// whose phases are 9), and - unlike a `[traffic_light_jump]` - needs no stop for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimedProgram {
+    pub from: f64,
+    pub to: f64,
+    pub program: LightProgram,
+}
+
+impl TimedProgram {
+    /// Whether the time of day `day` (s) falls in this window; a `to` below `from` runs
+    /// across midnight (22:00 until 05:00).
+    pub fn holds(&self, day: f64) -> bool {
+        let day = day.rem_euclid(86_400.0);
+        if self.from <= self.to {
+            day >= self.from && day < self.to
+        } else {
+            day >= self.from || day < self.to
+        }
+    }
+}
 
 /// Traffic light program of a crossing object instance (`TAmpelGroup`): its lights'
 /// phases and one cycle clock that runs on game time. The clock is state, not a function
@@ -62,27 +149,100 @@ pub struct TrafficLightController {
     /// the clock has moved past its source time.
     rewound: Option<usize>,
     started: bool,
+    /// The file's own program: run at every time of day no window below holds.
+    pub base: LightProgram,
+    /// `[traffic_light_time]` windows, in file order; the first one that holds is run.
+    pub times: Vec<TimedProgram>,
+    /// The window the clock currently runs (`None`: the file's own program).
+    pub running: Option<usize>,
 }
 
 impl TrafficLightController {
     pub fn new(lights: Vec<Vec<(i32, f32)>>, cycle: f32) -> TrafficLightController {
         let n = lights.len();
-        TrafficLightController { lights, cycle, offset: 0.0, approach: vec![None; n], stops: Vec::new(), time: 0.0, request: vec![false; n], held: false, passed: Vec::new(), rewound: None, started: false }
+        let base = LightProgram {
+            lights: lights.clone(),
+            cycle,
+            approach: vec![None; n],
+            stops: Vec::new(),
+        };
+        TrafficLightController {
+            lights,
+            cycle,
+            offset: 0.0,
+            approach: vec![None; n],
+            stops: Vec::new(),
+            time: 0.0,
+            request: vec![false; n],
+            held: false,
+            passed: Vec::new(),
+            rewound: None,
+            started: false,
+            base,
+            times: Vec::new(),
+            running: None,
+        }
     }
 
     /// From the `[traffic_light]` program of a crossing object: (per light: name, phases
     /// as (state, seconds), `[approachdist]`), the cycle, the stop and jump points.
-    pub fn from_program(lights: Vec<(Vec<(i32, f32)>, Option<f32>)>, cycle: Option<f32>, stops: &[[f32; 3]], jumps: &[[f32; 4]]) -> TrafficLightController {
-        let approach = lights.iter().map(|l| l.1).collect();
-        let mut c = TrafficLightController::new(lights.into_iter().map(|l| l.0).collect(), cycle.unwrap_or(0.0));
-        c.approach = approach;
-        for s in stops {
-            c.stops.push(LightStop { light: s[0].max(0.0) as usize, time: s[1], if_request: s[2] > 0.5, jump_to: None });
-        }
-        for j in jumps {
-            c.stops.push(LightStop { light: j[0].max(0.0) as usize, time: j[1], if_request: j[2] > 0.5, jump_to: Some(j[3]) });
-        }
+    pub fn from_program(
+        lights: Vec<(Vec<(i32, f32)>, Option<f32>)>,
+        cycle: Option<f32>,
+        stops: &[[f32; 3]],
+        jumps: &[[f32; 4]],
+    ) -> TrafficLightController {
+        let program = LightProgram::from_parts(lights, cycle, stops, jumps);
+        let mut c = TrafficLightController::new(program.lights.clone(), program.cycle);
+        c.base = program;
+        c.take_program();
         c
+    }
+
+    /// Take the program `self.base` holds as the one to run now.
+    fn take_program(&mut self) {
+        let p = self.base.clone();
+        self.lights = p.lights;
+        self.cycle = p.cycle;
+        self.approach = p.approach;
+        self.stops = p.stops;
+        self.request = vec![false; self.lights.len()];
+        self.passed.clear();
+        self.rewound = None;
+        self.held = false;
+    }
+
+    /// Give the crossing the `[traffic_light_time]` programs of its file (in file order).
+    pub fn set_time_programs(&mut self, times: Vec<TimedProgram>) {
+        self.times = times;
+        self.running = None;
+    }
+
+    /// Run the program the time of day `day` (s) calls for: `true` when the crossing changed
+    /// over. The clock is seeded from the time of day, as `start` does, so two crossings with
+    /// the same cycle length keep in step through the change; a file with no window never
+    /// changes over and behaves as before.
+    pub fn select_time_program(&mut self, day: f64) -> bool {
+        let want = self.times.iter().position(|t| t.holds(day));
+        if want == self.running {
+            return false;
+        }
+        self.running = want;
+        let program = match want {
+            Some(i) => self.times[i].program.clone(),
+            None => self.base.clone(),
+        };
+        self.lights = program.lights;
+        self.cycle = program.cycle;
+        self.approach = program.approach;
+        self.stops = program.stops;
+        self.request = vec![false; self.lights.len()];
+        self.passed.clear();
+        self.rewound = None;
+        self.held = false;
+        self.time = (day + self.offset as f64).rem_euclid(self.cycle_len());
+        self.started = true;
+        true
     }
 
     /// Length of the cycle in seconds.
@@ -90,7 +250,11 @@ impl TrafficLightController {
         if self.cycle > 0.0 {
             return self.cycle as f64;
         }
-        self.lights.iter().map(|p| p.iter().map(|x| x.1).sum::<f32>()).fold(0.0f32, f32::max).max(1.0) as f64
+        self.lights
+            .iter()
+            .map(|p| p.iter().map(|x| x.1).sum::<f32>())
+            .fold(0.0f32, f32::max)
+            .max(1.0) as f64
     }
 
     /// Set the clock from the time of day (s) the first time the program runs: crossings
@@ -104,25 +268,65 @@ impl TrafficLightController {
 
     /// Request distance of light `i` (m).
     pub fn approach_dist(&self, i: usize) -> f32 {
-        self.approach.get(i).copied().flatten().unwrap_or(DEFAULT_APPROACH)
+        self.approach
+            .get(i)
+            .copied()
+            .flatten()
+            .unwrap_or(DEFAULT_APPROACH)
     }
 
     /// Whether light `i` is asked by a vehicle `gap` m before its stop line (below 0: over
-    /// it) going `speed` m/s. The program's own distance holds for every vehicle; where it
-    /// gives none (unset or 0) a rail vehicle asks from [`RAIL_ASK_DISTANCE`], a road one
-    /// from the default when unset and only at the line when 0. Whoever waits at the line
-    /// asks.
+    /// it) going `speed` m/s, the light's path found by the vehicle's path search. Omsi.exe's
+    /// search (0x716970) marks a path's light asked when the path starts nearer than the
+    /// light's `[approachdist]`, or whatever the distance when the path is a rail one
+    /// (`[path]` type 2, `rail`): a level crossing's or a signal's track light is asked as
+    /// far ahead as the search runs (`ai_search_range`, 1500 m for a train), its own
+    /// distance notwithstanding. Whoever waits at the line asks.
     pub fn is_asked_by(&self, i: usize, gap: f32, speed: f32, rail: bool) -> bool {
         if speed.abs() < 0.5 && gap <= WAITING_AT_LINE {
             return true;
         }
-        let set = self.approach.get(i).copied().flatten();
-        let distance = match (set.filter(|&d| d > 0.0), rail) {
-            (Some(d), _) => d,
-            (None, true) => RAIL_ASK_DISTANCE,
-            (None, false) => set.unwrap_or(DEFAULT_APPROACH),
+        rail || gap < self.approach_dist(i)
+    }
+
+    /// Whether a stop or jump point's condition holds for this frame's requests.
+    fn stop_active(&self, p: &LightStop) -> bool {
+        let asked = if p.if_request {
+            self.stops.iter().any(|q| {
+                q.if_request
+                    && q.time == p.time
+                    && q.jump_to == p.jump_to
+                    && self.request.get(q.light).copied().unwrap_or(false)
+            })
+        } else {
+            self.request.get(p.light).copied().unwrap_or(false)
         };
-        gap <= distance
+        if p.if_request { !asked } else { asked }
+    }
+
+    /// The instant a stop may hold at: `at`, or `p.time` when `at` is in a red-yellow changeover; `None` when the stop itself is in one.
+    fn hold_instant(&self, p: &LightStop, at: f64, cycle: f64) -> Option<f64> {
+        let stop = p.time as f64;
+        if self.in_changeover_at(stop) {
+            // (Brixton Road's stop inside red-and-yellow would freeze the junction)
+            None
+        } else if self.in_changeover_at(at) {
+            // The stop's own time must be ahead: never rewind to it after the clock passed.
+            ((stop - at).rem_euclid(cycle) < 1e-4).then_some(stop)
+        } else {
+            Some(at)
+        }
+    }
+
+    /// Some light shows red-and-yellow at `x` and has a green later: the program is
+    /// changing over to green.
+    fn in_changeover_at(&self, x: f64) -> bool {
+        (0..self.lights.len()).any(|i| {
+            Self::aspect(self.state_at(i, x)) == Aspect::RedYellow
+                && self.lights[i]
+                    .iter()
+                    .any(|&(s, _)| matches!(Self::aspect(s), Aspect::Green | Aspect::GreenYellow))
+        })
     }
 
     /// Run the cycle clock on by `dt` seconds of game time, honouring the stop and jump
@@ -143,21 +347,71 @@ impl TrafficLightController {
         // Allow every coincident inactive point without losing this frame's time,
         // but still bound authored jump loops.
         for _ in 0..16 + self.stops.len() {
-            let mut best: Option<(usize, f64)> = None;
+            let mut best: Option<(usize, f64, bool)> = None;
             for (k, p) in self.stops.iter().enumerate() {
                 if self.rewound == Some(k) {
                     continue;
                 }
-                let d = (p.time as f64 - self.time).rem_euclid(cycle);
-                let d = if d > cycle - 1e-6 { 0.0 } else { d };
+                let raw = (p.time as f64 - self.time).rem_euclid(cycle);
+                let wrapped = raw > cycle - 1e-6;
+                let d = if wrapped { 0.0 } else { raw };
                 if d < 1e-6 && self.passed.contains(&k) {
                     continue;
                 }
-                if d <= left && best.map(|b| d < b.1).unwrap_or(true) {
-                    best = Some((k, d));
+                // A jump at the same time as a stop goes first; the stop is left behind.
+                let better = match best {
+                    None => true,
+                    Some((bk, bd, _)) => {
+                        d < bd - 1e-6
+                            || ((d - bd).abs() <= 1e-6
+                                && p.jump_to.is_some()
+                                && self.stops[bk].jump_to.is_none())
+                    }
+                };
+                if d <= left && better {
+                    best = Some((k, d, wrapped));
                 }
             }
-            let Some((k, d)) = best else {
+
+            let best_d = best.map_or(f64::INFINITY, |(_, d, _)| d);
+            // (a step shorter than the hold margin reaches no point, but a held clock
+            // must stay held for the network snapshot: treat that stop as in reach)
+            let reach = if best.is_some() { left } else { HOLD_MARGIN };
+            let mut barrier: Option<(f64, f64)> = None;
+            if best.is_some() || left <= HOLD_MARGIN {
+                for (k, p) in self.stops.iter().enumerate() {
+                    if p.jump_to.is_some() || self.passed.contains(&k) {
+                        continue;
+                    }
+                    let d = (p.time as f64 - self.time).rem_euclid(cycle);
+                    if d <= 1e-6 || d > reach + 1e-6 || d > best_d + 1e-6 || !self.stop_active(p) {
+                        continue;
+                    }
+                    let at = if d > HOLD_MARGIN {
+                        (self.time + d - HOLD_MARGIN).rem_euclid(cycle)
+                    } else {
+                        self.time
+                    };
+                    if let Some(hold_at) = self.hold_instant(p, at, cycle) {
+                        if barrier.map_or(true, |(bd, _)| d < bd) {
+                            barrier = Some((d, hold_at));
+                        }
+                    }
+                }
+            }
+
+            if let Some((bd, hold_at)) = barrier {
+                let jump_first = best.is_some_and(|(k, d, _)| {
+                    let p = self.stops[k];
+                    p.jump_to.is_some() && (d - bd).abs() <= 1e-6 && self.stop_active(&p)
+                });
+                if !jump_first {
+                    self.time = hold_at.rem_euclid(cycle);
+                    self.held = true;
+                    return;
+                }
+            }
+            let Some((k, d, wrapped)) = best else {
                 if left > 0.0 {
                     clear_rewind(self, left);
                     // (a sliver of a frame left over does not make the clock leave the
@@ -169,27 +423,37 @@ impl TrafficLightController {
                 self.time = (self.time + left).rem_euclid(cycle);
                 return;
             };
+            let p = self.stops[k];
+            let is_active = self.stop_active(&p);
+
+            // A stop the clock already stands on (within 1e-6 either side) stops
+            // here, as it would after a direct placement. An inactive one is behind it.
+            if p.jump_to.is_none() && (d < 1e-6 || wrapped) {
+                if is_active {
+                    if let Some(hold_at) = self.hold_instant(&p, self.time, cycle) {
+                        self.time = hold_at.rem_euclid(cycle);
+                        self.held = true;
+                        self.passed.clear();
+                        return;
+                    }
+                }
+                self.passed.push(k);
+                continue;
+            }
+
             if d > 1e-6 {
                 self.passed.clear();
             }
             clear_rewind(self, d);
             self.time = (self.time + d).rem_euclid(cycle);
             left -= d;
-            let p = self.stops[k];
-            let asked = if p.if_request {
-                self.stops.iter().any(|q| q.if_request && q.time == p.time && q.jump_to == p.jump_to && self.request.get(q.light).copied().unwrap_or(false))
-            } else {
-                self.request.get(p.light).copied().unwrap_or(false)
-            };
-            let active = if p.if_request { !asked } else { asked };
-            // A stop does not hold the changeover to green: while some light shows
-            // red-and-yellow the clock goes on. London's Brixton Road programs put a stop a
-            // second into red-and-yellow, and a queue waiting there held the junction in the
-            // changeover for good. Any other phase may hold: green, and also flashing
-            // yellow, dark or all red (mod level crossings rest with dark road lights,
-            // night programs without a jump).
-            let holdable = p.jump_to.is_some() || !self.in_changeover();
-            if !active || !holdable {
+
+            if p.jump_to.is_none() {
+                self.passed.push(k);
+                continue;
+            }
+
+            if !is_active {
                 self.passed.push(k);
                 continue;
             }
@@ -205,8 +469,13 @@ impl TrafficLightController {
                     // wrapped round: Städtedreieck's Bergerplatz jumps to 130 s of its
                     // 127 s cycle, and taken as 3 s it ran its night flashing in every
                     // daytime cycle.
+                    let source = p.time;
                     let jump_to = f64::from(to);
-                    let target = if jump_to < cycle { jump_to.rem_euclid(cycle) } else { 0.0 };
+                    let target = if jump_to < cycle {
+                        jump_to.rem_euclid(cycle)
+                    } else {
+                        0.0
+                    };
                     let no_progress = ((target - p.time as f64).rem_euclid(cycle)).abs() < 1e-6;
                     self.rewound = (!p.if_request && to > 1e-6 && to < p.time - 1e-6).then_some(k);
                     self.time = target;
@@ -217,7 +486,11 @@ impl TrafficLightController {
                     // 2 -> 22 -> 2 for good: the second bus light never got its green (#3092).
                     self.passed.clear();
                     for (j, q) in self.stops.iter().enumerate() {
-                        if ((q.time as f64 - target).rem_euclid(cycle) < 1e-6 || (target - q.time as f64).rem_euclid(cycle) < 1e-6) && j != k {
+                        let at_source =
+                            q.jump_to.is_none() && (q.time - source).abs() as f64 <= 1e-6;
+                        let at_target = (q.time as f64 - target).rem_euclid(cycle) < 1e-6
+                            || (target - q.time as f64).rem_euclid(cycle) < 1e-6;
+                        if (at_source || at_target) && j != k {
                             self.passed.push(j);
                         }
                     }
@@ -232,19 +505,9 @@ impl TrafficLightController {
                         return;
                     }
                 }
-                None => {
-                    self.time = p.time as f64;
-                    self.held = true;
-                    self.passed.clear();
-                    return;
-                }
+                None => {}
             }
         }
-    }
-
-    /// Some light shows red-and-yellow: the program is changing over to green.
-    fn in_changeover(&self) -> bool {
-        (0..self.lights.len()).any(|i| Self::aspect(self.state(i)) == Aspect::RedYellow && self.lights[i].iter().any(|&(s, _)| matches!(Self::aspect(s), Aspect::Green | Aspect::GreenYellow)))
     }
 
     /// State of light `i` at position `x` of the cycle (s).
@@ -253,12 +516,12 @@ impl TrafficLightController {
             Some(p) if !p.is_empty() => p,
             _ => return 6,
         };
-        let mut x = x.rem_euclid(self.cycle_len()) as f32;
+        let mut x = x.rem_euclid(self.cycle_len());
         for (state, dur) in phases {
-            if x < *dur {
+            if x < f64::from(*dur) {
                 return *state;
             }
-            x -= dur;
+            x -= f64::from(*dur);
         }
         // after the last phase its state holds until the cycle starts again
         phases.last().map(|p| p.0).unwrap_or(0)
@@ -332,11 +595,17 @@ impl TrafficLightController {
         let mut spans: Vec<(i32, f32, f32)> = Vec::new();
         let mut start = 0.0;
         for (k, (state, dur)) in phases.iter().enumerate() {
-            let end = if k + 1 == phases.len() { cycle.max(start + dur) } else { start + dur };
+            let end = if k + 1 == phases.len() {
+                cycle.max(start + dur)
+            } else {
+                start + dur
+            };
             spans.push((*state, start, end));
             start = end;
         }
-        let Some(k) = spans.iter().position(|s| x < s.2).or(Some(spans.len() - 1)) else { return f32::INFINITY };
+        let Some(k) = spans.iter().position(|s| x < s.2).or(Some(spans.len() - 1)) else {
+            return f32::INFINITY;
+        };
         let state = spans[k].0;
         if spans.iter().all(|s| s.0 == state) {
             return f32::INFINITY;
@@ -369,14 +638,22 @@ impl TrafficLightController {
     /// May a vehicle drive over the stop line now (not counting yellow, which is the
     /// driver's decision)?
     pub fn allows_go(state: i32) -> bool {
-        matches!(Self::aspect(state), Aspect::Green | Aspect::Dark)
+        // state 8 is the go phase of some programs (Tver's left-turn arrows)
+        matches!(
+            Self::aspect(state),
+            Aspect::Green | Aspect::GreenYellow | Aspect::Dark
+        )
     }
 
     /// Lamp variables (red, yellow, green) of a state, for lamp objects without a script
     /// (the rules of the stock `ampel1_ddr.osc`, which agree with `ampel1.osc` for the
     /// states the West Berlin programs use).
     pub fn lamps(state: i32) -> (bool, bool, bool) {
-        (matches!(state, 0..=5), matches!(state, 3..=5 | 8..=11), matches!(state, 6..=8))
+        (
+            matches!(state, 0..=5),
+            matches!(state, 3..=5 | 8..=11),
+            matches!(state, 6..=8),
+        )
     }
 }
 

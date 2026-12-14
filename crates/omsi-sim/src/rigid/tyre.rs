@@ -8,6 +8,22 @@ use super::*;
 pub(super) const CORNERING: f32 = 14.0;
 /// The tyre's relaxation length in tyre radii: about 0.5-1 m on a truck tyre.
 pub(super) const RELAXATION: f32 = 0.9;
+/// How far from critical the patch is damped at a standstill (the vehicle's share at the tyre).
+pub(super) const STANDSTILL_DAMPING: f32 = 0.35;
+
+/// The spring of a tyre's patch (N/m) on a load `load` (N): its cornering stiffness
+/// (`CORNERING` × load, less than in proportion to the load - a tyre loaded far beyond what it
+/// was built for, `rated`, gives less per newton) over its relaxation length.
+pub(super) fn patch_stiffness(load: f32, rated: f32, radius: f32) -> f32 {
+    let rated = rated.max(1.0);
+    CORNERING * load * (rated / load.max(0.2 * rated)).powf(0.15).min(1.5)
+        / (RELAXATION * radius.max(0.2))
+}
+
+/// The patch's damper at a standstill (N·s/m) for a spring `k` carrying a mass `share` (kg).
+pub(super) fn standstill_damper(k: f32, share: f32) -> f32 {
+    2.0 * STANDSTILL_DAMPING * (k * share).sqrt()
+}
 
 /// What a tyre finds along its length (see [`tyre_line`]).
 pub(super) struct TyreLine {
@@ -21,6 +37,33 @@ pub(super) struct TyreLine {
     pub(super) faces: [Option<(f32, f32)>; 2],
     /// The samples either side of the hub are clear of faces: it is not sunk into a step.
     pub(super) clear: bool,
+}
+
+/// The friction of a wheel that slides over the road in the realistic model - locked by its
+/// brake, or turning slower or faster than the road under it: `(along, across)` (N, along
+/// the tyre and to its right), from its grip `mu N`, the force along it passed on so far
+/// (`along_before`, mu N one way or the other) and its slide along (the wheel's speed at
+/// the tread less the road's) and across (m/s).
+///
+/// Sliding rubber rubs against the way it slides, along and across together, mu N in all.
+/// It gave its mu N along the tyre and, the friction ellipse full, nothing across: a bus
+/// braking into a bend on locked wheels had no tyre left to hold its yaw and turned round
+/// (wet 5 times, ice 15 times the yaw the steering asks for, facing backwards at the end,
+/// the more the higher the frame rate). A wheel that has only just begun to slip, still
+/// turning with the road, is at its limit along and has nothing across yet, as before; the
+/// further its slide along has gone against the slide across, the more the friction follows
+/// the slide: a mix of the two, never more than mu N.
+pub(super) fn sliding(grip: f32, along_before: f32, slide_long: f32, v_lat: f32) -> (f32, f32) {
+    let len = (slide_long * slide_long + v_lat * v_lat).sqrt();
+    if len <= 1e-3 {
+        return (along_before, 0.0);
+    }
+    let developed = slide_long.abs() / (slide_long.abs() + v_lat.abs());
+    let along = along_before + (grip * slide_long / len - along_before) * developed;
+    // (eased below 0.1 m/s of slide, so that it does not chatter across zero; a slide
+    // straight along the tyre is exactly what it was before)
+    let across = -grip * v_lat / len.max(0.1) * developed;
+    (along, across)
 }
 
 /// The ground under and around a tyre of radius `r` rolling along `fwd_h`.
@@ -41,7 +84,15 @@ pub(super) struct TyreLine {
 /// A sample whose ground is higher than `z_top` (the most the tyre climbs) is no ground,
 /// and within a radius, a sample and `look` metres of the hub it is a face the tyre runs
 /// against if that face is lower than `wall_top`.
-pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3, fwd_h: Vec3, r: f32, z_top: f64, wall_top: f64, look: f32) -> TyreLine {
+pub(super) fn tyre_line(
+    probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+    hub: DVec3,
+    fwd_h: Vec3,
+    r: f32,
+    z_top: f64,
+    wall_top: f64,
+    look: f32,
+) -> TyreLine {
     const N: usize = LATTICE;
     let a = r * ENVELOPE;
     let lift = |x: f32| r * (1.0 - (x / a).powi(2)).max(0.0).sqrt();
@@ -63,9 +114,13 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
     for k in 0..N {
         let g = at(x_of(k));
         below[k] = g.below;
-        wall[k] = xs[k].abs() <= r + spacing + look && g.above.map(|z| z < wall_top).unwrap_or(false);
+        wall[k] =
+            xs[k].abs() <= r + spacing + look && g.above.map(|z| z < wall_top).unwrap_or(false);
     }
-    let rise = |k: usize| match (below.get(k).copied().flatten(), below.get(k + 1).copied().flatten()) {
+    let rise = |k: usize| match (
+        below.get(k).copied().flatten(),
+        below.get(k + 1).copied().flatten(),
+    ) {
         (Some(g0), Some(g1)) => Some(g1 - g0),
         _ => None,
     };
@@ -76,10 +131,13 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
     // one neighbour, the level ground after a step at the end of the samples was an edge
     // too, the step no longer a lone one, and the hub jumped a centimetre as the lattice
     // moved on.
-    let edge: [bool; N] = std::array::from_fn(|k| match (rise(k), k.checked_sub(1).and_then(rise), rise(k + 1)) {
-        (Some(d), Some(l), Some(h)) => (d - l).abs() > EDGE && (d - h).abs() > EDGE,
-        _ => false,
-    });
+    let edge: [bool; N] =
+        std::array::from_fn(
+            |k| match (rise(k), k.checked_sub(1).and_then(rise), rise(k + 1)) {
+                (Some(d), Some(l), Some(h)) => (d - l).abs() > EDGE && (d - h).abs() > EDGE,
+                _ => false,
+            },
+        );
 
     let mut best: Option<(f64, f32, f32)> = None;
     let mut offer = |need: f64, slope: f32, x: f32| {
@@ -105,7 +163,11 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
         let need = z0 + (m * (x - x0)) as f64 + lift(x) as f64;
         // resting on the face, or at the end of the tyre (which rolls on with the hub), the
         // need rises with the ground; at a corner of the ground the envelope slides over it
-        let slope = if x == free || x <= -a || x >= a { m } else { corner_slope(x) };
+        let slope = if x == free || x <= -a || x >= a {
+            m
+        } else {
+            corner_slope(x)
+        };
         offer(need, slope, x);
     };
     for k in 0..N {
@@ -117,7 +179,8 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
             }
             continue;
         };
-        let lone_edge = edge[k] && !(k > 0 && edge[k - 1]) && !edge.get(k + 1).copied().unwrap_or(false);
+        let lone_edge =
+            edge[k] && !(k > 0 && edge[k - 1]) && !edge.get(k + 1).copied().unwrap_or(false);
         if !lone_edge || xs[k + 1] < -a || xs[k] > a {
             // no step, one beyond the envelope, or a run of them: a steep face the samples
             // outline well enough
@@ -147,10 +210,23 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
     }
 
     // the faces nearest the hub ahead and behind, bracketed by the clear sample before them
-    let ahead = (0..N).find(|&k| xs[k] > 0.0 && wall[k]).filter(|&k| k > 0 && !wall[k - 1]).map(|k| (xs[k - 1], xs[k]));
-    let behind = (0..N).rev().find(|&k| xs[k] <= 0.0 && wall[k]).filter(|&k| k + 1 < N && !wall[k + 1]).map(|k| (xs[k + 1], xs[k]));
-    let clear = (0..N - 1).find(|&k| xs[k] <= 0.0 && xs[k + 1] > 0.0).map_or(true, |k| !wall[k] && !wall[k + 1]);
-    TyreLine { ground: best, faces: [ahead, behind], clear }
+    let ahead = (0..N)
+        .find(|&k| xs[k] > 0.0 && wall[k])
+        .filter(|&k| k > 0 && !wall[k - 1])
+        .map(|k| (xs[k - 1], xs[k]));
+    let behind = (0..N)
+        .rev()
+        .find(|&k| xs[k] <= 0.0 && wall[k])
+        .filter(|&k| k + 1 < N && !wall[k + 1])
+        .map(|k| (xs[k + 1], xs[k]));
+    let clear = (0..N - 1)
+        .find(|&k| xs[k] <= 0.0 && xs[k + 1] > 0.0)
+        .map_or(true, |k| !wall[k] && !wall[k + 1]);
+    TyreLine {
+        ground: best,
+        faces: [ahead, behind],
+        clear,
+    }
 }
 
 /// How much higher (or lower) the hub stands than the ground under the tread's middle line
@@ -161,7 +237,13 @@ pub(super) fn tyre_line(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3
 /// is looked at: with a share of it over the higher ground the hub rises by the step times
 /// that share (all of it once half the tread is up, as a tyre carries the load on the part
 /// that touches), and over lower ground at one shoulder it sinks likewise.
-pub(super) fn tread_step(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec3, fwd_h: Vec3, r: f32, z_top: f64) -> f64 {
+pub(super) fn tread_step(
+    probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+    hub: DVec3,
+    fwd_h: Vec3,
+    r: f32,
+    z_top: f64,
+) -> f64 {
     let w = (HALF_WIDTH * r) as f64;
     let across = DVec3::new(fwd_h.y as f64, -fwd_h.x as f64, 0.0);
     let g = |d: f64| {
@@ -208,8 +290,23 @@ pub(super) fn tread_step(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, hub: DVec
 /// there and near, and new ones its samples (and a look to either side, `look` metres
 /// further than the tyre reaches) found.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn track_walls(probe: &dyn Fn(f64, f64, f64) -> GroundProbe, old: &[WallFace], line: &TyreLine, hub: DVec3, fwd_h: Vec3, r: f32, z_top: f64, wall_top: f64, look: f32) -> Vec<WallFace> {
-    let is_wall = |p: DVec2| probe(p.x, p.y, z_top).above.map(|z| z < wall_top).unwrap_or(false);
+pub(super) fn track_walls(
+    probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+    old: &[WallFace],
+    line: &TyreLine,
+    hub: DVec3,
+    fwd_h: Vec3,
+    r: f32,
+    z_top: f64,
+    wall_top: f64,
+    look: f32,
+) -> Vec<WallFace> {
+    let is_wall = |p: DVec2| {
+        probe(p.x, p.y, z_top)
+            .above
+            .map(|z| z < wall_top)
+            .unwrap_or(false)
+    };
     let hub2 = hub.truncate();
     // A face stays while the hub is near it (as near as the samples find one) and has not
     // gone through by a whole radius, and while the ground just behind the line is still

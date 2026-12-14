@@ -280,7 +280,12 @@ impl Field {
                 let smooth = |t: f64| t.powi(3) * (10.0 - 15.0 * t + 6.0 * t * t);
                 let fade = smooth(lateral) * smooth(terminal);
                 let strength = lateral * terminal;
-                let weight = strength.powi(4) / d.powi(2).max(1e-16);
+                // (the weight goes by the point's own distance to the rim: past an end the
+                // probe is moved back onto the end, where it can lie on the end's own edge,
+                // and a near-zero distance there outweighed the neighbouring segment's rim
+                // the point really lies on - the ground stood at the saved height in the
+                // seam beside the road, a spike at every joint)
+                let weight = strength.powi(4) / p.distance_squared(q.truncate()).max(1e-16);
                 sum += correction * fade * weight;
                 weights += weight;
             }
@@ -426,9 +431,8 @@ fn fit_profiles(
         return Ok(build_terrain_mesh(terrain));
     }
     let terrain_at = |p: DVec2| {
-        saved_ground(terrain, neighbors, p).unwrap_or_else(|| {
-            super::terrain_walls::height(terrain, p, tile_size())
-        })
+        saved_ground(terrain, neighbors, p)
+            .unwrap_or_else(|| super::terrain_walls::height(terrain, p, tile_size()))
     };
     // Side shoulders need a full ground cell even if the lip itself is already
     // aligned: the saved hill can rise steeply immediately beside that lip.

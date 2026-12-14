@@ -10,6 +10,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
+sha2.workspace = true
 omsi-launcher-core = { path = "../omsi-launcher-core" }
 omsi-cfg = { path = "../omsi-cfg" }
 omsi-timetable = { path = "../omsi-timetable" }
@@ -19,3 +20,5 @@ omsi-net = { path = "../omsi-net" }
 # the public server list: fetched and moderated here, shown by the Multiplayer page
 omsi-serverlist = { path = "../omsi-serverlist" }
 omsi-weather = { path = "../omsi-weather" }
+# OMSI 2 downloaded from the player's own Steam account (the Setup page)
+omsi-steam = { path = "../omsi-steam" }

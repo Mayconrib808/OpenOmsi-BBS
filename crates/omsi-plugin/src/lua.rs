@@ -13,10 +13,11 @@
 //! disk. A call that runs longer than 50 ms is stopped and the plugin switched off; a plugin
 //! whose handlers keep failing is switched off for the session.
 
-use crate::api::{self, runtime, Binding, CallError, Ctx, PluginState, Value};
-use crate::ui::{self, SharedUi};
 use crate::PluginIo;
-use mlua::{ChunkMode, Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, VmState};
+use crate::api::{self, Binding, CallError, Ctx, PluginState, Value, runtime};
+use crate::ui::{self, SharedUi};
+use mlua::chunk::ChunkMode;
+use mlua::{Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, VmState};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,9 @@ pub struct DiskSource {
 
 impl DiskSource {
     fn is_main(&self) -> bool {
-        self.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("main.lua"))
+        self.path
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("main.lua"))
     }
 
     fn folder(&self) -> &Path {
@@ -63,13 +66,19 @@ impl DiskSource {
 impl LuaSource for DiskSource {
     fn main(&self) -> Result<(String, String), String> {
         let text = std::fs::read(&self.path).map_err(|e| e.to_string())?;
-        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok((String::from_utf8_lossy(&text).into_owned(), name))
     }
 
     fn module(&self, name: &str) -> Option<(String, String)> {
         // (`require("a.b")` is `a/b.lua` or `a/b/init.lua`, never out of the folder)
-        let rel = api::paths::clean(&name.replace('.', "/")).ok().filter(|r| !r.is_empty())?;
+        let rel = api::paths::clean(&name.replace('.', "/"))
+            .ok()
+            .filter(|r| !r.is_empty())?;
         for file in [format!("{rel}.lua"), format!("{rel}/init.lua")] {
             if let Some(p) = crate::resolve_path(self.folder(), &file).filter(|p| p.is_file()) {
                 let text = std::fs::read(&p).ok()?;
@@ -83,17 +92,26 @@ impl LuaSource for DiskSource {
     /// folder left out).
     fn stamp(&self) -> Option<SystemTime> {
         if !self.is_main() {
-            return std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+            return std::fs::metadata(&self.path)
+                .and_then(|m| m.modified())
+                .ok();
         }
         fn walk(dir: &Path, best: &mut Option<SystemTime>, top: bool) {
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
-                    if !(top && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(DATA_DIR))) {
+                    if !(top
+                        && p.file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(DATA_DIR)))
+                    {
                         walk(&p, best, false);
                     }
-                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lua")) && !is_save(&p) {
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lua"))
+                    && !is_save(&p)
+                {
                     if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
                         *best = Some(best.map_or(t, |b| b.max(t)));
                     }
@@ -112,9 +130,15 @@ const DATA_DIR: &str = "data";
 /// Every Lua plugin of a plugins folder: top-level `*.lua` files and `<folder>/main.lua`.
 /// A one-file plugin's saved data (`<name>.save.lua`) is no plugin.
 pub fn find_lua(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default());
+    entries.sort_by_key(|p| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_uppercase())
+            .unwrap_or_default()
+    });
     let mut out = Vec::new();
     for p in entries {
         if p.is_dir() {
@@ -130,7 +154,11 @@ pub fn find_lua(dir: &Path) -> Vec<PathBuf> {
 
 /// A plugin's saved data (`data.save.lua`, `<name>.save.lua`), not its code.
 fn is_save(p: &Path) -> bool {
-    p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".save.lua"))
+    p.file_name().is_some_and(|n| {
+        n.to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".save.lua")
+    })
 }
 
 /// What a Lua plugin is made from.
@@ -145,17 +173,43 @@ pub struct LuaSpec {
     pub folder: Option<PathBuf>,
     /// The permissions it declared; None: all, as a plain `.lua` file has.
     pub perms: Option<std::collections::HashSet<api::Perm>>,
+    /// Its name in the trust file and the folder its fingerprint covers (None: it can never
+    /// have full access, as a vehicle's or an object's script). See `crate::native`.
+    pub consent: Option<(String, Option<PathBuf>)>,
 }
 
 impl LuaSpec {
     /// A plugin file of a plugins folder.
     pub fn disk(path: &Path) -> LuaSpec {
-        let is_main = path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("main.lua"));
-        let name_src = if is_main { path.parent().unwrap_or(path) } else { path };
-        let name = name_src.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "plugin".into());
+        let is_main = path
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("main.lua"));
+        let name_src = if is_main {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        let name = name_src
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "plugin".into());
         let folder = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let (save_file, data_dir) = if is_main { (path.with_file_name("data.save.lua"), folder.join(DATA_DIR)) } else { (path.with_extension("save.lua"), path.with_extension("data")) };
-        LuaSpec { name, source: Box::new(DiskSource { path: path.to_path_buf() }), save_file, data_dir, folder: Some(folder), perms: None }
+        let (save_file, data_dir) = if is_main {
+            (path.with_file_name("data.save.lua"), folder.join(DATA_DIR))
+        } else {
+            (path.with_extension("save.lua"), path.with_extension("data"))
+        };
+        LuaSpec {
+            name,
+            source: Box::new(DiskSource {
+                path: path.to_path_buf(),
+            }),
+            save_file,
+            data_dir,
+            folder: Some(folder),
+            perms: None,
+            consent: None,
+        }
     }
 }
 
@@ -202,18 +256,53 @@ impl LuaPlugin {
     }
 
     /// [`LuaPlugin::load`], with the panels it shows in `ui` (shared by every plugin).
-    pub fn load_with_ui(path: &Path, io: &mut dyn PluginIo, ui: SharedUi) -> Result<LuaPlugin, String> {
+    pub fn load_with_ui(
+        path: &Path,
+        io: &mut dyn PluginIo,
+        ui: SharedUi,
+    ) -> Result<LuaPlugin, String> {
         Self::start_spec(LuaSpec::disk(path), path, io, runtime::Hub::with_ui(ui))
     }
 
     /// Load a plugin of any source (`path`: what it is known by in the log).
-    pub fn start_spec(spec: LuaSpec, path: &Path, io: &mut dyn PluginIo, hub: runtime::SharedHub) -> Result<LuaPlugin, String> {
+    pub fn start_spec(
+        spec: LuaSpec,
+        path: &Path,
+        io: &mut dyn PluginIo,
+        hub: runtime::SharedHub,
+    ) -> Result<LuaPlugin, String> {
         let owner = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
-        let mut state = PluginState::new(&spec.name, "Lua plugin", "lua", owner, hub, spec.folder.clone(), spec.data_dir.clone());
+        let mut state = PluginState::new(
+            &spec.name,
+            "Lua plugin",
+            "lua",
+            owner,
+            hub,
+            spec.folder.clone(),
+            spec.data_dir.clone(),
+        );
         state.perms = spec.perms.clone();
-        state.process_allowed = state.hub.process_permissions.is_some() || state.hub.process_grants.has_candidate(path, state.folder.as_deref());
+        state.process_allowed = state.hub.process_permissions.is_some()
+            || state
+                .hub
+                .process_grants
+                .has_candidate(path, state.folder.as_deref());
         state.process_entry = Some(path.to_path_buf());
-        let mut p = LuaPlugin { name: spec.name.clone(), path: path.to_path_buf(), spec, binding: None, state: Box::new(state), slot: Rc::new(Cell::new(None)), stamp: None, last_check: None, disabled: false, start_pending: false };
+        state.consent = spec.consent.as_ref().and_then(|(key, folder)| {
+            crate::native::consent_for(key, path, folder.as_deref(), false)
+        });
+        let mut p = LuaPlugin {
+            name: spec.name.clone(),
+            path: path.to_path_buf(),
+            spec,
+            binding: None,
+            state: Box::new(state),
+            slot: Rc::new(Cell::new(None)),
+            stamp: None,
+            last_check: None,
+            disabled: false,
+            start_pending: false,
+        };
         p.start(io)?;
         Ok(p)
     }
@@ -226,24 +315,58 @@ impl LuaPlugin {
     fn start(&mut self, io: &mut dyn PluginIo) -> Result<(), String> {
         self.stamp = self.spec.source.stamp();
         let (source, chunk) = self.spec.source.main()?;
+        // full access: asked for (declared, or asked before a restart) and allowed
+        let declared = self
+            .spec
+            .perms
+            .as_ref()
+            .is_some_and(|p| p.contains(&api::Perm::Native))
+            || crate::native::lua_declares(&source);
+        if let Some(c) = self.state.consent.as_mut() {
+            c.asked |= declared;
+            c.fingerprint = None;
+            c.restart = false;
+        }
+        crate::native::decide(&mut self.state);
         let binding = LuaBinding::new(self).map_err(|e| e.to_string())?;
         self.binding = Some(Box::new(binding));
         let r = self.with_ctx(io, |ctx, b| {
             b.depth.set(1);
-            b.deadline.set(Some(Instant::now() + Duration::from_millis(runtime::LOAD_BUDGET_MS)));
-            let top = b.lua.load(&source).set_name(format!("@{chunk}")).set_mode(ChunkMode::Text).into_function()
-                .map_err(|e| b.error(e)).and_then(|f| b.managed_call(f, MultiValue::new()));
+            if !b.native {
+                b.deadline.set(Some(
+                    Instant::now() + Duration::from_millis(runtime::LOAD_BUDGET_MS),
+                ));
+            }
+            let top = b
+                .lua
+                .load(&source)
+                .set_name(format!("@{chunk}"))
+                .set_mode(ChunkMode::Text)
+                .into_function()
+                .map_err(|e| b.error(e))
+                .and_then(|f| b.managed_call(f, MultiValue::new()));
             b.depth.set(0);
             b.deadline.set(None);
             top?;
             let pending = b.process_enabled && b.flag("_process_waiting")?;
-            if !pending { runtime::start(ctx)?; }
+            if !pending {
+                runtime::start(ctx)?;
+            }
             Ok::<_, CallError>(pending)
         });
-        if let Ok(pending) = &r { self.start_pending = *pending; }
+        if let Ok(pending) = &r {
+            self.start_pending = *pending;
+        }
         if let Err(e) = r {
             log::warn!("{} {}", self.state.tag, e.msg);
-            io.message(&format!("Lua plugin {} failed: {}", self.name, e.msg.lines().next().unwrap_or("")), 8.0);
+            io.message(
+                &format!(
+                    "Lua plugin {} failed: {}",
+                    self.name,
+                    e.msg.lines().next().unwrap_or("")
+                ),
+                8.0,
+            );
             // (what its top level showed before it failed would stay for good)
             self.with_ctx(io, |ctx, _| {
                 runtime::finish(ctx);
@@ -255,17 +378,31 @@ impl LuaPlugin {
     }
 
     /// Run `f` with the game, the state and the binding reachable from Lua.
-    fn with_ctx<R>(&mut self, io: &mut dyn PluginIo, f: impl FnOnce(&mut Ctx<'_>, &LuaBinding) -> R) -> R {
-        let b: &LuaBinding = self.binding.as_deref().expect("a plugin runs with its Lua state");
+    fn with_ctx<R>(
+        &mut self,
+        io: &mut dyn PluginIo,
+        f: impl FnOnce(&mut Ctx<'_>, &LuaBinding) -> R,
+    ) -> R {
+        let b: &LuaBinding = self
+            .binding
+            .as_deref()
+            .expect("a plugin runs with its Lua state");
         // SAFETY: the lifetime is erased only for the length of this call; the slot is
         // cleared before `io` goes out of reach
         let io_ptr: *mut (dyn PluginIo + '_) = io;
-        let io_ptr = unsafe { std::mem::transmute::<*mut (dyn PluginIo + '_), *mut (dyn PluginIo + 'static)>(io_ptr) };
+        let io_ptr = unsafe {
+            std::mem::transmute::<*mut (dyn PluginIo + '_), *mut (dyn PluginIo + 'static)>(io_ptr)
+        };
         let state: *mut PluginState = &mut *self.state;
-        let raw = Raw { io: io_ptr, state, binding: b };
+        let raw = Raw {
+            io: io_ptr,
+            state,
+            binding: b,
+        };
         self.slot.set(Some(raw));
         // SAFETY: the three live while `self` and `io` are borrowed here
-        let mut ctx = unsafe { Ctx::from_raw(raw.io, raw.state, raw.binding as *const dyn Binding) };
+        let mut ctx =
+            unsafe { Ctx::from_raw(raw.io, raw.state, raw.binding as *const dyn Binding) };
         let r = f(&mut ctx, b);
         self.slot.set(None);
         r
@@ -274,7 +411,23 @@ impl LuaPlugin {
     /// One frame: a reload when the files changed, then the runtime's frame (the events,
     /// timers, watches and `frame`).
     pub fn frame(&mut self, io: &mut dyn PluginIo) {
-        if self.last_check.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+        crate::native::settle(&mut self.state, io);
+        if self.state.consent.as_ref().is_some_and(|c| c.restart) {
+            log::info!(
+                "{} starts again with what the player allowed",
+                self.state.tag
+            );
+            self.stop(io);
+            self.reset_state();
+            if let Err(e) = self.start(io) {
+                log::warn!("{} {e}", self.state.tag);
+            }
+            return;
+        }
+        if self
+            .last_check
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
+        {
             self.last_check = Some(Instant::now());
             let stamp = self.spec.source.stamp();
             if stamp.is_some() && stamp != self.stamp {
@@ -327,7 +480,12 @@ impl LuaPlugin {
 
     /// Whether the plugin listens to `event` (through `on`, or its global `on_<event>`).
     pub fn hears(&self, event: &str) -> bool {
-        !self.disabled && (self.state.listens(event) || self.binding.as_ref().is_some_and(|b| b.has_global_handler(event)))
+        !self.disabled
+            && (self.state.listens(event)
+                || self
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.has_global_handler(event)))
     }
 
     /// One event now, outside the frame (`Plugins::emit`).
@@ -342,10 +500,29 @@ impl LuaPlugin {
     /// A fresh state for a plugin loaded again (its owner mark stays).
     fn reset_state(&mut self) {
         let old = &self.state;
-        let mut s = PluginState::new(&self.spec.name, "Lua plugin", "lua", old.owner, old.hub.clone(), self.spec.folder.clone(), self.spec.data_dir.clone());
+        let mut s = PluginState::new(
+            &self.spec.name,
+            "Lua plugin",
+            "lua",
+            old.owner,
+            old.hub.clone(),
+            self.spec.folder.clone(),
+            self.spec.data_dir.clone(),
+        );
         s.perms = self.spec.perms.clone();
-        s.process_allowed = s.hub.process_permissions.is_some() || s.hub.process_grants.has_candidate(&self.path, s.folder.as_deref());
+        s.process_allowed = s.hub.process_permissions.is_some()
+            || s.hub
+                .process_grants
+                .has_candidate(&self.path, s.folder.as_deref());
         s.process_entry = Some(self.path.clone());
+        // (what the player said stays; the code is looked at again when it starts)
+        s.consent = self.state.consent.take().map(|c| crate::native::Consent {
+            key: c.key,
+            entry: c.entry,
+            folder: c.folder,
+            asked: c.asked,
+            ..Default::default()
+        });
         self.state = Box::new(s);
         self.disabled = false;
         self.start_pending = false;
@@ -355,7 +532,11 @@ impl LuaPlugin {
     pub fn stop(&mut self, io: &mut dyn PluginIo) {
         if self.binding.is_some() {
             self.with_ctx(io, |ctx, b| {
-                if let Err(e) = if b.process_enabled { b.call_internal("_cancel_process_wait") } else { Ok(()) } {
+                if let Err(e) = if b.process_enabled {
+                    b.call_internal("_cancel_process_wait")
+                } else {
+                    Ok(())
+                } {
                     let (io, s) = ctx.both();
                     s.record_error(io, &e);
                 }
@@ -386,31 +567,70 @@ pub struct LuaBinding {
     overran: Rc<Cell<bool>>,
     globals: Table,
     process_enabled: bool,
+    /// Full access (see `crate::native`): every library, no sandbox, no limits.
+    native: bool,
 }
 
 impl LuaBinding {
     /// A Lua state with the safe libraries and the `omsi` table.
     fn new(p: &LuaPlugin) -> mlua::Result<LuaBinding> {
-        let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE | StdLib::PACKAGE | StdLib::OS;
-        let lua = Lua::new_with(libs, LuaOptions::default())?;
-        lua.set_memory_limit(MEMORY_LIMIT)?;
+        let native = p.state.native;
+        let lua = if native {
+            // SAFETY: the player gave this plugin full access: `debug`, C modules and binary
+            // chunks are what it asked for
+            unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) }
+        } else {
+            let libs = StdLib::TABLE
+                | StdLib::STRING
+                | StdLib::MATH
+                | StdLib::UTF8
+                | StdLib::COROUTINE
+                | StdLib::PACKAGE
+                | StdLib::OS;
+            let lua = Lua::new_with(libs, LuaOptions::default())?;
+            lua.set_memory_limit(MEMORY_LIMIT)?;
+            lua
+        };
         let g = lua.globals();
-        sandbox(&lua, &g)?;
+        if !native {
+            sandbox(&lua, &g)?;
+        } else if let Some(dir) = p.spec.folder.as_deref() {
+            open_paths(&g, dir)?;
+        }
         // a call that runs past its deadline is stopped (and keeps being stopped, should
         // the plugin catch the error, until it gives up)
         let deadline: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
         let overran = Rc::new(Cell::new(false));
         {
             let (deadline, overran) = (deadline.clone(), overran.clone());
-            lua.set_hook(HookTriggers::new().every_nth_instruction(10_000), move |_, _| match deadline.get() {
-                Some(d) if Instant::now() > d => {
-                    overran.set(true);
-                    Err(mlua::Error::runtime(format!("the plugin ran longer than {} ms and was stopped", runtime::CALL_BUDGET_MS)))
-                }
-                _ => Ok(VmState::Continue),
-            });
+            lua.set_hook(
+                HookTriggers::new().every_nth_instruction(10_000),
+                move |_, _| match deadline.get() {
+                    Some(d) if Instant::now() > d => {
+                        overran.set(true);
+                        Err(mlua::Error::runtime(format!(
+                            "the plugin ran longer than {} ms and was stopped",
+                            runtime::CALL_BUDGET_MS
+                        )))
+                    }
+                    _ => Ok(VmState::Continue),
+                },
+            )?;
         }
-        let b = LuaBinding { by_id: lua.create_table()?, by_fn: lua.create_table()?, counts: RefCell::new(HashMap::new()), fresh: RefCell::new(Vec::new()), next: Cell::new(1), depth: Cell::new(0), deadline, overran, globals: g.clone(), process_enabled: p.state.allows(api::Perm::Process), lua };
+        let b = LuaBinding {
+            by_id: lua.create_table()?,
+            by_fn: lua.create_table()?,
+            counts: RefCell::new(HashMap::new()),
+            fresh: RefCell::new(Vec::new()),
+            next: Cell::new(1),
+            depth: Cell::new(0),
+            deadline,
+            overran,
+            globals: g.clone(),
+            process_enabled: p.state.allows(api::Perm::Process),
+            native,
+            lua,
+        };
         b.bind(p)?;
         Ok(b)
     }
@@ -419,7 +639,10 @@ impl LuaBinding {
     fn bind(&self, p: &LuaPlugin) -> mlua::Result<()> {
         let lua = &self.lua;
         let omsi = lua.create_table()?;
-        omsi.set("version", option_env!("OPENOMSI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")))?;
+        omsi.set(
+            "version",
+            option_env!("OPENOMSI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+        )?;
         omsi.set("name", p.name.clone())?;
         for f in api::registry() {
             let mut t = omsi.clone();
@@ -444,7 +667,10 @@ impl LuaBinding {
         self.globals.set("print", omsi.get::<Function>("log")?)?;
         // saved data, only the plugin's own file
         let save = p.spec.save_file.clone();
-        omsi.set("_read_data", lua.create_function(move |_, ()| Ok(std::fs::read_to_string(&save).ok()))?)?;
+        omsi.set(
+            "_read_data",
+            lua.create_function(move |_, ()| Ok(std::fs::read_to_string(&save).ok()))?,
+        )?;
         let save = p.spec.save_file.clone();
         omsi.set(
             "_write_data",
@@ -461,34 +687,61 @@ impl LuaBinding {
         )?;
         omsi.set("_process_enabled", self.process_enabled)?;
         if self.process_enabled {
-            omsi.set("_budgeted_thread", lua.create_function(|lua, f: Function| lua.create_thread(f))?)?;
-            omsi.set("_reset_thread", lua.create_function(|_, (thread, f): (mlua::Thread, Function)| thread.reset(f))?)?;
+            omsi.set(
+                "_budgeted_thread",
+                lua.create_function(|lua, f: Function| lua.create_thread(f))?,
+            )?;
+            omsi.set(
+                "_reset_thread",
+                lua.create_function(|_, (thread, f): (mlua::Thread, Function)| thread.reset(f))?,
+            )?;
             let (deadline, overran) = (self.deadline.clone(), self.overran.clone());
-            omsi.set("_resume_thread", lua.create_function(move |lua, mut args: MultiValue| {
-                let thread = match args.pop_front() {
-                    Some(mlua::Value::Thread(thread)) => thread,
-                    _ => return Err(mlua::Error::runtime("expected coroutine")),
-                };
-                let caller = lua.current_thread();
-                arm_budget(&thread, deadline.clone(), overran.clone());
-                let result = thread.resume::<MultiValue>(args);
-                arm_budget(&caller, deadline.clone(), overran.clone());
-                match result {
-                    Ok(mut values) => { values.push_front(mlua::Value::Boolean(true)); Ok(values) }
-                    Err(error) => Ok(MultiValue::from_iter([mlua::Value::Boolean(false), mlua::Value::String(lua.create_string(error.to_string())?)])),
-                }
-            })?)?;
+            omsi.set(
+                "_resume_thread",
+                lua.create_function(move |lua, mut args: MultiValue| {
+                    let thread = match args.pop_front() {
+                        Some(mlua::Value::Thread(thread)) => thread,
+                        _ => return Err(mlua::Error::runtime("expected coroutine")),
+                    };
+                    let caller = lua.current_thread();
+                    arm_budget(&thread, deadline.clone(), overran.clone())?;
+                    let result = thread.resume::<MultiValue>(args);
+                    arm_budget(&caller, deadline.clone(), overran.clone())?;
+                    match result {
+                        Ok(mut values) => {
+                            values.push_front(mlua::Value::Boolean(true));
+                            Ok(values)
+                        }
+                        Err(error) => Ok(MultiValue::from_iter([
+                            mlua::Value::Boolean(false),
+                            mlua::Value::String(lua.create_string(error.to_string())?),
+                        ])),
+                    }
+                })?,
+            )?;
         }
         self.globals.set("omsi", omsi)?;
-        require(lua, &self.globals, p.slot.clone(), source_ptr(p))?;
-        lua.load(PRELUDE).set_name("=omsi").set_mode(ChunkMode::Text).exec()
+        require(
+            lua,
+            &self.globals,
+            p.slot.clone(),
+            source_ptr(p),
+            self.native,
+        )?;
+        lua.load(PRELUDE)
+            .set_name("=omsi")
+            .set_mode(ChunkMode::Text)
+            .exec()
     }
 
     /// The Lua function of a registry entry.
     fn function(&self, f: &'static api::ApiFn, slot: Slot) -> mlua::Result<Function> {
         self.lua.create_function(move |lua, args: MultiValue| {
             let Some(raw) = slot.get() else {
-                return Err(mlua::Error::runtime(format!("omsi.{}: called outside the game's frame", f.name)));
+                return Err(mlua::Error::runtime(format!(
+                    "omsi.{}: called outside the game's frame",
+                    f.name
+                )));
             };
             // SAFETY: the slot is set only while the plugin's call runs (`with_ctx`)
             let b = unsafe { &*raw.binding };
@@ -496,10 +749,14 @@ impl LuaBinding {
             for a in args.iter() {
                 vals.push(b.to_value(a).map_err(mlua::Error::runtime)?);
             }
-            let mut ctx = unsafe { Ctx::from_raw(raw.io, raw.state, raw.binding as *const dyn Binding) };
+            let mut ctx =
+                unsafe { Ctx::from_raw(raw.io, raw.state, raw.binding as *const dyn Binding) };
             let out = api::call_fn(&mut ctx, f, vals).map_err(|e| mlua::Error::runtime(e.0))?;
             match out {
-                Value::List(items) if f.multi => items.into_iter().map(|v| b.to_lua(lua, v)).collect::<mlua::Result<MultiValue>>(),
+                Value::List(items) if f.multi => items
+                    .into_iter()
+                    .map(|v| b.to_lua(lua, v))
+                    .collect::<mlua::Result<MultiValue>>(),
                 v => Ok(MultiValue::from_iter([b.to_lua(lua, v)?])),
             }
         })
@@ -551,15 +808,20 @@ impl LuaBinding {
     }
 
     fn error(&self, e: mlua::Error) -> CallError {
-        CallError { msg: e.to_string(), fatal: self.overran.get() }
+        CallError {
+            msg: e.to_string(),
+            fatal: self.overran.get(),
+        }
     }
 
     /// Run `f` as a call into the plugin: the outermost one gets the time budget.
     fn guarded<R>(&self, f: impl FnOnce() -> mlua::Result<R>) -> Result<R, CallError> {
-        let outer = self.depth.get() == 0;
+        let outer = self.depth.get() == 0 && !self.native;
         if outer {
             self.overran.set(false);
-            self.deadline.set(Some(Instant::now() + Duration::from_millis(runtime::CALL_BUDGET_MS)));
+            self.deadline.set(Some(
+                Instant::now() + Duration::from_millis(runtime::CALL_BUDGET_MS),
+            ));
         }
         self.depth.set(self.depth.get() + 1);
         let r = f();
@@ -571,18 +833,35 @@ impl LuaBinding {
     }
 
     fn managed_call(&self, f: Function, mut args: MultiValue) -> Result<mlua::Value, CallError> {
-        if !self.process_enabled { return self.guarded(|| f.call(args)); }
+        if !self.process_enabled {
+            return self.guarded(|| f.call(args));
+        }
         args.push_front(mlua::Value::Function(f));
-        self.guarded(|| self.globals.get::<Table>("omsi")?.get::<Function>("_managed_call")?.call(args))
+        self.guarded(|| {
+            self.globals
+                .get::<Table>("omsi")?
+                .get::<Function>("_managed_call")?
+                .call(args)
+        })
     }
 
     fn flag(&self, name: &str) -> Result<bool, CallError> {
-        self.guarded(|| self.globals.get::<Table>("omsi")?.get::<Function>(name)?.call(()))
+        self.guarded(|| {
+            self.globals
+                .get::<Table>("omsi")?
+                .get::<Function>(name)?
+                .call(())
+        })
     }
 
     /// One of the prelude's own functions (`omsi._save`).
     fn call_internal(&self, name: &str) -> Result<(), CallError> {
-        self.guarded(|| self.globals.get::<Table>("omsi")?.get::<Function>(name)?.call::<()>(()))
+        self.guarded(|| {
+            self.globals
+                .get::<Table>("omsi")?
+                .get::<Function>(name)?
+                .call::<()>(())
+        })
     }
 
     /// Forget the functions handed out in the last call that nothing kept.
@@ -611,7 +890,11 @@ impl Binding for LuaBinding {
             _ => return Err(CallError::new(format!("callback {cb} is gone"))),
         };
         let lua = &self.lua;
-        let args = args.into_iter().map(|v| self.to_lua(lua, v)).collect::<mlua::Result<MultiValue>>().map_err(|e| self.error(e))?;
+        let args = args
+            .into_iter()
+            .map(|v| self.to_lua(lua, v))
+            .collect::<mlua::Result<MultiValue>>()
+            .map_err(|e| self.error(e))?;
         let r = self.managed_call(f, args)?;
         self.to_value(&r).map_err(CallError::new)
     }
@@ -639,13 +922,21 @@ impl Binding for LuaBinding {
             _ => return Ok(false),
         };
         let lua = &self.lua;
-        let args = args.iter().cloned().map(|v| self.to_lua(lua, v)).collect::<mlua::Result<MultiValue>>().map_err(|e| self.error(e))?;
+        let args = args
+            .iter()
+            .cloned()
+            .map(|v| self.to_lua(lua, v))
+            .collect::<mlua::Result<MultiValue>>()
+            .map_err(|e| self.error(e))?;
         self.managed_call(f, args)?;
         Ok(true)
     }
 
     fn has_global_handler(&self, event: &str) -> bool {
-        matches!(self.globals.raw_get::<mlua::Value>(format!("on_{event}")), Ok(mlua::Value::Function(_)))
+        matches!(
+            self.globals.raw_get::<mlua::Value>(format!("on_{event}")),
+            Ok(mlua::Value::Function(_))
+        )
     }
 }
 
@@ -664,7 +955,10 @@ fn sandbox(lua: &Lua, g: &Table) -> mlua::Result<()> {
     // `string.dump` is the way to make one. It is kept as a name, for plugins that test
     // `load(string.dump(f))`, but gives no code: only the mark of a binary chunk, which
     // `load` refuses)
-    g.get::<Table>("string")?.set("dump", lua.create_function(|lua, _: MultiValue| lua.create_string("\x1bLua"))?)?;
+    g.get::<Table>("string")?.set(
+        "dump",
+        lua.create_function(|lua, _: MultiValue| lua.create_string("\x1bLua"))?,
+    )?;
     let package: Table = g.get("package")?;
     package.set("path", "")?;
     package.set("cpath", "")?;
@@ -672,9 +966,15 @@ fn sandbox(lua: &Lua, g: &Table) -> mlua::Result<()> {
     // `require("os")` hands out `package.loaded.os`, the whole library with `execute`
     // and `remove` (#1715): the loaded table keeps the safe libraries only, `os` the clock
     let loaded: Table = package.get("loaded")?;
-    let names: Vec<String> = loaded.pairs::<String, mlua::Value>().filter_map(|kv| kv.ok().map(|(k, _)| k)).collect();
+    let names: Vec<String> = loaded
+        .pairs::<String, mlua::Value>()
+        .filter_map(|kv| kv.ok().map(|(k, _)| k))
+        .collect();
     for k in names {
-        if !matches!(k.as_str(), "_G" | "table" | "string" | "math" | "utf8" | "coroutine" | "package") {
+        if !matches!(
+            k.as_str(),
+            "_G" | "table" | "string" | "math" | "utf8" | "coroutine" | "package"
+        ) {
             loaded.set(k, mlua::Value::Nil)?;
         }
     }
@@ -689,7 +989,13 @@ fn source_ptr(p: &LuaPlugin) -> *const dyn LuaSource {
 
 /// `require`: `package.preload`, then the plugin's source - never the disk's search path or
 /// a C library. Modules load as text only.
-fn require(lua: &Lua, g: &Table, slot: Slot, source: *const dyn LuaSource) -> mlua::Result<()> {
+fn require(
+    lua: &Lua,
+    g: &Table,
+    slot: Slot,
+    source: *const dyn LuaSource,
+    native: bool,
+) -> mlua::Result<()> {
     let package: Table = g.get("package")?;
     let searchers: Table = package.get("searchers")?;
     let searcher = lua.create_function(move |lua, name: String| {
@@ -700,17 +1006,61 @@ fn require(lua: &Lua, g: &Table, slot: Slot, source: *const dyn LuaSource) -> ml
         let src = unsafe { &*source };
         match src.module(&name) {
             Some((text, file)) => {
-                let f = lua.load(text).set_name(format!("@{file}")).set_mode(ChunkMode::Text).into_function()?;
-                Ok((mlua::Value::Function(f), mlua::Value::String(lua.create_string(&file)?)))
+                let f = lua
+                    .load(text)
+                    .set_name(format!("@{file}"))
+                    .set_mode(ChunkMode::Text)
+                    .into_function()?;
+                Ok((
+                    mlua::Value::Function(f),
+                    mlua::Value::String(lua.create_string(&file)?),
+                ))
             }
-            None => Ok((mlua::Value::String(lua.create_string(format!("\n\tno module '{name}' in the plugin"))?), mlua::Value::Nil)),
+            None => Ok((
+                mlua::Value::String(
+                    lua.create_string(format!("\n\tno module '{name}' in the plugin"))?,
+                ),
+                mlua::Value::Nil,
+            )),
         }
     })?;
+    if native {
+        // [1] package.preload, [2] the plugin's own modules, then Lua's own searchers of
+        // `package.path` and `package.cpath` (C modules too)
+        let n = searchers.raw_len();
+        for i in (2..=n).rev() {
+            searchers.raw_set(i + 1, searchers.raw_get::<mlua::Value>(i)?)?;
+        }
+        searchers.raw_set(2, searcher)?;
+        return Ok(());
+    }
     // [1] package.preload stays; the file searchers go
     for i in (2..=searchers.raw_len()).rev() {
         searchers.raw_set(i, mlua::Value::Nil)?;
     }
     searchers.raw_set(2, searcher)?;
+    Ok(())
+}
+
+/// A plugin with full access finds Lua and C modules in its own folder first, then where
+/// Lua looks for them on the system.
+fn open_paths(g: &Table, dir: &Path) -> mlua::Result<()> {
+    let package: Table = g.get("package")?;
+    let d = dir.to_string_lossy();
+    let sep = std::path::MAIN_SEPARATOR;
+    let path: String = package.get("path").unwrap_or_default();
+    let cpath: String = package.get("cpath").unwrap_or_default();
+    package.set(
+        "path",
+        format!("{d}{sep}?.lua;{d}{sep}?{sep}init.lua;{d}{sep}lib{sep}?.lua;{path}"),
+    )?;
+    package.set(
+        "cpath",
+        format!(
+            "{d}{sep}?.{ext};{d}{sep}lib{sep}?.{ext};{cpath}",
+            ext = std::env::consts::DLL_EXTENSION
+        ),
+    )?;
     Ok(())
 }
 
@@ -723,7 +1073,12 @@ pub fn to_value(v: &mlua::Value) -> Result<Value, String> {
 /// Integers stay integers, a table with the keys 1..n is a list and any other a map (its
 /// keys sorted, numbers written as texts), a function is its callback id, a text that is no
 /// UTF-8 is bytes. A table deeper than `MAX_DEPTH` is cut there (nil).
-fn convert(v: &mlua::Value, depth: usize, budget: &mut usize, cb: &mut dyn FnMut(&Function) -> u64) -> Result<Value, String> {
+fn convert(
+    v: &mlua::Value,
+    depth: usize,
+    budget: &mut usize,
+    cb: &mut dyn FnMut(&Function) -> u64,
+) -> Result<Value, String> {
     if *budget == 0 {
         return Err(format!("a table of more than {MAX_VALUES} values"));
     }
@@ -747,7 +1102,10 @@ fn convert(v: &mlua::Value, depth: usize, budget: &mut usize, cb: &mut dyn FnMut
             for kv in t.clone().pairs::<mlua::Value, mlua::Value>() {
                 pairs.push(kv.map_err(|e| e.to_string())?);
             }
-            let is_list = pairs.len() == n && pairs.iter().all(|(k, _)| matches!(k, mlua::Value::Integer(i) if *i >= 1 && (*i as usize) <= n));
+            let is_list = pairs.len() == n
+                && pairs.iter().all(
+                    |(k, _)| matches!(k, mlua::Value::Integer(i) if *i >= 1 && (*i as usize) <= n),
+                );
             if is_list {
                 let mut out = vec![Value::Nil; n];
                 for (k, x) in &pairs {
@@ -798,11 +1156,23 @@ impl PluginIo for NoVehicle {
     fn fire(&mut self, _: &str, _: bool) {}
 }
 
-fn arm_budget(thread: &mlua::Thread, deadline: Rc<Cell<Option<Instant>>>, overran: Rc<Cell<bool>>) {
-    thread.set_hook(HookTriggers::new().every_nth_instruction(10_000), move |_, _| {
-        if deadline.get().is_some_and(|d| Instant::now() > d) {
-            overran.set(true);
-            Err(mlua::Error::runtime(format!("the plugin ran longer than {} ms and was stopped", runtime::CALL_BUDGET_MS)))
-        } else { Ok(VmState::Continue) }
-    });
+fn arm_budget(
+    thread: &mlua::Thread,
+    deadline: Rc<Cell<Option<Instant>>>,
+    overran: Rc<Cell<bool>>,
+) -> mlua::Result<()> {
+    thread.set_hook(
+        HookTriggers::new().every_nth_instruction(10_000),
+        move |_, _| {
+            if deadline.get().is_some_and(|d| Instant::now() > d) {
+                overran.set(true);
+                Err(mlua::Error::runtime(format!(
+                    "the plugin ran longer than {} ms and was stopped",
+                    runtime::CALL_BUDGET_MS
+                )))
+            } else {
+                Ok(VmState::Continue)
+            }
+        },
+    )
 }

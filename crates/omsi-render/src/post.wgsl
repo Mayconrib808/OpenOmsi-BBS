@@ -24,7 +24,18 @@ struct PostParams {
     // x how much of a metered shortfall (the picture darker than the light model expects: a
     // tunnel, a dark cab) the eye makes up. Nothing anchors it as white anchors a surplus (a
     // snow field stays white), so it follows far more of it than of a surplus.
+    // y strength of the glow around surfaces lit by a night map (the main view only);
+    // z user brightness after exposure metering, w unused.
     e: vec4<f32>,
+    // The colour grade of the moment (lighting/grade.rs `ColorGrade`, from the sun's height and
+    // the weather): f xyz the white balance's gains on the scene light, w the saturation;
+    // g xyz what the shadows are lifted to (display terms: a night's dark keeps a trace of
+    // the sky's blue instead of crushing to black), w the tone curve (0 the old natural
+    // curve, 1 AgX, 2 Khronos PBR Neutral); h xyz the highlights' tint, w how much of the
+    // light beyond white keeps its hue (0: it bleaches as on film)
+    f: vec4<f32>,
+    g: vec4<f32>,
+    h: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> p: PostParams;
 @group(0) @binding(1) var t_src: texture_2d<f32>;
@@ -32,7 +43,9 @@ struct PostParams {
 @group(0) @binding(3) var t_base: texture_2d<f32>;
 @group(0) @binding(4) var t_adapt: texture_2d<f32>;
 // (the tone mapping's: the screen mask, whose r under 0.5 is MIST_MASK x the share of the
-// light the player's bus's misted glass scatters there - enhanced.wgsl `pane_condensation`)
+// light the player's bus's misted glass scatters there - enhanced.wgsl `pane_condensation`.
+// Its g carries the LED and screen codes below 0.5 and at 1; the free 0.50..0.89 band
+// marks a surface lit by a night map, with the map's brightness, for the separate glow)
 @group(0) @binding(5) var t_mask: texture_2d<f32>;
 
 struct VsOut {
@@ -88,15 +101,33 @@ fn is_screen_mask(m: vec4<f32>) -> bool {
     return m.r >= 0.5 || (m.r > 0.004 && m.b < 0.004 &&
         ((code > 0.2 && code < 0.3) || (code > 0.9 && code < 1.1)));
 }
+// A night map's marker is the mask's g in a band the other readings leave free: 0.50..0.89
+// survives an Rgba8Unorm target (above the puddles' 0.49, below the LEDs' and screens' 1).
+// The offset carries the map's brightness, so a dark map does not bloom. PostUniform.e.y
+// gates the glow: a mirror or an off-screen picture leaves these surfaces' own colour alone.
+const NIGHTMAP_GLOW_MASK_LOW: f32 = 0.5;
+const NIGHTMAP_GLOW_MASK_SPAN: f32 = 0.39;
+const LED_MASK: f32 = 0.9;
+fn is_nightmap_mask(m: vec4<f32>) -> bool {
+    return m.g > NIGHTMAP_GLOW_MASK_LOW && m.g < LED_MASK && !is_screen_mask(m);
+}
+fn nightmap_strength(m: vec4<f32>) -> f32 {
+    if (!is_nightmap_mask(m)) {
+        return 0.0;
+    }
+    return clamp((m.g - NIGHTMAP_GLOW_MASK_LOW) / NIGHTMAP_GLOW_MASK_SPAN, 0.0, 1.0);
+}
 
 fn src_unmasked(uv: vec2<f32>, texel: vec2<f32>, x: f32, y: f32) -> vec4<f32> {
     let at = uv + vec2<f32>(x, y) * texel;
     let m = textureSampleLevel(t_base, s_lin, at, 0.0);
     let c = clean(textureSampleLevel(t_src, s_lin, at, 0.0).rgb);
     let screen = select(0.0, 1.0, is_screen_mask(m));
-    let led = step(0.5, m.g);
+    let led = step(LED_MASK, m.g);
+    let nightmap = nightmap_strength(m);
     let picture = c * (1.0 - screen);
-    let over = min(max(picture - vec3<f32>(GLARE_WHITE), vec3<f32>(0.0)), vec3<f32>(64.0)) + c * (led * p.c.w) * screen;
+    let nightmap_source = c * (nightmap * p.e.y);
+    let over = min(max(picture - vec3<f32>(GLARE_WHITE), vec3<f32>(0.0)), vec3<f32>(64.0)) + c * (led * p.c.w) * screen + nightmap_source;
     return vec4<f32>(over, luma(picture + c * (led * p.c.w) * screen));
 }
 
@@ -291,7 +322,108 @@ fn natural_tone(color: vec3<f32>, contrast: f32) -> vec3<f32> {
 
 // Enhanced+'s grade: the natural curve, the light a shade warmer.
 fn filmic_grade(c: vec3<f32>) -> vec3<f32> {
-    return natural_tone(c * vec3<f32>(1.015, 1.0, 0.985), max(p.d.w, 1.0));
+    return tone_curve(c * vec3<f32>(1.015, 1.0, 0.985), max(p.d.w, 1.0));
+}
+
+// AgX (Troy Sobotka; the polynomial fit of Benjamin Wrensch, 2023): the scene light is taken
+// into a log encoding over 16.5 stops in a slightly desaturated ("inset") space, a sigmoid
+// gives it a film's toe and shoulder, and it is taken back out. Bright saturated light - a
+// low sun's sky, a sodium lamp, a red tail lamp - runs smoothly towards white instead of
+// clipping to a flat neon patch per channel, and the middle tones keep their hue.
+fn agx_sigmoid(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+const AGX_SAT: f32 = 1.22;
+const AGX_POWER: f32 = 1.1;
+const AGX_MID: f32 = -2.4739311883;
+const AGX_LO: f32 = -12.47393;
+const AGX_RANGE: f32 = 16.499999;
+fn agx_tone(c: vec3<f32>, contrast: f32) -> vec3<f32> {
+    let inset = mat3x3<f32>(
+        vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336),
+        vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+    let outset = mat3x3<f32>(
+        vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+    // (the contrast about mid grey, in the log encoding: the same knob as the natural
+    // curve's, a camera's by day and less at night), folded with the 16.5 stops' scaling
+    let scale = contrast / AGX_RANGE;
+    let bias = (AGX_MID * (1.0 - contrast) - AGX_LO) / AGX_RANGE;
+    var v = log2(max(inset * max(c, vec3<f32>(0.0)), vec3<f32>(1e-10)));
+    v = clamp(v * scale + bias, vec3<f32>(0.0), vec3<f32>(1.0));
+    v = agx_sigmoid(v);
+    // (the "punchy" look: AgX's base is a neutral, rather flat film; a camera's picture has
+    // more bite in the middle tones and more colour)
+    let lv = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
+    v = max(vec3<f32>(lv) + (v - vec3<f32>(lv)) * AGX_SAT, vec3<f32>(0.0));
+    v = pow(v, vec3<f32>(AGX_POWER));
+    v = outset * v;
+    return pow(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+}
+
+// Khronos PBR Neutral (2024): exactly linear up to 0.76 - a material's colour shows as it is
+// under a light of white - with a short shoulder above that and a desaturation of only what
+// lies far past white.
+fn pbr_neutral(c0: vec3<f32>, contrast: f32) -> vec3<f32> {
+    let c = 0.18 * pow(max(c0, vec3<f32>(0.0)) / 0.18 + vec3<f32>(1e-7), vec3<f32>(contrast));
+    let start = 0.76;
+    let desat = 0.15;
+    let x = min(c.r, min(c.g, c.b));
+    let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+    var col = c - vec3<f32>(offset);
+    let peak = max(col.r, max(col.g, col.b));
+    if (peak < start) {
+        return col;
+    }
+    let d = 1.0 - start;
+    let np = 1.0 - d * d / (peak + d - start);
+    col = col * (np / peak);
+    let g = 1.0 - 1.0 / (desat * (peak - np) + 1.0);
+    return mix(col, vec3<f32>(np), g);
+}
+
+fn tone_curve(c: vec3<f32>, contrast: f32) -> vec3<f32> {
+    let which = u32(p.g.w + 0.5);
+    if (which == 1u) {
+        // (AgX's toe takes the dark third of a night down further than the eye does: the
+        // shadows keep the natural curve's nearly linear foot, and AgX takes over from the
+        // middle tones up, where its roll-off of bright colour is what it is for)
+        let n = natural_tone(c, contrast);
+        let t = smoothstep(0.03, 0.2, luma(n));
+        // (the dark pixels - most of a night's picture - need no AgX at all)
+        if (t <= 0.0) {
+            return n;
+        }
+        return mix(n, agx_tone(c, contrast), t);
+    }
+    if (which == 2u) {
+        return pbr_neutral(c, contrast);
+    }
+    return natural_tone(c, contrast);
+}
+
+// The scene light graded before the tone curve: the white balance of the moment (a camera
+// and an eye discount part of a sunset's red and a blue hour's blue, not all of it) and the
+// saturation (a grey day and a fog take colour out, a low sun gives some), about each
+// pixel's own luminance so that nothing changes brightness.
+fn grade_scene(c: vec3<f32>) -> vec3<f32> {
+    var x = c * p.f.xyz;
+    let l = luma(x);
+    x = max(vec3<f32>(l) + (x - vec3<f32>(l)) * p.f.w, vec3<f32>(0.0));
+    return x;
+}
+
+// ... and after it, in display terms: the highlights' tint and the shadows' lift (what a
+// night's dark keeps of the sky: a trace of blue rather than a crushed black, which on a
+// screen in a lit room reads as nothing at all).
+fn grade_display(e: vec3<f32>) -> vec3<f32> {
+    let hi = e * mix(vec3<f32>(1.0), p.h.xyz, e * e);
+    let shade = (vec3<f32>(1.0) - hi) * (vec3<f32>(1.0) - hi);
+    return clamp(hi + p.g.xyz * shade * min(p.e.z, 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // What a misted pane shows of what lies behind it: half the light its film scatters is
@@ -301,6 +433,8 @@ fn filmic_grade(c: vec3<f32>) -> vec3<f32> {
 // that share of the picture averaged over the lobe, from the same misted glass only (the
 // frame and the dashboard beside it keep their edges).
 const MIST_MASK: f32 = 0.24;
+// (the taps of the forward lobe's average)
+const MIST_TAPS: i32 = 32;
 fn misted(uv: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     let dims = vec2<f32>(textureDimensions(t_src));
     let px = vec2<i32>(uv * dims);
@@ -311,19 +445,80 @@ fn misted(uv: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     }
     let fog = clamp(m / MIST_MASK, 0.0, 1.0);
     let radius = dims.y * 0.025;
+    // (the spiral of taps turned and stepped out by its own amount at every pixel: the same
+    // spiral at every pixel drew each light behind the glass as a spray of separate copies
+    // of it, and every edge as a stack of ghosts - the misted panes' "pixel" look)
+    let ign = fract(52.9829189 * fract(dot(floor(uv * dims), vec2<f32>(0.06711056, 0.00583715))));
+    let turn = ign * 6.2831853;
     var sum = c;
     var w = 1.0;
-    for (var k = 1; k < 24; k = k + 1) {
-        let a = f32(k) * 2.3999632;
-        let r = sqrt(f32(k) / 23.0) * radius;
-        let q = uv + vec2<f32>(cos(a), sin(a)) * r / dims;
+    for (var k = 0; k < MIST_TAPS; k = k + 1) {
+        let a = f32(k) * 2.3999632 + turn;
+        let rn = sqrt((f32(k) + 0.5) / f32(MIST_TAPS));
+        let q = uv + vec2<f32>(cos(a), sin(a)) * rn * radius / dims;
         let qm = textureLoad(t_mask, clamp(vec2<i32>(q * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1)), 0);
         if (qm.r > 0.004 && !is_screen_mask(qm)) {
-            sum = sum + clean(textureSampleLevel(t_src, s_lin, q, 0.0).rgb);
-            w = w + 1.0;
+            // (the forward lobe falls off smoothly: a flat disc drew a hard rim round every light)
+            let g = exp(-1.0 * rn * rn);
+            sum = sum + clean(textureSampleLevel(t_src, s_lin, q, 0.0).rgb) * g;
+            w = w + g;
         }
     }
     return mix(c, sum / w, 0.5 * fog);
+}
+
+fn display_hash(seed: u32) -> u32 {
+    var bits = seed;
+    bits = (bits ^ (bits >> 16u)) * 0x7feb352du;
+    bits = (bits ^ (bits >> 15u)) * 0x846ca68bu;
+    return bits ^ (bits >> 16u);
+}
+
+// The tone map's grade as a lookup table, drawn each frame by `fs_tone_lut`: everything
+// `graded` does to a pixel's colour (night vision, grade, exposure, curve, display grade)
+// depends on that colour alone, so it is drawn once for a grid of colours spaced in log2
+// and looked up per pixel: LUT_N slices of blue, LUT_COLS to a row.
+@group(1) @binding(0) var t_lut: texture_2d<f32>;
+const LUT_N: f32 = 48.0;
+const LUT_COLS: f32 = 8.0;
+const LUT_ROWS: f32 = 6.0;
+const LUT_LO: f32 = -14.0;
+const LUT_SPAN: f32 = 22.0;
+
+fn exposure_ev() -> f32 {
+    let metered = textureLoad(t_adapt, vec2<i32>(0, 0), 0).r;
+    let gap = p.b.z - metered;
+    return clamp(gap * select(p.c.x, p.e.x, gap > 0.0), -p.a.y, p.a.z) + p.b.w;
+}
+
+fn tone_of(x: vec3<f32>, ev: f32) -> vec3<f32> {
+    var c = x;
+    if (p.c.y > 0.0) {
+        c = night_vision(c, p.c.y, p.c.z);
+    }
+    c = tone_curve(grade_scene(c) * p.e.z * exp2(ev), max(p.d.w, 0.5));
+    return grade_display(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))));
+}
+
+@fragment
+fn fs_tone_lut(in: VsOut) -> @location(0) vec4<f32> {
+    let px = floor(in.clip.xy);
+    let tile = floor(px / LUT_N);
+    let rg = px - tile * LUT_N;
+    let u = vec3<f32>(rg, tile.y * LUT_COLS + tile.x) / (LUT_N - 1.0);
+    return vec4<f32>(tone_of(exp2(LUT_LO + u * LUT_SPAN), exposure_ev()), 1.0);
+}
+
+fn lut_at(rg: vec2<f32>, b: f32) -> vec3<f32> {
+    let tile = vec2<f32>(b - LUT_COLS * floor(b / LUT_COLS), floor(b / LUT_COLS));
+    let uv = (tile * LUT_N + rg + vec2<f32>(0.5)) / (vec2<f32>(LUT_COLS, LUT_ROWS) * LUT_N);
+    return textureSampleLevel(t_lut, s_lin, uv, 0.0).rgb;
+}
+
+fn lut_tone(x: vec3<f32>) -> vec3<f32> {
+    let u = clamp((log2(max(x, vec3<f32>(1e-30))) - LUT_LO) / LUT_SPAN, vec3<f32>(0.0), vec3<f32>(1.0)) * (LUT_N - 1.0);
+    let b0 = floor(u.b);
+    return mix(lut_at(u.rg, b0), lut_at(u.rg, min(b0 + 1.0, LUT_N - 1.0)), u.b - b0);
 }
 
 // The tone-mapped picture, encoded for the display (gamma), dithered.
@@ -331,27 +526,27 @@ fn graded(in: VsOut) -> vec3<f32> {
     let hdr = misted(in.uv, clean(textureSampleLevel(t_src, s_lin, in.uv, 0.0).rgb));
     let glow = clean(textureSampleLevel(t_base, s_lin, in.uv, 0.0).rgb);
     // the eye's scattered light of what is brighter than the screen, added
-    var c = hdr + glow * p.a.x;
-    let metered = textureLoad(t_adapt, vec2<i32>(0, 0), 0).r;
-    let gap = p.b.z - metered;
-    let ev = clamp(gap * select(p.c.x, p.e.x, gap > 0.0), -p.a.y, p.a.z) + p.b.w;
-    c = max(c, vec3<f32>(0.0));
-    if (p.c.y > 0.0) {
-        c = night_vision(c, p.c.y, p.c.z);
-    }
+    var c = max(hdr + glow * p.a.x, vec3<f32>(0.0));
+    var e: vec3<f32>;
     if (p.d.x > 0.5) {
-        c = filmic_grade(c * pow(2.0, ev));
+        if (p.c.y > 0.0) {
+            c = night_vision(c, p.c.y, p.c.z);
+        }
+        c = filmic_grade(grade_scene(c) * p.e.z * exp2(exposure_ev()));
         // the lens: the corners a little darker
         let q = in.uv * 2.0 - vec2<f32>(1.0);
         c = c * (1.0 - p.d.y * pow(clamp(dot(q, q) * 0.5, 0.0, 1.0), 1.6));
+        e = grade_display(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))));
     } else {
-        c = natural_tone(c * pow(2.0, ev), max(p.d.w, 1.0));
+        e = lut_tone(c);
     }
-    var e = to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
     // triangular dither of one code value: no bands in the sky's gradient
-    let px = in.clip.xy;
-    let n1 = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))));
-    let n2 = fract(52.9829189 * fract(dot(px + vec2<f32>(17.0, 31.0), vec2<f32>(0.06711056, 0.00583715))));
+    // Hash integer pixels so the dither has no repeating diagonal lattice.
+    let pixel = vec2<u32>(in.clip.xy);
+    // (one hash, its halves the two uniform draws)
+    let bits = display_hash(pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u);
+    let n1 = f32(bits & 0xffffu) / 65536.0;
+    let n2 = f32(bits >> 16u) / 65536.0;
     e = e + vec3<f32>((n1 + n2 - 1.0) / 255.0);
     return e;
 }
