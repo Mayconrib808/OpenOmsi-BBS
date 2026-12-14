@@ -1,0 +1,51 @@
+name: Verify Bridge P18 runtime and passenger states
+on:
+  push:
+    branches: [verify/openomsi-p18-2234-full]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify byte-identical game and launcher source outside the test fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 35e09aac7d451bfba21d54767f770f25d6ed9c97
+          git show 41d69ab19043656b49d6cad0c34f85f3178503b8:.github/workflows/release.yml | sha256sum | grep -q "^4f6468f521a42858b1de1c8ae4de4da9158a972fae0c89c2e9c9a142654f6e27"
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/verify-2234.yml' ':!crates/omsi-sim/src/people/pax_task.rs'
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          path = 'crates/omsi-sim/src/people/pax_task.rs'
+          before = subprocess.check_output(['git','show','HEAD^:'+path])
+          fixed = Path(path).read_bytes()
+          assert fixed.split(b'fn passengers_signal_before_the_60_metre_boarding_task_transition()')[0] == before.split(b'fn passengers_signal_before_the_60_metre_boarding_task_transition()')[0]
+          assert fixed.split(b'fn cooperative_host_reclaims_only_a_valid_waiting_connection()')[1] == before.split(b'fn cooperative_host_reclaims_only_a_valid_waiting_connection()')[1]
+          assert [line for line in fixed.splitlines() if line.strip().startswith(b'assert')] == [line for line in before.splitlines() if line.strip().startswith(b'assert')]
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bridge-openomsi-03601-checks
+          cache-on-failure: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo test --locked -p omsi-sim -p omsi-net -p omsi-audio -p omsi-lan --lib --no-fail-fast
+      - run: cargo check --locked --tests -p omsi-app -p omsi-lan -p omsi-launcher-core
+      - run: python3 tools/check_accessibility_locales.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-vm-modules --test launcher/tests/*.test.mjs
