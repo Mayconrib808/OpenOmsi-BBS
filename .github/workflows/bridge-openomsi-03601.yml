@@ -1,0 +1,232 @@
+name: Bridge openOMSI 0.3.60.1 candidate
+on:
+  push:
+    branches: [integration/bridge-openomsi-03601]
+    paths:
+      - '.github/workflows/bridge-openomsi-03601.yml'
+      - 'tools/bridge03601/**'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: bridge-openomsi-03601-candidate
+  cancel-in-progress: true
+jobs:
+  merge-and-tests:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    outputs:
+      integrated_sha: ${{ steps.reconcile.outputs.integrated_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce the reviewed Bridge and upstream source tree
+        id: reconcile
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.60.1:refs/tags/v0.3.60.1
+          test "$(git rev-parse v0.3.60.1^{commit})" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
+          parent=4d4ada3423370b9287415e9584d0b596d8d65994
+          git merge-base --is-ancestor "$parent" HEAD
+          git config user.name 'Bridge Integrator'
+          git config user.email 'integrator@localhost.invalid'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/bridge.index"
+          git read-tree 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
+          git update-index --index-info < tools/bridge03601/overlay.txt
+          test "$(git write-tree)" = 0361ac85bebfb7f4c7303e189961ccb03d3300bd
+          cat tools/bridge03601/resolution-*.b64 | base64 -d | gzip -dc | git apply --cached --binary --whitespace=nowarn -
+          tree=$(git write-tree)
+          test "$tree" = cbff3d98a5d781cc9446ca0721c1807a717a285f
+          merged=$(git commit-tree "$tree" -p "$parent" -p 426053f53d7eee6cd670a175e8507aa4b2b0b5a4 -m 'Bridge 2.2.3.4: integrate openOMSI 0.3.60.1 P18, launcher, MAN clearance and Torino S access')
+          echo "integrated_sha=$merged" >> "$GITHUB_OUTPUT"
+          git archive --format=tar.gz -o /tmp/openomsi-source.tar.gz "$merged"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-openomsi-03601-source
+          path: /tmp/openomsi-source.tar.gz
+          if-no-files-found: error
+      - name: Preserve the exact merged source on a candidate branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c credential.helper= push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${{ steps.reconcile.outputs.integrated_sha }}:refs/heads/integration/openomsi-03601-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+  linux-regressions:
+    needs: merge-and-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bridge-openomsi-03601-source
+          path: source-archive
+      - name: Extract exact merged source
+        run: tar -xzf source-archive/openomsi-source.tar.gz
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bridge-openomsi-03601-checks
+          cache-on-failure: true
+      - name: Native Linux prerequisites
+        run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libudev-dev
+      - name: Simulation, protocol, game, server and launcher regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p omsi-sim -p omsi-net -p omsi-audio -p omsi-lan --lib
+          cargo check --locked -p omsi-app -p omsi-lan -p omsi-launcher-core
+          python3 tools/check_accessibility_locales.py
+  launcher-tests:
+    needs: merge-and-tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.merge-and-tests.outputs.integrated_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Launcher UI regressions
+        shell: bash
+        run: node --experimental-vm-modules --test launcher/tests/*.test.mjs
+  windows-native-and-launcher:
+    needs: merge-and-tests
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OPENOMSI_COOP_GAME_ONLY: '1'
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bridge-openomsi-03601-source
+          path: source-archive
+      - name: Extract exact tested merged source
+        shell: bash
+        run: tar -xzf source-archive/openomsi-source.tar.gz
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: 03601-native-p18
+      - name: Compile actual native game including full 0.3.60.1 code and P18 features
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p omsi-app
+          if ($LASTEXITCODE -ne 0) { throw '0.3.60.1/P18 Windows game build failed' }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item target/release/openomsi.exe candidate/openomsi.exe
+          # The upstream Steamworks build links steam_api64.dll at load time.
+          # The executable is tested from candidate/, not target/release/, so
+          # preserve the exact repository-provided Steam redistributable beside
+          # it; never download an unverified third-party DLL or skip the gate.
+          $steamSource = 'assets/steam_redist/steam_api64.dll'
+          if (!(Test-Path $steamSource -PathType Leaf)) {
+            throw "Required official Steam redistributable missing from checked-out source: $steamSource"
+          }
+          Copy-Item $steamSource candidate/steam_api64.dll -ErrorAction Stop
+          $steamSourceHash = (Get-FileHash $steamSource -Algorithm SHA256).Hash
+          $steamCandidateHash = (Get-FileHash candidate/steam_api64.dll -Algorithm SHA256).Hash
+          if ($steamSourceHash -ne $steamCandidateHash) { throw 'Steam DLL candidate hash differs from tracked source' }
+          "steam_api64.dll SHA256: $($steamCandidateHash.ToLowerInvariant())" | Set-Content candidate/steam-runtime-provenance.txt -Encoding utf8
+          # The release game is a Windows GUI-subsystem executable. PowerShell's
+          # direct invocation does not reliably wait for its exit or capture
+          # clap --help; use the updater's actual --self-test contract instead.
+          $game = (Resolve-Path candidate/openomsi.exe).Path
+          # 0xC0000135 means Windows loader could not find a required DLL.
+          # Preserve an auditable dependency report instead of suppressing the gate.
+          $dumpbin = Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/2022' -Filter dumpbin.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if ($dumpbin) {
+            & $dumpbin /dependents $game 2>&1 | Out-File candidate/native-dependencies.txt -Encoding utf8
+          } else {
+            'dumpbin.exe unavailable on this runner' | Set-Content candidate/native-dependencies.txt
+          }
+          'PATH directories:' | Set-Content candidate/native-runtime-paths.txt
+          $env:PATH -split ';' | Add-Content candidate/native-runtime-paths.txt
+          'Nearby native DLLs:' | Add-Content candidate/native-runtime-paths.txt
+          Get-ChildItem target/release -Filter '*.dll' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name | Add-Content candidate/native-runtime-paths.txt
+          # Diagnose missing native imports without bypassing the self-test.
+          $lookupDirs = @((Split-Path $game), (Join-Path $env:WINDIR 'System32')) + ($env:PATH -split ';')
+          $lookupDirs = @($lookupDirs | Where-Object { $_ -and (Test-Path $_ -PathType Container) } | Select-Object -Unique)
+          $imports = @()
+          if ($dumpbin) {
+            $imports = @(& $dumpbin /dependents $game 2>&1 | ForEach-Object {
+              if ($_ -match '^\s*([A-Za-z0-9_.-]+\.dll)\s*$') { $Matches[1] }
+            } | Sort-Object -Unique)
+          }
+          $missing = @()
+          foreach ($dll in $imports) {
+            $resolved = $null
+            foreach ($dir in $lookupDirs) {
+              $candidate = Join-Path $dir $dll
+              if (Test-Path $candidate -PathType Leaf) { $resolved = $candidate; break }
+            }
+            if ($resolved) {
+              "FOUND $dll => $resolved" | Add-Content candidate/native-runtime-paths.txt
+            } else {
+              "NOT FOUND $dll" | Add-Content candidate/native-runtime-paths.txt
+              if ($dll -notmatch '^(api-ms-win-|ext-ms-win-)') { $missing += $dll }
+            }
+          }
+          if ($missing.Count -gt 0) {
+            "Unresolved direct native imports: $($missing -join ', ')" | Set-Content candidate/native-self-test.txt
+            throw "0.3.60.1/P18 missing direct Windows DLL dependencies: $($missing -join ', ')"
+          }
+          $probe = Start-Process -FilePath $game -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow
+          if ($null -eq $probe -or $probe.ExitCode -ne 0) {
+            $hexExit = if ($null -eq $probe) { 'no-process' } else { '0x{0:X8}' -f ([uint32]([int64]$probe.ExitCode -band 0xffffffffL)) }
+            "Native self-test failed: $hexExit. See native-dependencies.txt and native-runtime-paths.txt." | Set-Content candidate/native-self-test.txt
+            throw "0.3.60.1/P18 native self-test failed ($hexExit); runtime DLL dependency diagnostics preserved"
+          }
+          "Native executable --self-test exit code: $($probe.ExitCode)" | Set-Content candidate/native-self-test.txt -Encoding utf8
+      - name: Compile actual updated desktop launcher and CLI (not just core)
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p omsi-launcher-core --bin openomsi-launcher
+          if ($LASTEXITCODE -ne 0) { throw '0.3.60.1 Windows launcher CLI compilation failed' }
+          cargo build --locked --release --manifest-path launcher/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw '0.3.60.1 Windows desktop launcher compilation failed' }
+          $desktop='launcher/src-tauri/target/release/openomsi-launcher-app.exe'
+          if (!(Test-Path $desktop)) { throw 'Expected actual desktop launcher executable missing' }
+          if (!(Test-Path 'target/release/openomsi-launcher.exe')) { throw 'Expected launcher CLI executable missing' }
+          Copy-Item $desktop candidate/openomsi-launcher-app.exe -ErrorAction Stop
+          Copy-Item target/release/openomsi-launcher.exe candidate/openomsi-launcher.exe -ErrorAction Stop
+          Copy-Item source-archive/openomsi-source.tar.gz candidate/openomsi-source.tar.gz
+          @{
+            source_sha256=(Get-FileHash candidate/openomsi-source.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
+            version=$env:OPENOMSI_VERSION
+            source_commit='${{ needs.merge-and-tests.outputs.integrated_sha }}'
+            desktop_sha256=(Get-FileHash $desktop -Algorithm SHA256).Hash.ToLowerInvariant()
+            cli_sha256=(Get-FileHash target/release/openomsi-launcher.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            native_sha256=(Get-FileHash target/release/openomsi.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            validation='compiled-and-startup-tested'
+            upstream_commit='426053f53d7eee6cd670a175e8507aa4b2b0b5a4'
+            run_id=$env:GITHUB_RUN_ID
+            protocol=18
+          } | ConvertTo-Json | Set-Content candidate/BUILD-INFO.json -Encoding utf8
+      - name: Preserve candidate proof and DLL diagnostics; no automatic publication
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-openOMSI-03601-P18-Windows-CANDIDATE
+          path: candidate/
+          retention-days: 60
+          if-no-files-found: warn
