@@ -1,0 +1,172 @@
+{
+  "method": "CPU door and folding-seat animation values driven by wheelchair_probe, 18 cm curb. Separate MAN clearance test with six simulated standing passengers, available or fully reserved seats in the lead cabin. No BCS trip or human playtest.",
+  "source": "35e09aac7d451bfba21d54767f770f25d6ed9c97",
+  "vehicles": [
+    {
+      "bus": "MAN_EN92_main.bus",
+      "bus_sha256": "ec7cf0e5e9e6c53895b43261695ae262f994106c65b54b5a4edc1e5ef3a5f2e5",
+      "door": "door_2",
+      "bay_m": [
+        -0.63,
+        -0.1199,
+        0.5058
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008,
+      "six_standing": {
+        "free_seats": "clear",
+        "occupied_seats": "clear"
+      }
+    },
+    {
+      "bus": "MAN_EN92_main_EUR.bus",
+      "bus_sha256": "4dbddb43ef3c76385e3981d3cca37f7b2c24f4f4bf305d15bf85bcc2b12a1070",
+      "door": "door_2",
+      "bay_m": [
+        -0.63,
+        -0.1199,
+        0.5058
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008,
+      "six_standing": {
+        "free_seats": "clear",
+        "occupied_seats": "clear"
+      }
+    },
+    {
+      "bus": "MAN_GN92_main.bus",
+      "bus_sha256": "cbc6544934f0670eaeb7110be4f7cec9fa7d0e65ec8dd2f187e25daf10f58ca7",
+      "door": "door_2",
+      "bay_m": [
+        -0.63,
+        -0.1199,
+        0.5058
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008,
+      "six_standing": {
+        "free_seats": "clear",
+        "occupied_seats": "clear"
+      }
+    },
+    {
+      "bus": "MAN_GN92_main_EUR.bus",
+      "bus_sha256": "c9adac41af1c25e20c4e472c39fb5c1fbb6ef198bb5fbf167ae025984e90486e",
+      "door": "door_2",
+      "bay_m": [
+        -0.63,
+        -0.1199,
+        0.5058
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008,
+      "six_standing": {
+        "free_seats": "clear",
+        "occupied_seats": "clear"
+      }
+    },
+    {
+      "bus": "_TorinoS_17260s_e6.bus",
+      "bus_sha256": "36137eb618bd3e0b07b9f2f1af2cfc35864c8b44e056b12560842ac2172a9eda",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    },
+    {
+      "bus": "_TorinoS_17260s_e6_ZF-8AP.bus",
+      "bus_sha256": "5db8781527c029e07bc3fac3d10494b207443f97cf4360e8ea0cae6c0f52af20",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    },
+    {
+      "bus": "_TorinoS_OF-1721_e6.bus",
+      "bus_sha256": "452f4d63b6a7709b470f7f38f183d9e4f32e3767888200d6f472d38c4e4f9267",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    },
+    {
+      "bus": "_TorinoS_OF-1726_e6.bus",
+      "bus_sha256": "62db8dad24c9cee43624f8b2df2dfdbff5f7f3c8c80bac73c71afd2c0d7667e1",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    },
+    {
+      "bus": "_ZTorinoS_OF-1721_e6_ZF-8AP.bus",
+      "bus_sha256": "45bb2384a27bb1ca5d470d15431afb3e2b704ea362745b39467c9bbb064cc6e5",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    },
+    {
+      "bus": "_ZTorinoS_OF-1726_e6_ZF-8AP.bus",
+      "bus_sha256": "80f6daad2fbe6350d1ee5b51bbb6fa104cdf284982dd34f2f9d075b768e09bf3",
+      "door": "door_4",
+      "bay_m": [
+        -0.72,
+        -0.62,
+        1.053
+      ],
+      "platform": "added_lift",
+      "boarding": "Riding",
+      "alighting": "Finished",
+      "interlocked_after_stow": false,
+      "max_step_m": 0.008
+    }
+  ]
+}
