@@ -62,6 +62,18 @@ def verify_package(directory):
             raise ValueError("Native runtime checksum mismatch: " + name)
     return info
 
+def stage_steam(source, output):
+    # build.rs guesses the target from OUT_DIR. Newer Cargo layouts can
+    # place intermediates elsewhere. Use the checked upstream x64 runtime.
+    expected = "e6d9bafb9a41e42fba7b21553db49f8719027af3f0deb23ff86cfc44d60e776d"
+    src = source / "assets/steam_redist/steam_api64.dll"
+    if sha(src) != expected:
+        raise ValueError("Wrong Steam runtime in the pinned archive")
+    dest = output / "steam_api64.dll"
+    shutil.copy2(src, dest)
+    if sha(dest) != expected:
+        raise ValueError("Windows server runtime copy mismatch")
+
 def build(source, output):
     if os.name != "nt":
         raise ValueError("Build the dedicated Windows x64 server on Windows")
@@ -83,8 +95,8 @@ def build(source, output):
         subprocess.run(["cargo", *args], cwd=source, env=env, check=True)
     output.mkdir(parents=True, exist_ok=False)
     built = source / "target/release"
-    for name in ("openomsi.exe", "steam_api64.dll"):
-        shutil.copy2(built / name, output / name)
+    shutil.copy2(built / "openomsi.exe", output / "openomsi.exe")
+    stage_steam(source, output)
     # Ship the same app-local Microsoft runtimes as upstream's dedicated package.
     vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
     vs = Path(subprocess.check_output([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"], text=True).strip())
