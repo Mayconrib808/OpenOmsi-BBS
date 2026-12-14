@@ -40,8 +40,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run watch 49224130721 --repo "$GITHUB_REPOSITORY" --exit-status --interval 45
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49224130721" | jq -e '.head_sha == "34677af3dfde2b9d310b1222c65c735db73c40f8" and .path == ".github/workflows/verify-2234.yml" and .conclusion == "success"'
+          gh run watch 49225517778 --repo "$GITHUB_REPOSITORY" --exit-status --interval 45
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49225517778" | jq -e '.head_sha == "ca170abcdfe0b8a7e335f769a63980a4ca9bd68e" and .path == ".github/workflows/verify-2234.yml" and .conclusion == "success"'
   package:
     runs-on: windows-2022
     timeout-minutes: 185
