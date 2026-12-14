@@ -367,7 +367,13 @@ func packageOptionalDocumentation(rel string) bool {
 	return false
 }
 
-// Both cumulative P17 release lines carry build-time executable pins.
+// Only the cumulative P17 releases with embedded executable pins qualify.
 func signedCumulativePrefix(prefix string) bool {
- return prefix == "Bridge-2.2.3.1/" || prefix == "Bridge-2.2.3.2/" || prefix == "Bridge-2.2.3.2-hotfix.1/" || prefix == "Bridge-2.2.3.3/"
+	switch prefix {
+	case "Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
+		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/":
+		return true
+	default:
+		return false
+	}
 }

@@ -992,6 +992,26 @@ func TestActivationIntegrityAllowsCustomHostWithoutSkippingBridgeChecks(t *testi
 // manifest still lists the PREVIOUS Setup.exe hash. Activation must use P17
 // authenticated runtime pins, but an actual modified game/runtime must fail.
 func TestP17ActivationAcceptsStaleSetupManifestButRejectsCorruptedRuntime(t *testing.T) {
+	for _, prefix := range []string{
+		"Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
+		"Bridge-2.2.3.3/", "Bridge-" + bridgeVersion + "/",
+	} {
+		t.Run(prefix, func(t *testing.T) {
+			checkPinnedActivation(t, prefix)
+		})
+	}
+}
+
+func TestP17ActivationRejectsUnknownPrefixes(t *testing.T) {
+	for _, prefix := range []string{"", "Bridge-2.2.3.3-hotfix.1", "Bridge-2.2.3.3-hotfix.1/other/", "Bridge-2.2.3.3-hotfix.10/"} {
+		if signedCumulativePrefix(prefix) {
+			t.Errorf("unexpected cumulative prefix %q", prefix)
+		}
+	}
+}
+
+func checkPinnedActivation(t *testing.T, prefix string) {
+	t.Helper()
 	dir := t.TempDir()
 	originalDistribution, originalPins := bundledCoopDistribution, activationPinnedRuntimeSHA256
 	defer func() { bundledCoopDistribution, activationPinnedRuntimeSHA256 = originalDistribution, originalPins }()
@@ -1007,7 +1027,7 @@ func TestP17ActivationAcceptsStaleSetupManifestButRejectsCorruptedRuntime(t *tes
 		"app/hosts-p17/HostAgent.exe",
 	}
 	bundledCoopDistribution = coopDistribution{
-		FullPaths: true, Prefix: "Bridge-2.2.3.1/", Files: map[string]string{},
+		FullPaths: true, Prefix: prefix, Files: map[string]string{},
 	}
 	hashes := make([]string, 0, len(runtimeFiles))
 	for _, name := range runtimeFiles {
@@ -1033,7 +1053,7 @@ func TestP17ActivationAcceptsStaleSetupManifestButRejectsCorruptedRuntime(t *tes
 	if count, err := verifyPackageForActivation(dir); err != nil || count != 8 {
 		t.Fatalf("signed P17 activation rejected legitimate updated Setup with stale legacy list: count=%d error=%v",count,err)
 	}
-	for _, name := range []string{runtimeFiles[1],runtimeFiles[4],runtimeFiles[7]} {
+	for _, name := range runtimeFiles {
 		path := filepath.Join(dir,filepath.FromSlash(name))
 		good, err := os.ReadFile(path); if err != nil { t.Fatal(err) }
 		if err := os.WriteFile(path,[]byte("CORRUPTED"),0644);err!=nil{t.Fatal(err)}
