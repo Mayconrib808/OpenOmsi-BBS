@@ -136,7 +136,7 @@ func TestCompanyGatewayNativeTransfersPreserveIdentityAndDisableMapSharing(t *te
 }
 
 func TestCompanyGatewayBusTransfersVersionBoundary(t *testing.T) {
-	for version, want := range map[string]bool{"0.3.37": false, "0.3.38": true, "0.3.38-beta.1": true, "0.3.38 (866c60d)": true, "0.3.39": true, "0.4.0": true, "1.0.0": true, "0.2.99": false, "0.1.0 (unknown)": false, "broken": false} {
+	for version, want := range map[string]bool{"0.3.37.9": false, "0.3.38.0": true, "0.3.60.1": true, p18GameVersion: true, "0.3.60.1.2": false, "0.3.37": false, "0.3.38": true, "0.3.38-beta.1": true, "0.3.38 (866c60d)": true, "0.3.39": true, "0.4.0": true, "1.0.0": true, "0.2.99": false, "0.1.0 (unknown)": false, "broken": false} {
 		if got := openOMSIBusTransfers(version); got != want {
 			t.Fatal(version, got, want)
 		}

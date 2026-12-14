@@ -110,7 +110,7 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 	}
 	defer log.Close()
 	t.Setenv("RUST_LOG", "info")
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	ready := make(chan struct{})
 	finished := make(chan error, 1)
 	go func() {
@@ -145,6 +145,7 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 || !status.FreePlayerVehicles || string(status.Vehicles) != "[]" || status.Protocol != protocol || !companyActiveWorld(status.World) {
 		t.Fatal("official server not freely joinable", status, err)
 	}
+	t.Logf("Native map ready, server protocol %d, active world and free buses", protocol)
 	clients := make([]*net.UDPConn, 2)
 	hellos := make([]string, 2)
 	secrets := make([]string, 2)

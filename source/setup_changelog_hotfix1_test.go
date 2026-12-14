@@ -12,17 +12,18 @@ func Test2234ChangelogIncludesOnlyUnseenReleases(t *testing.T) {
 		from  string
 		count int
 	}{
-		{"2.2.3.3", 1},
-		{"2.2.3.3-hotfix.1", 1},
-		{"2.2.3.2-hotfix.1", 2},
-		{"2.2.3.2", 3},
-		{"2.2.3.1-hotfix.2", 4},
-		{"2.2.3-hotfix.2", 5},
-		{"2.2.3-hotfix.1", 6},
-		{"2.2.3", 7},
-		{"2.2.2.4-hotfix.5", 8},
-		{"2.2.2.4-hotfix.4", 9},
-		{"2.2.2.4-hotfix.3", 10},
+		{"2.2.3.4", 1},
+		{"2.2.3.3", 2},
+		{"2.2.3.3-hotfix.1", 2},
+		{"2.2.3.2-hotfix.1", 3},
+		{"2.2.3.2", 4},
+		{"2.2.3.1-hotfix.2", 5},
+		{"2.2.3-hotfix.2", 6},
+		{"2.2.3-hotfix.1", 7},
+		{"2.2.3", 8},
+		{"2.2.2.4-hotfix.5", 9},
+		{"2.2.2.4-hotfix.4", 10},
+		{"2.2.2.4-hotfix.3", 11},
 	}
 	for _, c := range cases {
 		sections := selectLogSections(c.from)

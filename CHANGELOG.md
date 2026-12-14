@@ -1,3 +1,9 @@
+# 2.2.3.4 Hotfix 1
+
+- O HostAgent e o CompanyHost reconhecem o servidor instalado sem abrir o jogo para consultar a versão ou a ajuda a cada viagem.
+- O BCS pode consultar a versão do pacote oficial da Bridge sem abrir o jogo.
+- Corrigida a identificação da 0.3.60.1 para o compartilhamento de ônibus. Jogo, launcher e servidores anteriores preservados.
+
 # 2.2.3.4 — openOMSI 0.3.60.1
 
 - Base 0.3.60.1 com o Launcher para Windows da linha 0.3.60. Os gestos, a reação à lotação e as conexões entre linhas usam os controles oficiais. As opções de acessibilidade da Bridge continuam disponíveis.

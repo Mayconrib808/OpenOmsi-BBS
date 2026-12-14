@@ -1045,6 +1045,26 @@ func select2233LogSections(from string) []logSection {
 
 func selectLogSections(from string) []logSection {
     newest := logSection{
+        label: logT("2.2.3.4 HOTFIX 1", "2.2.3.4 HOTFIX 1", "2.2.3.4 HOTFIX 1"),
+        accent: logAccent(112, 219, 164),
+        entries: []logEntry{
+            {logT("Viagens da empresa","Company trips","Firmenfahrten"),
+             logT("O HostAgent e o CompanyHost reconhecem o servidor da 2.2.3.4 pelos arquivos instalados. A viagem não depende mais de uma resposta em oito segundos ao abrir o mapa.",
+                  "HostAgent and CompanyHost verify the bundled server directly. Starting a map no longer depends on an eight-second command timeout.",
+                  "HostAgent und CompanyHost prüfen den mitgelieferten Server direkt. Der Kartenstart hängt nicht mehr von einer Antwort innerhalb von acht Sekunden ab.")},
+            {logT("Ônibus no multiplayer","Multiplayer buses","Mehrspielerbusse"),
+             logT("O BCS recebe a versão do jogo sem precisar abri-lo para consultar o número. Corrigida a identificação da versão 0.3.60.1 para a transferência de ônibus.",
+                  "The BCS version check no longer starts the bundled game. Fixed bus transfer support for 0.3.60.1.",
+                  "Die BCS-Versionsabfrage startet das mitgelieferte Spiel nicht mehr. Busübertragungen erkennen 0.3.60.1 korrekt.")},
+        },
+    }
+    result := []logSection{newest}
+    if from == changelogSeenVersion || strings.TrimSpace(from) == "2.2.3.4" {return result}
+    return append(result, select2234LogSections(from)...)
+}
+
+func select2234LogSections(from string) []logSection {
+    newest := logSection{
         label: logT("2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.4 • OPENOMSI 0.3.60.1"),
         accent: logAccent(112, 219, 164),
         entries: []logEntry{

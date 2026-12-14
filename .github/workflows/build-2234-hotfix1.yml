@@ -1,0 +1,85 @@
+name: Test and assemble Bridge 2.2.3.4 Hotfix 1
+on:
+  push:
+    branches: [fix/bridge-p18-startup]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bridge-p18-startup-fix
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+  OMSI_NO_UPDATE: '1'
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Confirm the exact published 2.2.3.4 artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $a=gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/16723092295 | ConvertFrom-Json
+          if ($a.expired -or $a.workflow_run.id -ne 49225593837 -or $a.digest -ne 'sha256:01b10fe556b51d99a0b8123e374f930d67ceac7d169563a435924087db60d96f') { throw 'Incorrect baseline' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-FULL-CANDIDATE
+          run-id: 49225593837
+          github-token: ${{ github.token }}
+          path: approved
+      - name: Test Bridge and prepare the local bus transfer fixture
+        run: |
+          python -m pip install cryptography
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python scripts/build_2203.py --tests-only
+      - name: Start a P18 test map, verify clients, hosts and Windows update
+        run: python scripts/build_2234_hotfix1.py --approved approved --output output
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-failure-diagnostics
+          path: |
+            output/one-click-install-setup.log
+            output/native-p18-controls.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE
+          path: |
+            output/Atualizar-Bridge.exe
+            output/build-report.json
+            output/coop-spec.json
+            output/coop-assets/*
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+            output/one-click-install-setup.log
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Record only public release evidence for offline signing
+        shell: pwsh
+        run: |
+          $report = Get-Content output/build-report.json -Raw | ConvertFrom-Json
+          $proof = $report | Select-Object version,sequence,updater_sha256,installer_size,setup_sha256,coop_archive_sha256,native_candidate_run,native_candidate_commit,native_version,native_client_sha256,desktop_launcher_sha256,desktop_launcher_cli_sha256,coop_protocol
+          Write-Output ('BRIDGE_EVIDENCE=' + ($proof | ConvertTo-Json -Compress -Depth 4))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-verified-metadata
+          path: |
+            output/build-report.json
+            output/coop-spec.json
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+          retention-days: 90
+          if-no-files-found: error

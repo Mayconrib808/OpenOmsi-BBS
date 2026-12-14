@@ -106,3 +106,71 @@ func TestOfficialCLIVersionWithStartupLog(t *testing.T) {
 		}
 	}
 }
+
+// CI exercises both the full, original CLI contract and the content-bound
+// route with the exact immutable binary downloaded from the signed channel.
+func TestP18StartupContract(t *testing.T) {
+	path := os.Getenv("BRIDGE_VERIFY_P18")
+	if path == "" {
+		t.Skip("requires the signed Windows P18 package")
+	}
+	if !verifiedP18Executable(path) {
+		t.Fatal("unrecognized P18 package")
+	}
+	help, err := runOpenOMSICLIProbe(path, "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dedicated := range []bool{true, false} {
+		if err := validateOpenOMSIHelp(help, dedicated, !dedicated); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			result, err := checkOpenOMSICompatibility(path, dedicated, !dedicated)
+			if err != nil || result.Version != p18GameVersion || !openOMSIBusTransfers(result.Version) {
+				t.Fatal(result, err)
+			}
+		}
+	}
+	version, err := runOpenOMSICLIProbe(path, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := parseOpenOMSIVersionOutput(version)
+	if err != nil || v != p18GameVersion {
+		t.Fatal(v, err)
+	}
+	if ok, err := openOMSIPluginHostOverride(path); !ok || err != nil {
+		t.Fatal("missing BCS plugin support", err)
+	}
+	t.Log("P18 server and client flags, version and BCS support confirmed")
+}
+
+func TestP18StartupWithoutExecutingGame(t *testing.T) {
+	path := os.Getenv("BRIDGE_CHECK_BYTES")
+	if path == "" {
+		t.Skip("requires signed P18 bytes")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game := filepath.Join(t.TempDir(), "openomsi.exe")
+	// A non-executable copy on Linux makes a stray --help launch fail.
+	if err := os.WriteFile(game, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dedicated := range []bool{true, false, true} {
+		r, e := checkOpenOMSICompatibility(game, dedicated, !dedicated)
+		if e != nil || r.Version != p18GameVersion {
+			t.Fatal(r, e)
+		}
+	}
+	data[len(data)-1] ^= 1
+	if err := os.WriteFile(game, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verifiedP18Executable(game) {
+		t.Fatal("changed bytes recognized at same path")
+	}
+}

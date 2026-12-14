@@ -1,0 +1,177 @@
+"""Verify the complete 2.2.3.4 payload and rebuild only Bridge components."""
+import sys
+from build_2234 import (Path, argparse, json, os, shutil, subprocess, tempfile, zipfile,
+                        build, build_bridge_update, setup_resources, embedded_payload, EXPECTED,
+                        ROOT, SRC, ORIGIN, COOP, NATIVE, sha, file_sha, js, run, write_distribution)
+
+VERSION = '2.2.3.4-hotfix.1'
+SEQUENCE = 2026121401
+BASE_SHA = '96e4d989b433236f7975d674ce2d8ca206a13fb109d7ff4a792bc6a528083a41'
+BASE_COOP = '2bc2c846e47f74ef2aad87ac84f257bbf111211baf5fe67351a8614a16f78034'
+GAME = '1000105ecc60a0156a3c96c05e886930384ee106a177365b885650bb52b0e931'
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--approved', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    approved, out = args.approved.resolve(), args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    assert build.VERSION == VERSION
+    assert subprocess.check_output(['go', 'version'], text=True).split()[2] == 'go1.23.2'
+    old, spec = js(approved / 'build-report.json'), js(approved / 'coop-spec.json')
+    installer = (approved / 'Atualizar-Bridge.exe').read_bytes()
+    assert old['version'] == '2.2.3.4' and old['sequence'] == 2026121301
+    assert sha(installer) == old['updater_sha256'] == BASE_SHA
+    assert spec['sha256'] == old['coop_archive_sha256'] == BASE_COOP
+    payload = embedded_payload(installer)
+    assert set(payload) == set(EXPECTED)
+    assert all(sha(contents) == old['components_sha256'][name] for name, contents in payload.items())
+    archive = out / 'approved-coop.zip'
+    with archive.open('wb') as output:
+        for part in spec['parts']:
+            data = (approved / 'coop-assets' / (part['sha256'] + '.bin')).read_bytes()
+            assert len(data) == part['size'] and sha(data) == part['sha256']
+            output.write(data)
+    assert archive.stat().st_size == spec['size'] and file_sha(archive) == BASE_COOP
+    runtime = out / 'runtime'
+    with zipfile.ZipFile(archive) as bundle:
+        assert set(bundle.namelist()) == {spec['prefix'] + name for name in spec['files']}
+        for name, digest in spec['files'].items():
+            dest = (runtime / name).resolve()
+            assert dest.is_relative_to(runtime) and not Path(name).is_absolute()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(spec['prefix'] + name) as source, dest.open('wb') as target:
+                shutil.copyfileobj(source, target, 1 << 20)
+            assert file_sha(dest) == digest, name
+    archive.unlink()
+    for name, data in payload.items():
+        target = runtime / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+    server = runtime / 'app/server-dinamico-p18/openomsi.exe'
+    assert file_sha(server) == file_sha(runtime / COOP / 'programa/openomsi.exe') == GAME
+    assert old['native_version'] == NATIVE and old['protocol'] == 18
+    env_native = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0', GOTOOLCHAIN='local',
+                      BRIDGE_VERIFY_P18=str(server), OPENOMSI_GATEWAY_TEST_SERVER=str(server),
+                      OPENOMSI_GATEWAY_TEST_PROTOCOL='18', OPENOMSI_GATEWAY_TEST_VERSION=NATIVE,
+                      OPENOMSI_GATEWAY_TEST_PYTHON=sys.executable)
+    sources = [*build.TEST_COMMON, 'process_teststub_test.go', 'company_host_process_windows.go',
+               'openomsi_probe_windows.go', *build.TEST_FILES]
+    run(['go','test','-count=1','-timeout=5m','-v','-run=^Test(P18StartupContract|CompanyGatewayOfficialRuntime)$',
+         *sources], cwd=SRC, env=env_native, timeout=360)
+    # The isolated test copy must never be added to the distribution.
+    for copy in server.parent.glob('OpenOmsi_BBS_Dedicated_*.exe'):
+        assert file_sha(copy) == GAME
+        copy.unlink()
+    host_dir = runtime / 'app/hosts-p18'
+    assert host_dir.is_dir()
+    env_host = dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0',
+                    GOTOOLCHAIN='local', GO111MODULE='off', GOEXPERIMENT='')
+    host_hashes = {}
+    for name in ('HostAgent.exe', 'CompanyHost.exe'):
+        flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
+             '-o', str(host_dir / name), *build.PROGRAMS[name]], cwd=SRC, env=env_host)
+        host_hashes[name] = file_sha(host_dir / name)
+    host_manifest = runtime / 'docs/HOST-PESSOAL-2.2.0.3.json'
+    info = js(host_manifest)
+    info['version'] = VERSION
+    for item in info['files']:
+        item['sha256'] = file_sha(runtime / item['path'])
+    host_manifest.write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
+
+
+    changed = {'app/hosts-p18/HostAgent.exe','app/hosts-p18/CompanyHost.exe','docs/HOST-PESSOAL-2.2.0.3.json'}
+    files = {name:file_sha(runtime / name) for name in spec['files']}
+    assert {k for k,h in files.items() if spec['files'][k] != h} == changed
+    prefix = 'Bridge-' + VERSION + '/'
+    archive = out / 'coop.zip'
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+        for name in sorted(files):
+            bundle.write(runtime / name, prefix + name)
+    assert archive.stat().st_size <= 640 << 20
+    sizes = [(runtime / n).stat().st_size for n in files]
+    assert max(sizes) <= 256 << 20 and sum(sizes) <= 1536 << 20, (max(sizes), sum(sizes))
+    parts, partdir = [], out / 'coop-assets'
+    partdir.mkdir()
+    with archive.open('rb') as source:
+        while data := source.read(16 << 20):
+            digest = sha(data)
+            (partdir / (digest + '.bin')).write_bytes(data)
+            parts.append(dict(sha256=digest, size=len(data)))
+    new_spec = dict(files=files, parts=parts, prefix=prefix, sha256=file_sha(archive), size=archive.stat().st_size)
+    archive.unlink()
+    (out / 'coop-spec.json').write_text(json.dumps(new_spec, indent=2) + '\n')
+    write_distribution(new_spec)
+
+    run(['python', str(ROOT / 'scripts/test_complete_host_ui.py'), str(host_dir), '--protocol', '18', '--large-inventory',
+         '--server', str(runtime / 'app/server-dinamico-p18/openomsi.exe'), '--report', str(out / 'native-p18-controls.json')])
+    assert js(out / 'native-p18-controls.json')['status'] == 'passed'
+    env = dict(os.environ, GOOS='windows', GOARCH='386', GO386='sse2', CGO_ENABLED='0', GO111MODULE='on', GOTOOLCHAIN='local', GOEXPERIMENT='')
+    pinned = ['PeDePeAdapter/openomsi.exe', 'app/OpenOMSI_BCS_Bridge.exe', 'app/compat/Omsi.exe', 'app/compat/omsi-plugin-host32.exe']
+    # Carry the BCS profile fix into both entry points and bind their new digests.
+    adapters = pinned[:2]
+    for name in adapters:
+        flags = '-s -w' + (' -H=windowsgui' if name == 'PeDePeAdapter/openomsi.exe' else '')
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
+             '-o', str(runtime / name), *build.PROGRAMS[name]], cwd=SRC, env=dict(env, GO111MODULE='off'))
+        payload[name] = (runtime / name).read_bytes()
+    with tempfile.TemporaryDirectory(prefix='bbs-2234-') as folder:
+        work = Path(folder)
+        for name in build.PROGRAMS['Setup.exe']:
+            shutil.copy2(SRC / name, work / name)
+        (work / 'go.mod').write_text('module openomsi-bbs/setup\n\ngo 1.23.2\n')
+        resources = setup_resources.prepare(work, SRC / 'resources')
+        flags = '-s -w -H=windowsgui -X=main.bundledPluginHostSHA256=' + sha(payload['app/compat/omsi-plugin-host32.exe'])
+        flags += ' -X=main.activationPinnedRuntimeSHA256=' + ':'.join(sha(payload[n]) for n in pinned)
+        flags += ' -X=main.bridgeUpdateOrigin=' + ORIGIN + ' -X=main.bridgeUpdateSequence=' + str(SEQUENCE)
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags, '-o', str(runtime / 'Setup.exe'), '.'], cwd=work, env=env)
+        setup_resources.verify_executable(runtime / 'Setup.exe', resources)
+    run([str(runtime / 'Setup.exe'), '--verify-activation'], cwd=runtime, timeout=90)
+    stale = runtime / 'docs/SHA256.txt'
+    stale.write_text(old['components_sha256']['Setup.exe'] + '  Setup.exe\n' + ''.join(old['components_sha256'][n] + '  ' + n + '\n' for n in pinned))
+    run([str(runtime / 'Setup.exe'), '--verify-activation'], cwd=runtime, timeout=90)
+    stale.unlink()
+    game_path = runtime / COOP / 'programa/openomsi.exe'
+    with game_path.open('r+b') as stream:
+        stream.seek(64); original = stream.read(1); stream.seek(64); stream.write(bytes([original[0] ^ 1]))
+    assert subprocess.run([str(runtime / 'Setup.exe'), '--verify-activation'], cwd=runtime, timeout=90).returncode != 0
+    with game_path.open('r+b') as stream:
+        stream.seek(64); stream.write(original)
+    for folder in (runtime / COOP / 'programa', runtime / 'app/server-dinamico-p18'):
+        run([str(folder / 'openomsi.exe'), '--self-test'], cwd=folder, timeout=90)
+    run([str(runtime / 'Setup.exe'), '--gui-smoke'], cwd=runtime, env=dict(os.environ, BRIDGE_SETUP_PREVIEWS=str(out / 'setup-previews')), timeout=120)
+    payload['Setup.exe'] = (runtime / 'Setup.exe').read_bytes()
+    embedded = SRC / 'bridge_update_payload.zip'
+    assert not embedded.exists()
+    try:
+        with zipfile.ZipFile(embedded, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+            for name, data in sorted(payload.items()):
+                bundle.writestr(name, data)
+        flags = '-s -w -H=windowsgui -X=main.bridgeUpdateOrigin=' + ORIGIN + ' -X=main.bridgeUpdateSequence=' + str(SEQUENCE)
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags, '-o', str(out / 'Atualizar-Bridge.exe'), *build_bridge_update.UPDATER_SOURCES],
+            cwd=SRC, env=dict(env, GOARCH='amd64', GO111MODULE='off'))
+    finally:
+        embedded.unlink(missing_ok=True)
+    installer = (out / 'Atualizar-Bridge.exe').read_bytes()
+    assert embedded_payload(installer) == payload and len(installer) < 25 << 20
+    assert all(sha(payload[n]) == old['components_sha256'][n] for n in payload if n not in [*adapters, 'Setup.exe'])
+    run(['python', str(ROOT / 'scripts/test_2234_install.py'), str(out), '--baseline', str(approved)], timeout=420)
+
+    report = dict(old)
+    report.update(version=VERSION, sequence=SEQUENCE, previous_installer_sha256=BASE_SHA,
+                  previous_coop_sha256=BASE_COOP, updater_sha256=sha(installer), installer_size=len(installer),
+                  setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
+                  coop_archive_sha256=new_spec['sha256'], p18_host_hashes=host_hashes,
+                  p18_runtime_verified=True, p18_digest_verified=True, p18_bus_transfers_tested=True,
+                  desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False)
+    (out / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
+    print('Verified Windows hotfix', VERSION, report['updater_sha256'], len(parts), 'parts')
+
+
+if __name__ == '__main__':
+    main()

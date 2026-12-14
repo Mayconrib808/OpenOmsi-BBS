@@ -462,6 +462,7 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		return err
 	}
 	transfers := openOMSIBusTransfers(compatibility.Version)
+    fmt.Fprintf(output, "Servidor openOMSI %s verificado. Preparando o mapa.\n", compatibility.Version)
 	profile, err := loadCompanyProfile(ctx, options.Profile, ".", companyHostClient())
 	if err != nil {
 		return err

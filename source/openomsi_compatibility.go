@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -38,11 +39,11 @@ func openOMSIBusTransfers(version string) bool {
 		return false
 	}
 	numbers := strings.Split(strings.FieldsFunc(base[0], func(r rune) bool { return r == '-' || r == '+' })[0], ".")
-	if len(numbers) != 3 {
+	if len(numbers) != 3 && len(numbers) != 4 {
 		return false
 	}
 	var v [3]int
-	for i, number := range numbers {
+	for i, number := range numbers[:3] {
 		var err error
 		v[i], err = strconv.Atoi(number)
 		if err != nil {
@@ -232,6 +233,29 @@ func parseOpenOMSIVersionOutput(output string) (string, error) {
 	return label, nil
 }
 
+// These are the exact client and dedicated server bytes shipped in Bridge
+// 2.2.3.4. CI runs the real CLI and gateway against these bytes. Startup
+// reads the user profile even for --help, which can block for tens of seconds.
+// Rehash on every use: never trust a filename, an mtime, or a cached path.
+const p18GameVersion = "0.3.60.1-coop.18-candidate"
+const p18GameSHA256 = "1000105ecc60a0156a3c96c05e886930384ee106a177365b885650bb52b0e931"
+const p18GameSize = 116734464
+
+func verifiedP18Executable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize {
+		return false
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, p18GameSize+1))
+	return err == nil && n == p18GameSize && fmt.Sprintf("%x", h.Sum(nil)) == p18GameSHA256
+}
+
 func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) (openOMSICompatibility, error) {
 	var result openOMSICompatibility
 	if !filepath.IsAbs(executable) {
@@ -240,6 +264,9 @@ func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) 
 	st, err := os.Stat(executable)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 512<<20 {
 		return result, fmt.Errorf("openOMSI executable is missing, invalid or too large: %s", executable)
+	}
+	if st.Size() == p18GameSize && verifiedP18Executable(executable) {
+		return openOMSICompatibility{Version: p18GameVersion}, nil
 	}
 	help, err := runOpenOMSICLIProbe(executable, "--help")
 	if err != nil {

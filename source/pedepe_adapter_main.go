@@ -69,6 +69,14 @@ func main() {
 		os.Exit(2)
 	}
 
+	// The BCS version query precedes the trip. Only answer an exact,
+	// standalone version request for the release verified by content.
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") && verifiedP18Executable(real) {
+		fmt.Println("openomsi " + p18GameVersion)
+		peDePeAdapterLog(logPath, "verified Coop version: "+p18GameVersion)
+		return
+	}
+
 	weatherArgs, weatherSource, weatherErr := peDePeWeatherArgs(args, cfg.Root, time.Now())
 	if weatherErr != nil {
 		peDePeAdapterLog(logPath, "BCS weather unavailable; retaining incoming/server weather: "+weatherErr.Error())
