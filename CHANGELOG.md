@@ -1,3 +1,15 @@
+# 2.2.3.4 Hotfix 2
+
+## OpenOMSI 0.3.60.1
+
+- Removido o som de moeda dos agradecimentos em português, inclusive quando o arquivo antigo continua na pasta.
+- Corrigida a exibição do elevador auxiliar para o motorista e demais jogadores.
+- O registro do jogo detalha falhas ao carregar veículos do trânsito. A configuração do mapa permanece igual.
+
+## Bridge e Setup
+
+- Atualização conjunta do jogo, servidor e reconhecimento do novo executável pelo HostAgent e CompanyHost. Mantida a correção de inicialização do Hotfix 1.
+
 # 2.2.3.4 Hotfix 1
 
 - O HostAgent e o CompanyHost reconhecem o servidor instalado sem abrir o jogo para consultar a versão ou a ajuda a cada viagem.

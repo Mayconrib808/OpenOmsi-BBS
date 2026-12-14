@@ -1,0 +1,104 @@
+name: Test and assemble Bridge 2.2.3.4 Hotfix 2
+on:
+  push:
+    branches: [build/bridge-2234-hf2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bridge-p18-startup-fix
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+  OMSI_NO_UPDATE: '1'
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Confirm the exact published 2.2.3.4 artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $a=gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/16789474024 | ConvertFrom-Json
+          if ($a.expired -or $a.workflow_run.id -ne 49353997645 -or $a.digest -ne 'sha256:f301fbdf267e254472577d75ea009b6a26ab0d3a2906be8760d18460ff3c5afe') { throw 'Incorrect baseline' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE
+          run-id: 49353997645
+          github-token: ${{ github.token }}
+          path: approved
+      - uses: actions/checkout@v4
+        with:
+          ref: 4c4862528ce6d502c9808c508f6e3c2047eabbd2
+          path: game-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: P18-HF2-Windows
+          run-id: 49379512419
+          github-token: ${{ github.token }}
+          path: native
+      - name: Verify Windows game and archive matching sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $r=gh api repos/$env:GITHUB_REPOSITORY/actions/runs/49379512419 | ConvertFrom-Json
+          if ($r.conclusion -ne 'success' -or $r.head_sha -ne '4c4862528ce6d502c9808c508f6e3c2047eabbd2') { throw 'Native build mismatch' }
+          if ((Get-FileHash native/openomsi.exe).Hash -ne 'c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb') { throw 'Game digest mismatch' }
+          git -C game-source archive --format=tar.gz -o ../native/openomsi-source.tar.gz HEAD
+      - name: Test Bridge and prepare the local bus transfer fixture
+        run: |
+          python -m pip install cryptography
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python scripts/build_2203.py --tests-only
+      - name: Start a P18 test map, verify clients, hosts and Windows update
+        run: python scripts/build_2234_hotfix2.py --approved approved --output output
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Bridge-2.2.3.4-hotfix.2-failure-diagnostics
+          path: |
+            output/one-click-install-setup.log
+            output/native-p18-controls.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.2-FULL-CANDIDATE
+          path: |
+            output/Atualizar-Bridge.exe
+            output/build-report.json
+            output/coop-spec.json
+            output/coop-assets/*
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+            output/one-click-install-setup.log
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Record only public release evidence for offline signing
+        shell: pwsh
+        run: |
+          $report = Get-Content output/build-report.json -Raw | ConvertFrom-Json
+          $proof = $report | Select-Object version,sequence,updater_sha256,installer_size,setup_sha256,coop_archive_sha256,native_candidate_run,native_candidate_commit,native_version,native_client_sha256,desktop_launcher_sha256,desktop_launcher_cli_sha256,coop_protocol
+          Write-Output ('BRIDGE_EVIDENCE=' + ($proof | ConvertTo-Json -Compress -Depth 4))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.2-verified-metadata
+          path: |
+            output/build-report.json
+            output/coop-spec.json
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+          retention-days: 90
+          if-no-files-found: error

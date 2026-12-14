@@ -1044,6 +1044,29 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+    result := []logSection{{
+        label: logT("2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 2"),
+        accent: logAccent(112, 219, 164),
+        entries: []logEntry{
+            {logT("OpenOMSI • Desembarque", "OpenOMSI • Alighting", "OpenOMSI • Ausstieg"),
+             logT("Os agradecimentos em português usam apenas as duas falas. Removido o som de moeda.",
+                  "Brazilian Portuguese farewells now use only the two spoken clips. The coin noise was removed.",
+                  "Die brasilianischen Abschiedsgrüße verwenden nur die beiden Sprachaufnahmen ohne Münzgeräusch.")},
+            {logT("OpenOMSI • Acessibilidade", "OpenOMSI • Accessibility", "OpenOMSI • Barrierefreiheit"),
+             logT("O elevador auxiliar volta a aparecer durante a assistência, inclusive para outros jogadores.",
+                  "The auxiliary wheelchair lift is visible again during assistance, including for other players.",
+                  "Der zusätzliche Rollstuhllift ist bei der Hilfe auch für andere Spieler wieder sichtbar.")},
+            {logT("Bridge • Atualização", "Bridge • Update", "Bridge • Update"),
+             logT("O instalador atualiza o jogo e o servidor juntos. O HostAgent reconhece a nova versão.",
+                  "Setup updates the game and server together. HostAgent recognizes the new build.",
+                  "Das Setup aktualisiert Spiel und Server gemeinsam. HostAgent erkennt die neue Version.")},
+        },
+    }}
+    if from == changelogSeenVersion || strings.TrimSpace(from) == "2.2.3.4-hotfix.1" { return result }
+    return append(result, select2234HF1LogSections(from)...)
+}
+
+func select2234HF1LogSections(from string) []logSection {
     newest := logSection{
         label: logT("2.2.3.4 HOTFIX 1", "2.2.3.4 HOTFIX 1", "2.2.3.4 HOTFIX 1"),
         accent: logAccent(112, 219, 164),

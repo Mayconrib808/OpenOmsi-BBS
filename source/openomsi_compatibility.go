@@ -234,12 +234,12 @@ func parseOpenOMSIVersionOutput(output string) (string, error) {
 }
 
 // These are the exact client and dedicated server bytes shipped in Bridge
-// 2.2.3.4. CI runs the real CLI and gateway against these bytes. Startup
+// 2.2.3.4 Hotfix 2. CI runs the real CLI and gateway against these bytes. Startup
 // reads the user profile even for --help, which can block for tens of seconds.
 // Rehash on every use: never trust a filename, an mtime, or a cached path.
 const p18GameVersion = "0.3.60.1-coop.18-candidate"
-const p18GameSHA256 = "1000105ecc60a0156a3c96c05e886930384ee106a177365b885650bb52b0e931"
-const p18GameSize = 116734464
+const p18GameSHA256 = "c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb"
+const p18GameSize = 116971008
 
 func verifiedP18Executable(path string) bool {
 	f, err := os.Open(path)

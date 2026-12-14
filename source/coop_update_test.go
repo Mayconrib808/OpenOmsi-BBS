@@ -362,6 +362,8 @@ func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
 	}{
 		{"Bridge-2.2.3.4-hotfix.1/", true, 40},
 		{"Bridge-2.2.3.4-hotfix.1/", false, 32},
+		{"Bridge-2.2.3.4-hotfix.2/", true, 40},
+		{"Bridge-2.2.3.4-hotfix.2/", false, 32},
 		{"Bridge-2.2.3.4/", true, 40},
 		{"Bridge-2.2.3.4/", false, 32},
 		{"Bridge-2.2.3.3/", true, 32},
