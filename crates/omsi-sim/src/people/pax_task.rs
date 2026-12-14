@@ -1742,9 +1742,12 @@ mod connection_tests {
         assert!(people.visual_hail_bus(i, &[vehicle.clone()]).is_none());
         vehicle.pos = DVec3::new(0., -45., 0.);
         people.pax_mut(i).unwrap().task = Task::ToBus;
+        people.pax_mut(i).unwrap().bus = Some(vehicle.id);
+        people.pax_mut(i).unwrap().st = 2; // stationary at gather point, as in upstream #4356
         assert!(people.visual_hail_bus(i, &[vehicle.clone()]).is_some(),
             "a passenger recognized inside 60m but still standing must signal");
         people.pax_mut(i).unwrap().task = Task::WalkingToBus;
+        people.pax_mut(i).unwrap().st = 1; // actually walking
         assert!(people.visual_hail_bus(i, &[vehicle]).is_none(),
             "must not signal after actually walking to the door");
         std::fs::remove_dir_all(root).unwrap();
