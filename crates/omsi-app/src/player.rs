@@ -176,6 +176,7 @@ pub(crate) struct Player {
     /// Renders of the coupled parts, parallel to `vehicle.trailers`.
     pub(crate) trailer_renders: Vec<scene::VehicleRender>,
     pub(crate) axes: omsi_sim::KeyboardAxes,
+    pub(crate) brake_intensity: f32,
     /// A game controller's pedals and steering this frame (they win over the keys).
     pub(crate) analog: crate::controllers::Analog,
     /// The interior cameras chosen (OMSI's
@@ -1376,8 +1377,16 @@ impl Player {
             .throttle
             .unwrap_or(self.axes.throttle)
             .max(self.axes.throttle);
-        let brake = a.brake.unwrap_or(self.axes.brake).max(self.axes.brake);
-        let (throttle, brake) = self.cruise_pedals(dt, throttle, brake);
+        let manual_brake = a.brake.unwrap_or(self.axes.brake).max(self.axes.brake);
+        // Cruise cancellation uses the unscaled driver input. Its automatic brake,
+        // company speed limits, wheelchair interlocks and plugin overrides retain
+        // their original authority. Only the driver's service brake is adjusted.
+        let (throttle, brake) = self.cruise_pedals(dt, throttle, manual_brake);
+        let brake = if manual_brake > 0.0 {
+            service_brake_request(brake, self.brake_intensity)
+        } else {
+            brake
+        };
         // (the cruise control's pedals: the automated manual shifts up under it)
         self.auto_clutch_bite(throttle);
         self.tick_auto_shift(dt, throttle, brake);
@@ -1924,6 +1933,37 @@ mod momentary_trigger_tests;
 
 #[cfg(test)]
 mod engine_key_tests;
+
+/// Driver's service brake request (not the parking/door brakes).
+fn service_brake_request(brake: f32, intensity: f32) -> f32 {
+    let intensity = if intensity.is_finite() { intensity.clamp(0.25, 2.0) } else { 1.0 };
+    (brake * intensity).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod brake_intensity_tests {
+    use super::*;
+    #[test]
+    fn manual_brake_intensity_changes_maximum_request_and_preserves_default() {
+        for demand in [0.0, 0.25, 0.5, 1.0] {
+            assert_eq!(service_brake_request(demand, 1.0), demand);
+            assert_eq!(service_brake_request(demand, 0.5), demand * 0.5);
+        }
+        assert_eq!(service_brake_request(0.25, 2.0), 0.5);
+        assert_eq!(service_brake_request(1.0, 2.0), 1.0);
+        assert_eq!(service_brake_request(0.0, 0.25), 0.0);
+        assert_eq!(service_brake_request(0.5, f32::NAN), 0.5);
+    }
+    #[test]
+    fn brake_intensity_settings_roundtrip_and_clamp() {
+        use crate::settings::Settings;
+        assert_eq!(Settings::from_text("").brake_intensity, 1.0);
+        let settings = Settings::from_text("brake_intensity=0.65\n");
+        assert_eq!(Settings::from_text(&settings.to_text()).brake_intensity, 0.65);
+        assert_eq!(Settings::from_text("brake_intensity=20\n").brake_intensity, 2.0);
+        assert_eq!(Settings::from_text("brake_intensity=NaN\n").brake_intensity, 1.0);
+    }
+}
 
 fn analog_steers(analog: f32, keyboard: f32) -> bool {
     analog.abs() > 0.02 || keyboard == 0.0

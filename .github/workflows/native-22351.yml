@@ -43,6 +43,8 @@ jobs:
       - name: Compile actual native game including full 0.3.60.1 code and P18 features
         shell: pwsh
         run: |
+          cargo test --locked --release -p omsi-app --lib brake_intensity
+          if ($LASTEXITCODE -ne 0) { throw 'Brake intensity regression failed' }
           cargo test --locked --release -p omsi-app --lib clock_jump
           if ($LASTEXITCODE -ne 0) { throw 'Clock jump regression failed' }
           cargo test --locked --release -p omsi-app --lib content_report_tests

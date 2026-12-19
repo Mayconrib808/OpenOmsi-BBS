@@ -31,6 +31,11 @@ export function pedalCurve(value, strength = 1) {
   return Math.pow(clamp(value, 0, 1), 1 / (Number.isFinite(g) && g > 0 ? clamp(g, 0.25, 4) : 1));
 }
 
+export function brakeRequest(value, intensity = 1) {
+  const scale = Number(intensity);
+  return clamp(value * (Number.isFinite(scale) ? clamp(scale, 0.25, 2) : 1), 0, 1);
+}
+
 export function previewPedal(value, fn, settings = {}) {
   const axis = ({1: 'throttle', 2: 'brake', 3: 'clutch', 4: 'throttlebrake'})[fn];
   if (!axis) return value;
@@ -38,9 +43,11 @@ export function previewPedal(value, fn, settings = {}) {
   if (fn === 4) {
     const v = value * 2 - 1;
     const magnitude = Math.max(0, Math.abs(v) - dz) / (1 - dz);
-    return Math.sign(v) * pedalCurve(magnitude, settings[v < 0 ? 'pedal_brake' : 'pedal_throttle'] ?? 1);
+    const response = pedalCurve(magnitude, settings[v < 0 ? 'pedal_brake' : 'pedal_throttle'] ?? 1);
+    return v < 0 ? -brakeRequest(response, settings.brake_intensity ?? 1) : Math.sign(v) * response;
   }
   const v = clamp((value - dz) / (1 - dz), 0, 1);
   const ends = v >= 0.96 ? 1 : v <= 0.02 ? 0 : v;
-  return pedalCurve(ends, settings['pedal_' + axis] ?? 1);
+  const response = pedalCurve(ends, settings['pedal_' + axis] ?? 1);
+  return fn === 2 ? brakeRequest(response, settings.brake_intensity ?? 1) : response;
 }

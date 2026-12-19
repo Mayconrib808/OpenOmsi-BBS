@@ -9588,3 +9588,7 @@ _version: 2
   en: "Clutch dead zone"
 "Ignore movement at pedal rest":
   en: "Ignore movement at pedal rest"
+"Braking intensity":
+  en: "Braking intensity"
+"Adjust the service brake for all driving controls (100% is normal)":
+  en: "Adjust the service brake for all driving controls (100% is normal)"

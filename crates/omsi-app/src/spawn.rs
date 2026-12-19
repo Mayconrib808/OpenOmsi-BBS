@@ -787,6 +787,7 @@ fn new_player(
         render,
         trailer_renders,
         axes: Default::default(),
+        brake_intensity: 1.0,
         analog: Default::default(),
         cam_choice: (0, 0),
         bindings,

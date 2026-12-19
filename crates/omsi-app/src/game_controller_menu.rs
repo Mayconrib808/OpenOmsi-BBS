@@ -527,6 +527,7 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Rows {
                             "Pedal response",
                             &|v| format!("x{v:.2}"),
                         ),
+                        crate::game_lists::slider_row(app, "brake_intensity", "Braking intensity", "Adjust the service brake for all driving controls (100% is normal)", &|v| format!("{:.0}%", v * 100.0)),
                         crate::game_lists::slider_row(app, "pedal_c", "Clutch pedal strength", "Pedal response", &|v| format!("x{v:.2}")),
                         crate::game_lists::slider_row(app, "pedal_dz_t", "Throttle dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),
                         crate::game_lists::slider_row(app, "pedal_dz_b", "Brake dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),

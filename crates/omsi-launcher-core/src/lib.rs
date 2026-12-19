@@ -3804,6 +3804,7 @@ pub fn settings_from_text_on(text: Option<&str>, phone: bool) -> Value {
         ("steer_look", json!(false)),
         ("pedal_throttle", json!(1.0)),
         ("pedal_brake", json!(1.0)),
+        ("brake_intensity", json!(1.0)),
         ("pedal_clutch", json!(1.0)),
         ("seat_x", json!(0.0)),
         ("seat_y", json!(0.0)),
@@ -4538,6 +4539,10 @@ pub fn settings_from_text_on(text: Option<&str>, phone: bool) -> Value {
                         .map(|x| x.clamp(0.5, 2.0))
                         .unwrap_or(1.0)
                 )
+            }
+            "brake_intensity" => {
+                v[&k] = json!(val.parse::<f64>().ok().filter(|x| x.is_finite())
+                    .map(|x| x.clamp(0.25, 2.0)).unwrap_or(1.0))
             }
             "pedal_throttle" | "pedal_brake" | "pedal_clutch" => {
                 v[&k] = json!(
@@ -5541,6 +5546,7 @@ pub fn settings_to_text(v: &Value, old: Option<&str>) -> String {
     ));
     text.push_str(&format!("ibis_auto_stop={}\n", b("ibis_auto_stop", false)));
     text.push_str(&format!("pax_bad_driving={}\n", b("pax_bad_driving", true)));
+    text.push_str(&format!("brake_intensity={}\n", f("brake_intensity", 1.0).clamp(0.25, 2.0)));
     text.push_str(&format!("ticket_chance_enabled={}\nticket_chance_percent={}\n",b("ticket_chance_enabled",false),v.get("ticket_chance_percent").and_then(|x|x.as_f64()).filter(|x|x.is_finite()).unwrap_or(-1.0).clamp(-1.0,100.0)));
     text.push_str(&format!("passenger_transfer_percent={}\n",f("passenger_transfer_percent",20.0).clamp(0.0,100.0)));
     text.push_str(&format!("illegal_parking_frequency={}\n",f("illegal_parking_frequency",0.8).clamp(0.0,5.0)));
@@ -5575,19 +5581,6 @@ pub fn settings_to_text(v: &Value, old: Option<&str>) -> String {
     text.push_str(&format!(
         "pax_board_at_standstill={}\n",
         b("pax_board_at_standstill", false)
-    ));
-    text.push_str(&format!(
-        "passenger_connections={}\npassenger_transfer_percent={}\n",
-        b("passenger_connections", false),
-        f("passenger_transfer_percent", 20.0).clamp(0.0, 100.0)
-    ));
-    text.push_str(&format!(
-        "passenger_hailing={}\n",
-        b("passenger_hailing", false)
-    ));
-    text.push_str(&format!(
-        "passenger_full_bus_reaction={}\n",
-        b("passenger_full_bus_reaction", false)
     ));
     text.push_str(&format!(
         "passenger_mass={}\npassenger_weight_kg={}\npassenger_weight_fixed={}\npassenger_weight_spread={}\n",

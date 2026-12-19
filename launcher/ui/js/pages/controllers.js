@@ -517,6 +517,7 @@ function AxesCard({ d, live, change, gamepad, setUp }) {
         ${!gamepad && html`<${SettingRow} row=${DEAD_ZONE} />`}
         <${SettingRow} row=${settingRow('pedal_throttle')} />
         <${PedalZoneRow} axis="throttle" defaultZone=${gamepad && has(1) < 0 ? 0 : settings.ctrl_deadzone} label="Throttle dead zone" />
+        <${SettingRow} row=${settingRow('brake_intensity')} />
         <${SettingRow} row=${settingRow('pedal_brake')} />
         <${PedalZoneRow} axis="brake" defaultZone=${gamepad && has(2) < 0 ? 0 : settings.ctrl_deadzone} label="Brake dead zone" />
         <${SettingRow} row=${settingRow('pedal_clutch')} />

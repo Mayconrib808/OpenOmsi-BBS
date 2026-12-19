@@ -95,6 +95,7 @@ pub(super) fn option_now(app: &App, verb: &str, arg: &str) -> Option<f32> {
         "ctrl_deadzone" => s.ctrl_deadzone,
         "pedal_t" => s.pedal_throttle,
         "pedal_b" => s.pedal_brake,
+        "brake_intensity" => s.brake_intensity,
         "pedal_c" => s.pedal_clutch,
         "pedal_dz_t" | "pedal_dz_b" | "pedal_dz_c" => {
             let f = pedal_zone_func(verb)?;
@@ -310,6 +311,10 @@ pub(super) fn option_set(
         "pedal_t" => {
             app.settings.pedal_throttle = v;
             Some(("pedal_throttle", v.to_string()))
+        }
+        "brake_intensity" => {
+            app.settings.brake_intensity = v.clamp(0.25, 2.0);
+            Some(("brake_intensity", app.settings.brake_intensity.to_string()))
         }
         "pedal_b" => {
             app.settings.pedal_brake = v;

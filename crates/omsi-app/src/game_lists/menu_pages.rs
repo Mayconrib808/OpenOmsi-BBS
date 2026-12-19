@@ -307,6 +307,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         slider_row(app, "wheel_lock", "Full lock at", "How far the wheel turns for the vehicle's full lock", &|v| if v < 45.0 { "OMSI".to_string() } else { format!("{v:.0}°") }),
         slider_row(app, "cab_wheel_rotation", "Cab wheel rotation", "How far the steering wheel in the cab turns, lock to lock; 0 = as the bus's own model (Automatic). Set it to your wheel's rotation so both turn alike.", &|v| if v < 90.0 { omsi_ui::tr("Automatic").into_owned() } else { format!("{v:.0}°") }),
         slider_row(app, "pedal_t", "Throttle pedal strength", "Adjust how strongly pedal input affects the throttle", &|v| format!("x{v:.2}")),
+        slider_row(app, "brake_intensity", "Braking intensity", "Adjust the service brake for all driving controls (100% is normal)", &|v| format!("{:.0}%", v * 100.0)),
         slider_row(app, "pedal_b", "Brake pedal strength", "Adjust how strongly pedal input affects the brake", &|v| format!("x{v:.2}")),
         slider_row(app, "pedal_c", "Clutch pedal strength", "Adjust how strongly pedal input affects the clutch", &|v| format!("x{v:.2}")),
         slider_row(app, "pedal_dz_t", "Throttle dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),

@@ -27,3 +27,11 @@ test('a combined axis keeps independent brake and throttle strength', () => {
   assert.equal(previewPedal(0.25, 4, { pedal_brake: 0.5 }), -0.25);
   assert.equal(previewPedal(0.5, 4, {}), 0);
 });
+
+test('braking intensity is independent of the pedal curve and changes max brake demand', () => {
+  assert.equal(previewPedal(1, 2, { brake_intensity: 0.5 }), 0.5);
+  assert.equal(previewPedal(0.5, 2, { pedal_brake: 0.5, brake_intensity: 0.5 }), 0.125);
+  assert.equal(previewPedal(0.75, 2, { brake_intensity: 2 }), 1);
+  assert.equal(previewPedal(1, 1, { brake_intensity: 0.5 }), 1);
+  assert.equal(previewPedal(0, 4, { brake_intensity: 0.5 }), -0.5);
+});

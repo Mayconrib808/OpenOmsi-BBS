@@ -141,6 +141,7 @@ pub(super) fn player_step(cx: PlayerStepCx, dt: f32) {
         if let Some(ss) = p.sounds.as_mut() {
             ss.set_master(cx.common.settings.vol_own_bus);
         }
+        p.brake_intensity = cx.common.settings.brake_intensity;
         p.tick(
             dt,
             cx.sound.audio.as_ref(),

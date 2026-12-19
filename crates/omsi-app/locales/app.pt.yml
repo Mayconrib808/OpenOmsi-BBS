@@ -4743,3 +4743,5 @@
 "Brake dead zone": "Zona morta do freio"
 "Clutch dead zone": "Zona morta da embreagem"
 "Ignore movement at pedal rest": "Ignore pequenos movimentos com o pedal em repouso"
+"Braking intensity": "Intensidade da frenagem"
+"Adjust the service brake for all driving controls (100% is normal)": "Ajuste o freio de serviço para todos os controles de direção (100% é o normal)"
