@@ -580,3 +580,52 @@ func TestP18MigrationResumesPublishedProfileAndPreservesUnrelatedProfile(t *test
 		t.Fatal("temporary settings left behind")
 	}
 }
+
+func TestStagedLegacyNativeRuntimeUsesVerifiedDiskIdentity(t *testing.T) {
+	for _, protocol := range []int{14, 15, 16} {
+		t.Run(fmt.Sprint(protocol), func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			path := filepath.Join(dir, "server.stage")
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Write([]byte("MZ")); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			const size int64 = 8 << 20
+			if err := f.Truncate(size); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			digest, err := companyFileHash(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol)
+			marker := fmt.Sprintf("app/server-dinamico-p%d/BBS-DYNAMIC-SERVER.json", protocol)
+			payload := memoryUpdatePayload(map[string][]byte{marker: []byte(fmt.Sprintf(`{"protocol":%d,"native_sha256":%q}`, protocol, digest))})
+			payload[server] = updateData{path: path, size: size, sha: digest}
+			if err := activateStagedDynamicHost(dir, payload); err != nil {
+				t.Fatal(err)
+			}
+			f, err = os.OpenFile(path, os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt([]byte{1}, size-1)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := activateStagedDynamicHost(dir, payload); err == nil {
+				t.Fatal("changed staged runtime accepted")
+			}
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -27,6 +28,31 @@ type driverRecord struct {
 	Money   float64
 	Rating  [5]float64 // native: total, content, ticket denominator, numerator, P
 	PerBus  []string
+}
+
+const driverFileLimit int64 = 32 << 20
+
+func readDriverFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > driverFileLimit {
+		return nil, fmt.Errorf("invalid or oversized personnel file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, driverFileLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > driverFileLimit {
+		return nil, fmt.Errorf("oversized personnel file")
+	}
+	return data, nil
 }
 
 func driverText(b []byte) (string, error) {
@@ -281,8 +307,13 @@ func evaluationFreezeRequested(path, shiftID string) bool {
 			return false
 		}
 	}
-	b, err := os.ReadFile(path)
-	return err == nil && strings.TrimSpace(string(b)) == shiftID
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 129))
+	return err == nil && len(b) <= 128 && strings.TrimSpace(string(b)) == shiftID
 }
 
 // BCS has already accepted its evaluation. Keep the actual record it read
@@ -294,7 +325,7 @@ func (s *driverSync) freezeEvaluation() error {
 }
 
 func prepareDriver(nativePath, dir string) (*driverSync, error) {
-	b, err := os.ReadFile(nativePath)
+	b, err := readDriverFile(nativePath)
 	if err != nil {
 		return nil, fmt.Errorf("BCS personnel file %s: %w", nativePath, err)
 	}
@@ -327,7 +358,7 @@ func prepareDriver(nativePath, dir string) (*driverSync, error) {
 }
 
 func loadDriverSync(openPath, nativePath, dir string) (*driverSync, error) {
-	b, err := os.ReadFile(openPath)
+	b, err := readDriverFile(openPath)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +366,7 @@ func loadDriverSync(openPath, nativePath, dir string) (*driverSync, error) {
 	if err != nil {
 		return nil, err
 	}
-	n, err := os.ReadFile(nativePath)
+	n, err := readDriverFile(nativePath)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +392,7 @@ func (s *driverSync) poll() (bool, error) {
 	if s.EvaluationFrozen {
 		return false, nil
 	}
-	b, err := os.ReadFile(s.OpenPath)
+	b, err := readDriverFile(s.OpenPath)
 	if err != nil {
 		return false, err
 	}
@@ -403,7 +434,7 @@ func (s *driverSync) flush() error {
 	var err error
 	status := "SAVED: actual openOMSI data saved; awaiting BCS evaluation."
 	if !s.NativeConflicted {
-		current, e := os.ReadFile(s.NativePath)
+		current, e := readDriverFile(s.NativePath)
 		if e != nil {
 			err = e
 		} else if sha256.Sum256(current) != s.NativeHash {

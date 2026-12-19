@@ -4,7 +4,6 @@ package main
 // full P15 HostAgent executable and opaque preferences: its source is not here.
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -166,46 +165,17 @@ func migrateDynamicHostSettings(data []byte, dir string, standalone bool, availa
 }
 
 // Invoked only after authenticated payload files were written and verified.
-// Both settings files are planned first and rolled back together on any error.
-// P18/P17 metadata is verified directly against staged file digests. Older
-// migration paths still use their original, tested byte-slice API and only
-// need the native executables/markers, not the rest of the Coop archive.
-func activateStagedDynamicHost(dir string, payload map[string]updateData) error {
-	for _, protocol := range []int{18, 17} {
-		if payload[fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol)].length() > 0 {
-			return activateStagedHostSidecar(dir, payload, protocol)
-		}
-	}
-	legacy := make(map[string][]byte)
-	for name, data := range payload {
-		if name == bundledCoopFolder+"/programa/openomsi.exe" ||
-			strings.HasPrefix(name, "app/server-dinamico-p14/") ||
-			strings.HasPrefix(name, "app/server-dinamico-p15/") ||
-			strings.HasPrefix(name, "app/server-dinamico-p16/") ||
-			strings.HasPrefix(name, "app/hosts-p16/") {
-			if !strings.HasSuffix(name, "/openomsi.exe") && !strings.HasSuffix(name, "/BBS-DYNAMIC-SERVER.json") &&
-				!strings.HasSuffix(name, "/HostAgent.exe") && !strings.HasSuffix(name, "/CompanyHost.exe") {
-				continue
-			}
-			b, err := data.read(coopMaxMemberBytes)
-			if err != nil {
-				return err
-			}
-			legacy[name] = b
-		}
-	}
-	return activateUpdatedDynamicHost(dir, legacy)
-}
-
-func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err error) {
+// The staged paths are streamed when validating legacy runtime identities;
+// no protocol needs to materialize an executable or the expanded Coop archive.
+func activateStagedDynamicHost(dir string, payload map[string]updateData) (err error) {
 	if _, ok := payload["app/server-dinamico-p18/openomsi.exe"]; ok {
-		return activateHostSidecar(dir, payload, 18)
+		return activateStagedHostSidecar(dir, payload, 18)
 	}
-	if len(payload["app/server-dinamico-p17/openomsi.exe"]) > 0 {
-		return activateHostSidecar(dir, payload, 17)
+	if payload["app/server-dinamico-p17/openomsi.exe"].length() > 0 {
+		return activateStagedHostSidecar(dir, payload, 17)
 	}
-	if len(payload["app/server-dinamico-p16/openomsi.exe"]) > 0 {
-		return activateP16HostSidecar(dir, payload)
+	if payload["app/server-dinamico-p16/openomsi.exe"].length() > 0 {
+		return activateStagedP16HostSidecar(dir, payload)
 	}
 	var available []int
 	for protocol, relative := range map[int]string{14: managedDynamicServer, 15: managedDynamicP15Server} {
@@ -213,12 +183,13 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 		if !ok {
 			continue
 		}
-		marker := payload[filepath.ToSlash(filepath.Join(filepath.Dir(relative), "BBS-DYNAMIC-SERVER.json"))]
+		marker, markerErr := payload[filepath.ToSlash(filepath.Join(filepath.Dir(relative), "BBS-DYNAMIC-SERVER.json"))].read(1 << 20)
+		digest, digestErr := verifiedLegacyUpdateDigest(server)
 		var metadata struct {
 			NativeSHA256 string `json:"native_sha256"`
 			Protocol     int    `json:"protocol"`
 		}
-		if json.Unmarshal(marker, &metadata) != nil || metadata.NativeSHA256 != fmt.Sprintf("%x", sha256.Sum256(server)) ||
+		if markerErr != nil || digestErr != nil || json.Unmarshal(marker, &metadata) != nil || metadata.NativeSHA256 != digest ||
 			(metadata.Protocol != 0 && metadata.Protocol != protocol) || (protocol == 15 && metadata.Protocol != 15) {
 			return fmt.Errorf("dynamic server P%d capability manifest does not match the installed executable", protocol)
 		}
@@ -232,7 +203,13 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 		before, after []byte
 	}
 	var plan []change
-	coop15 := len(payload[bundledCoopFolder+"/programa/openomsi.exe"]) > 0 && len(payload[managedDynamicP15Server]) > 0
+	client := payload[bundledCoopFolder+"/programa/openomsi.exe"]
+	coop15 := client.length() > 0 && payload[managedDynamicP15Server].length() > 0
+	if coop15 {
+		if _, err := verifiedLegacyUpdateDigest(client); err != nil {
+			return err
+		}
+	}
 	upgradedCompanies := map[string]bool{}
 	for _, base := range []string{managedDataDir(dir), dir} {
 		for _, name := range []string{"HostAgent.local.json", "CompanyHost.local.json"} {
@@ -283,7 +260,7 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 		// Upgrade only the known bundled client path. Keep every other INI
 		// setting, comment and independently selected simulator byte for byte.
 		path := configPath(dir)
-		before, e := os.ReadFile(path)
+		before, e := readHostPreferences(path)
 		if e != nil && !os.IsNotExist(e) {
 			return e
 		}
@@ -376,28 +353,49 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 	return nil
 }
 
+// Retain the in-memory entry points used by existing callers and tests.
+func activateUpdatedDynamicHost(dir string, payload map[string][]byte) error {
+	return activateStagedDynamicHost(dir, memoryUpdatePayload(payload))
+}
+
+func verifiedLegacyUpdateDigest(data updateData) (string, error) {
+	if data.path != "" {
+		valid, err := data.matches(data.path)
+		if err != nil {
+			return "", err
+		}
+		if !valid {
+			return "", fmt.Errorf("staged legacy runtime changed")
+		}
+	}
+	return data.digest(), nil
+}
+
 // Add isolated P16 settings without overwriting a retained P15 host's private
 // preferences. Existing P16 settings are left alone on subsequent updates.
-func activateP16HostSidecar(dir string, payload map[string][]byte) (err error) {
-	var created []string
-	defer func() {
-		if err != nil {
-			for _, path := range created {
-				_ = os.Remove(path)
-			}
-		}
-	}()
+func activateP16HostSidecar(dir string, payload map[string][]byte) error {
+	return activateStagedP16HostSidecar(dir, memoryUpdatePayload(payload))
+}
+
+func activateStagedP16HostSidecar(dir string, payload map[string]updateData) error {
 	const server = "app/server-dinamico-p16/openomsi.exe"
-	if len(payload[server]) == 0 {
+	if payload[server].length() == 0 {
 		return nil
 	}
 	var marker struct {
 		Protocol     int    `json:"protocol"`
 		NativeSHA256 string `json:"native_sha256"`
 	}
-	if json.Unmarshal(payload["app/server-dinamico-p16/BBS-DYNAMIC-SERVER.json"], &marker) != nil || marker.Protocol != 16 || marker.NativeSHA256 != fmt.Sprintf("%x", sha256.Sum256(payload[server])) {
+	raw, markerErr := payload["app/server-dinamico-p16/BBS-DYNAMIC-SERVER.json"].read(1 << 20)
+	digest, digestErr := verifiedLegacyUpdateDigest(payload[server])
+	if markerErr != nil || digestErr != nil || json.Unmarshal(raw, &marker) != nil || marker.Protocol != 16 || marker.NativeSHA256 != digest {
 		return fmt.Errorf("P16 server metadata does not match authenticated runtime")
 	}
+	type clone struct {
+		path string
+		data []byte
+	}
+	var plan []clone
 	for _, name := range []string{"HostAgent", "CompanyHost"} {
 		target := filepath.Join(managedDataDir(dir), name+"-P16.local.json")
 		if _, e := os.Lstat(target); e == nil {
@@ -456,10 +454,17 @@ func activateP16HostSidecar(dir string, payload map[string][]byte) (err error) {
 		if len(data) >= hostPreferencesLimit {
 			return fmt.Errorf("host preferences exceed size limit (32 MiB maximum)")
 		}
-		if e = writeSetupAtomic(target, append(data, '\n')); e != nil {
-			return e
+		plan = append(plan, clone{target, append(data, '\n')})
+	}
+	// Validate both profiles first. A completed clone may remain on an I/O
+	// failure and can be reused; never delete or replace a user's new save.
+	for _, item := range plan {
+		if err := writeNewHostSetting(item.path, item.data); err != nil {
+			if st, statErr := os.Lstat(item.path); statErr == nil && st.Mode().IsRegular() {
+				continue
+			}
+			return err
 		}
-		created = append(created, target)
 	}
 	return nil
 }

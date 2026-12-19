@@ -259,6 +259,9 @@ func testLiveTripMonitorHandoff(t *testing.T, appliedPhase string, signOK, accep
 	if e != nil {
 		t.Fatal(e)
 	}
+	if err := m.enableReceipts(driver); err != nil {
+		t.Fatal(err)
+	}
 	next := liveTestBlock("1002", "454", "03")
 	text := base + "Schicht abschließen: 1001\n" + next
 	_ = os.WriteFile(logPath, []byte(text), 0600)
@@ -284,6 +287,9 @@ func testLiveTripMonitorHandoff(t *testing.T, appliedPhase string, signOK, accep
 	m.poll(now.Add(4*time.Second), driver)
 	if m.command.Phase != "apply" || !driver.EvaluationFrozen {
 		t.Fatal("applied before saved baseline was stable")
+	}
+	if used, err := m.hasReceipt("1002"); !used || err != nil {
+		t.Fatal("apply was not protected by a durable receipt", used, err)
 	}
 	writeStatus(appliedPhase)
 	m.poll(now.Add(5*time.Second), driver)
@@ -463,5 +469,137 @@ func TestLiveTripLogUTF16PartialEvent(t *testing.T) {
 	m.poll(now.Add(3*time.Second), nil)
 	if m.pending == nil || m.pending.ID != "1002" {
 		t.Fatal("UTF-16 next trip not prepared")
+	}
+}
+
+func TestLiveTripReceiptsSurviveRestartAndScopeToDriver(t *testing.T) {
+	m, path := newCursorTestMonitor(t, func(s string) []byte { return []byte(s) })
+	root := filepath.Dir(path)
+	driver := &driverSync{NativePath: filepath.Join(root, "driver.odr"), StatePath: filepath.Join(root, "state.txt")}
+	driver.Last.Ident[0] = "test driver"
+	if err := m.enableReceipts(driver); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := m.claimReceipt("1002"); !claimed || err != nil {
+		t.Fatal(claimed, err)
+	}
+	// The adapter had prepared an apply, but was interrupted before a
+	// confirmed result. The exact same fresh launch must not replay it.
+	m.cursor.close()
+	next, err := newLiveTripMonitor(m.cfg, m.in, root, filepath.Join(root, "adapter.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.cursor.close()
+	if err := next.enableReceipts(driver); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := next.claimReceipt("1002"); claimed || err != nil {
+		t.Fatal("claimed the same transition twice", claimed, err)
+	}
+	appendLiveLog(t, path, []byte("Schicht abschließen: 1001\n"+liveTestBlock("1002", "454", "03")))
+	now := time.Now()
+	next.poll(now, nil)
+	next.poll(now.Add(2*time.Second), nil)
+	if next.pending != nil || next.blocked != "1002" || !next.closed {
+		t.Fatal("ambiguous shift replayed after restart")
+	}
+	appendLiveLog(t, path, []byte(liveTestBlock("1003", "455", "04")))
+	next.poll(now.Add(3*time.Second), nil)
+	next.poll(now.Add(5*time.Second), nil)
+	if next.pending == nil || next.pending.ID != "1003" {
+		t.Fatal("an unrelated new shift was blocked")
+	}
+	other := *driver
+	other.NativePath = filepath.Join(root, "other-driver.odr")
+	if err := m.enableReceipts(&other); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := m.hasReceipt("1002"); used || err != nil {
+		t.Fatal("another driver's receipt leaked across profiles", used, err)
+	}
+}
+
+func TestLiveTripReceiptMaintenancePreservesRecentAndUnrelatedFiles(t *testing.T) {
+	m, path := newCursorTestMonitor(t, func(s string) []byte { return []byte(s) })
+	driver := &driverSync{NativePath: path, StatePath: filepath.Join(filepath.Dir(path), "state.txt")}
+	if err := m.enableReceipts(driver); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"1002", "1003"} {
+		if claimed, err := m.claimReceipt(id); !claimed || err != nil {
+			t.Fatal(claimed, err)
+		}
+	}
+	now := time.Now()
+	old := now.Add(-liveReceiptRetention - time.Hour)
+	if err := os.Chtimes(m.receiptPath("1002"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(m.receiptDir, "other.txt")
+	if err := os.WriteFile(unrelated, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(unrelated, old, old); err != nil {
+		t.Fatal(err)
+	}
+	m.pruneReceipts(now)
+	if used, err := m.hasReceipt("1002"); used || err != nil {
+		t.Fatal("expired receipt was retained", used, err)
+	}
+	if used, err := m.hasReceipt("1003"); !used || err != nil {
+		t.Fatal("recent receipt was removed", used, err)
+	}
+	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
+		t.Fatal("unrelated file was changed", err)
+	}
+}
+
+func TestLiveTripReceiptStorageFailureKeepsInitialTrip(t *testing.T) {
+	m, path := newCursorTestMonitor(t, func(s string) []byte { return []byte(s) })
+	m.receiptsRequired = true
+	appendLiveLog(t, path, []byte("Schicht abschließen: 1001\n"+liveTestBlock("1002", "454", "03")))
+	now := time.Now()
+	m.poll(now, nil)
+	m.poll(now.Add(2*time.Second), nil)
+	if !m.closed || m.pending != nil || m.current.ID != "1001" {
+		t.Fatal("unsafe continuation when receipt storage is unavailable")
+	}
+}
+
+func TestLiveTripStatusRejectsOversizedCompanionResponse(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.json")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(20 << 20); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	m := liveTripMonitor{dataDir: dir}
+	if _, err := m.status(); err == nil {
+		t.Fatal("oversized companion response accepted")
+	}
+}
+
+func TestDriverFileLimitRejectsHugeFileBeforeDecode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "driver.odr")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(driverFileLimit + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := readDriverFile(path); err == nil {
+		t.Fatal("oversized driver file accepted")
+	}
+	if evaluationFreezeRequested(path, "1001") {
+		t.Fatal("oversized flag accepted")
 	}
 }

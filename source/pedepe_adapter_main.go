@@ -196,6 +196,9 @@ func main() {
 			if live != nil {
 				defer live.cursor.close()
 				live.in.Situation = parsePeDePeNativeInvocation(args).Situation
+				if err := live.enableReceipts(driver); err != nil {
+					live.log("Live trip receipts unavailable; automatic continuation protected, initial trip unchanged: " + err.Error())
+				}
 			}
 		}
 		if plan != nil {

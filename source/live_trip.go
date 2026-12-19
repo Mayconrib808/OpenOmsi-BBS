@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,8 @@ type liveTripMonitor struct {
 	cursor                           liveLogCursor
 	selection                        liveLogSelection
 	closeObserved, historyFull       bool
+	receiptsRequired                 bool
+	receiptDir                       string
 }
 
 func findLiveBCSLog(c Config) string {
@@ -466,6 +469,110 @@ func (m *liveTripMonitor) log(s string) {
 	defer f.Close()
 	_, _ = fmt.Fprintf(f, "%s [Next trip] %s\r\n", time.Now().Format(time.RFC3339), s)
 }
+// Receipts survive adapter restarts. They are scoped to the selected BCS
+// log and driver and contain no names, counters or route data. An explicit
+// fresh launch still starts its selected shift; the receipt only suppresses
+// automatic replay of an already completed or possibly applied transition.
+func (m *liveTripMonitor) enableReceipts(driver *driverSync) error {
+	m.receiptsRequired = true
+	if driver == nil || driver.NativePath == "" || driver.StatePath == "" {
+		return fmt.Errorf("no driver scope for live-trip receipts")
+	}
+	normalized := func(path string) string {
+		path = filepath.Clean(path)
+		if absolute, err := filepath.Abs(path); err == nil {
+			path = absolute
+		}
+		if runtime.GOOS == "windows" {
+			path = strings.ToLower(path)
+		}
+		return path
+	}
+	scope := sha256.Sum256([]byte(normalized(m.bcsPath) + "\x00" + normalized(driver.NativePath) + "\x00" + driver.Last.Ident[0]))
+	dir := filepath.Join(filepath.Dir(driver.StatePath), "live-trip-receipts", hex.EncodeToString(scope[:]))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	m.receiptDir = dir
+	m.pruneReceipts(time.Now())
+	return nil
+}
+
+const liveReceiptRetention = 180 * 24 * time.Hour
+
+// Limit maintenance work per launch. Only our own old, regular, empty marker
+// files are removed; recent receipts are never evicted to make room for RAM.
+func (m *liveTripMonitor) pruneReceipts(now time.Time) {
+	f, err := os.Open(m.receiptDir)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for batch := 0; batch < 32; batch++ {
+		entries, err := f.ReadDir(256)
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, "shift-") || !strings.HasSuffix(name, ".used") || len(name) != 6+64+5 {
+				continue
+			}
+			if _, err := hex.DecodeString(name[6:70]); err != nil {
+				continue
+			}
+			info, err := entry.Info()
+			if err == nil && info.Mode().IsRegular() && info.Size() == 0 && now.Sub(info.ModTime()) > liveReceiptRetention {
+				_ = os.Remove(filepath.Join(m.receiptDir, name))
+			}
+		}
+		if err != nil || len(entries) == 0 {
+			return
+		}
+	}
+}
+
+func (m *liveTripMonitor) receiptPath(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(m.receiptDir, "shift-"+hex.EncodeToString(sum[:])+".used")
+}
+
+func (m *liveTripMonitor) hasReceipt(id string) (bool, error) {
+	if !m.receiptsRequired {
+		return false, nil
+	}
+	if m.receiptDir == "" {
+		return false, fmt.Errorf("live-trip receipts unavailable")
+	}
+	_, err := os.Lstat(m.receiptPath(id))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// An empty file is itself the receipt. O_EXCL makes a concurrent claim fail,
+// and a crash after claiming but before applying is conservatively ambiguous.
+// Never issue an automatic apply if its claim could not be saved.
+func (m *liveTripMonitor) claimReceipt(id string) (bool, error) {
+	if !m.receiptsRequired {
+		return true, nil
+	}
+	if m.receiptDir == "" {
+		return false, fmt.Errorf("live-trip receipts unavailable")
+	}
+	f, err := os.OpenFile(m.receiptPath(id), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if os.IsExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = f.Sync()
+	closeErr := f.Close()
+	if err != nil {
+		return false, err
+	}
+	return closeErr == nil, closeErr
+}
+
 func (m *liveTripMonitor) writeCommand(phase string) error {
 	m.command.Phase = phase
 	b, e := json.Marshal(m.command)
@@ -476,7 +583,12 @@ func (m *liveTripMonitor) writeCommand(phase string) error {
 }
 func (m *liveTripMonitor) status() (liveTripStatus, error) {
 	var s liveTripStatus
-	b, e := os.ReadFile(filepath.Join(m.dataDir, "status.json"))
+	f, e := os.Open(filepath.Join(m.dataDir, "status.json"))
+	if e != nil {
+		return s, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, 16385))
 	if e != nil {
 		return s, e
 	}
@@ -559,6 +671,9 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 				m.log("evaluation freeze: " + err.Error())
 			}
 		}
+		if _, err := m.claimReceipt(m.current.ID); err != nil {
+			m.log("completed shift receipt: " + err.Error())
+		}
 		m.log("BCS completed shift " + m.current.ID + "; retaining its evaluation")
 	}
 	if !caughtUp || m.historyFull {
@@ -587,7 +702,7 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 				m.fail("no BCS personnel translator is active")
 				return
 			}
-			open, e := os.ReadFile(driver.OpenPath)
+			open, e := readDriverFile(driver.OpenPath)
 			if e != nil {
 				return
 			}
@@ -600,7 +715,7 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 				m.fail(e.Error())
 				return
 			}
-			native, e := os.ReadFile(driver.NativePath)
+			native, e := readDriverFile(driver.NativePath)
 			if e != nil {
 				return
 			}
@@ -614,6 +729,12 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 				return
 			}
 			m.openBase, m.nativeBase, m.nativeHash = origin, baseline, sha256.Sum256(native)
+			claimed, err := m.claimReceipt(t.ID)
+			if err != nil || !claimed {
+				m.blocked = t.ID
+				m.fail(fmt.Sprintf("next trip already claimed or receipt unavailable: %v", err))
+				return
+			}
 			if e = m.writeCommand("apply"); e != nil {
 				m.fail(e.Error())
 			}
@@ -658,6 +779,12 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 		return
 	}
 	if t != m.candidate {
+		used, err := m.hasReceipt(t.ID)
+		if used || err != nil {
+			m.blocked = t.ID
+			m.log(fmt.Sprintf("not replaying automatic next trip %s (receipt exists or unavailable: %v)", t.ID, err))
+			return
+		}
 		m.candidate = t
 		m.stableAt = now
 		return
