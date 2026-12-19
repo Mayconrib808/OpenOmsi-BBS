@@ -12,8 +12,8 @@ concurrency:
 env:
   PYTHONUTF8: '1'
   OMSI_NO_UPDATE: '1'
-  NATIVE_RUN: '50445990030'
-  NATIVE_COMMIT: '9fb70a1d26b04565a3de23d6963a6e1856391470'
+  NATIVE_RUN: '50457197554'
+  NATIVE_COMMIT: '0f578ee7f4ed198e6655f9513621bbd4fc76bf17'
 jobs:
   bridge-tests:
     runs-on: ubuntu-latest
@@ -28,11 +28,11 @@ jobs:
           cache: false
       - name: Export gofmt patch for revised Go sources
         run: |
-          gofmt -w source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go
+          gofmt -w source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/dynamic_host_update_test.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go
           echo FORMAT_PATCH_BEGIN
-          git diff --binary -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go | gzip -c | base64 -w 76
+          git diff --binary -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/dynamic_host_update_test.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go | gzip -c | base64 -w 76
           echo FORMAT_PATCH_END
-          git restore -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go
+          git restore -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/dynamic_host_update_test.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go source/openomsi_compatibility.go source/openomsi_compatibility_test.go source/company_directory.go source/company_directory_test.go source/company_host.go source/company_host_test.go source/company_host_tunnel.go source/live_trip.go source/live_trip_test.go source/openomsi_probe_windows.go source/openomsi_probe_other.go source/pedepe_adapter_main.go source/setup_gui_windows.go source/setup_changelog_windows.go source/setup_changelog_hotfix1_test.go
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -105,13 +105,13 @@ jobs:
           path: approved
       - uses: actions/checkout@v4
         with:
-          ref: 9fb70a1d26b04565a3de23d6963a6e1856391470
+          ref: 0f578ee7f4ed198e6655f9513621bbd4fc76bf17
           path: game-source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: P18-2235-Windows
-          run-id: 50445990030
+          run-id: 50457197554
           github-token: ${{ github.token }}
           path: native
       - name: Bind native game to exact successful source run

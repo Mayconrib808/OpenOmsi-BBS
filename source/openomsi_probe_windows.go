@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"unsafe"
 )
 
 func prepareOpenOMSIProbe(cmd *exec.Cmd) {
@@ -25,4 +26,25 @@ func openLiveBCSLog(path string) (*os.File, error) {
 		return nil, err
 	}
 	return os.NewFile(uintptr(handle), path), nil
+}
+
+// Move within the same settings directory without REPLACE_EXISTING.
+// MOVEFILE_WRITE_THROUGH ensures the completed clone is published before
+// the updater can proceed, while concurrent user saves remain authoritative.
+func publishNewHostSettingsFile(source, target string) error {
+	from, err := syscall.UTF16PtrFromString(source)
+	if err != nil {
+		return err
+	}
+	to, err := syscall.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	ok, _, callErr := syscall.NewLazyDLL("kernel32.dll").NewProc("MoveFileExW").Call(
+		uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), 8,
+	)
+	if ok == 0 {
+		return callErr
+	}
+	return nil
 }

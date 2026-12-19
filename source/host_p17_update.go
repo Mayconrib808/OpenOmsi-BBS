@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Each protocol has its own settings and company profile. Prior programs and
@@ -13,7 +15,7 @@ import (
 func activateHostSidecar(dir string, payload map[string][]byte, targetProtocol int) error {
 	return activateStagedHostSidecar(dir, memoryUpdatePayload(payload), targetProtocol)
 }
-func activateStagedHostSidecar(dir string, payload map[string]updateData, targetProtocol int) (err error) {
+func activateStagedHostSidecar(dir string, payload map[string]updateData, targetProtocol int) error {
 	version := "0.3.52"
 	suffixes := []string{"-P16.local.json", ".local.json"}
 	previous := []string{"app/server/openomsi.exe", managedDynamicServer, managedDynamicP15Server, "app/server-dinamico-p16/openomsi.exe"}
@@ -47,22 +49,52 @@ func activateStagedHostSidecar(dir string, payload map[string]updateData, target
 		data []byte
 	}
 	var plan []change
+	encode := func(doc map[string]json.RawMessage) ([]byte, error) {
+		data, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if len(data)+1 > hostPreferencesLimit {
+			return nil, fmt.Errorf("host preferences exceed size limit (32 MiB maximum)")
+		}
+		return append(data, '\n'), nil
+	}
 	add := func(path string, doc map[string]json.RawMessage) error {
-		if _, e := os.Lstat(path); !os.IsNotExist(e) {
-			if e != nil {
-				return e
-			}
-			return fmt.Errorf(label+" settings target already exists: %s", filepath.Base(path))
+		data, err := encode(doc)
+		if err != nil {
+			return err
 		}
-		data, e := json.MarshalIndent(doc, "", "  ")
-		if e != nil {
-			return e
-		}
-		if len(data) >= hostPreferencesLimit {
-			return fmt.Errorf("host preferences exceed size limit (32 MiB maximum)")
-		}
-		plan = append(plan, change{path, append(data, '\n')})
+		plan = append(plan, change{path, data})
 		return nil
+	}
+	// A crash between the profile and settings clone must not block the
+	// next attempt. Reuse identical data, or preserve an unrelated profile
+	// and choose a content-bound alternate filename.
+	addProfile := func(path string, doc map[string]json.RawMessage) (string, error) {
+		data, err := encode(doc)
+		if err != nil {
+			return "", err
+		}
+		original := path
+		for attempt := 0; attempt < 2; attempt++ {
+			st, err := os.Lstat(path)
+			if os.IsNotExist(err) {
+				plan = append(plan, change{path, data})
+				return path, nil
+			}
+			if err != nil {
+				return "", err
+			}
+			if st.Mode().IsRegular() {
+				existing, err := readHostPreferences(path)
+				if err == nil && bytes.Equal(existing, data) {
+					return path, nil
+				}
+			}
+			digest := fmt.Sprintf("%x", sha256.Sum256(data))
+			path = strings.TrimSuffix(original, ".json") + "-" + digest[:16] + ".json"
+		}
+		return "", fmt.Errorf("%s profile clone conflicts with an existing file", label)
 	}
 	for _, name := range []string{"HostAgent", "CompanyHost"} {
 		target := filepath.Join(managedDataDir(dir), name+"-"+label+".local.json")
@@ -164,8 +196,8 @@ func activateStagedHostSidecar(dir string, payload map[string]updateData, target
 			if e = upgradeCompany(profile); e != nil {
 				return e
 			}
-			newProfile := filepath.Join(managedDataDir(dir), "CompanyHost-"+label+".profile.json")
-			if e = add(newProfile, profile); e != nil {
+			newProfile, e := addProfile(filepath.Join(managedDataDir(dir), "CompanyHost-"+label+".profile.json"), profile)
+			if e != nil {
 				return e
 			}
 			key, _ := hostJSONField(doc, "profile")
@@ -177,35 +209,46 @@ func activateStagedHostSidecar(dir string, payload map[string]updateData, target
 			return e
 		}
 	}
-	// Plan every clone before writing any file. Roll back only our own new files.
-	var created []string
-	defer func() {
-		if err != nil {
-			for _, path := range created {
-				_ = os.Remove(path)
-			}
-		}
-	}()
+	// Plan every clone before writing any file. Publish complete files
+	// without replacing existing preferences, even if another process saves
+	// between planning and publishing. Completed clones are intentionally
+	// retained on interruption so a retry can resume safely.
 	for _, item := range plan {
-		if e := os.MkdirAll(filepath.Dir(item.path), 0700); e != nil {
-			return e
-		}
-		f, e := os.OpenFile(item.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return e
-		}
-		created = append(created, item.path)
-		_, e = f.Write(item.data)
-		if e == nil {
-			e = f.Sync()
-		}
-		closeError := f.Close()
-		if e != nil {
-			return e
-		}
-		if closeError != nil {
-			return closeError
+		if err := writeNewHostSetting(item.path, item.data); err != nil {
+			st, statErr := os.Lstat(item.path)
+			if statErr == nil && st.Mode().IsRegular() {
+				if strings.HasSuffix(item.path, ".local.json") {
+					continue // A concurrent save wins; never replace user settings.
+				}
+				if existing, readErr := readHostPreferences(item.path); readErr == nil && bytes.Equal(existing, item.data) {
+					continue
+				}
+			}
+			return err
 		}
 	}
 	return nil
+}
+
+func writeNewHostSetting(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".host-setting-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return publishNewHostSettingsFile(f.Name(), path)
 }

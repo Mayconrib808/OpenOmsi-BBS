@@ -498,3 +498,85 @@ func TestP18MigrationKeepsP17ProfileAndPrefersCurrentCompanion(t *testing.T) {
 		t.Fatal("accepted corrupted server")
 	}
 }
+
+func TestP18MigrationResumesPublishedProfileAndPreservesUnrelatedProfile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	private := managedDataDir(dir)
+	if err := os.MkdirAll(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(private, "old-company.json")
+	profile := []byte(`{"protocol":17,"openomsi_version":"0.3.52","company_id":"same-company"}`)
+	oldPath := filepath.Join(private, "CompanyHost-P17.local.json")
+	old, _ := json.Marshal(map[string]any{
+		"server": filepath.Join(dir, "app", "server-dinamico-p17", "openomsi.exe"),
+		"profile": profilePath, "use_custom_server": true,
+	})
+	for path, data := range map[string][]byte{profilePath: profile, oldPath: old} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := []byte("MZ-p18")
+	marker, _ := json.Marshal(map[string]any{"protocol": 18, "native_sha256": fmt.Sprintf("%x", sha256.Sum256(binary))})
+	payload := map[string][]byte{
+		"app/server-dinamico-p18/openomsi.exe": binary,
+		"app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json": marker,
+		"app/hosts-p18/HostAgent.exe": []byte("MZ-agent"),
+		"app/hosts-p18/CompanyHost.exe": []byte("MZ-company"),
+	}
+	runMigration := func() {
+		t.Helper()
+		if err := activateUpdatedDynamicHost(dir, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	remove := func(path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runMigration()
+	settings := filepath.Join(private, "CompanyHost-P18.local.json")
+	newProfilePath := filepath.Join(private, "CompanyHost-P18.profile.json")
+	expectedSettings, expectedProfile := read(settings), read(newProfilePath)
+	remove(settings) // Interrupt migration after the profile was published.
+	runMigration()
+	if !bytes.Equal(read(settings), expectedSettings) || !bytes.Equal(read(newProfilePath), expectedProfile) {
+		t.Fatal("migration did not resume the existing profile")
+	}
+	remove(settings)
+	unrelated := []byte(`{"protocol":18,"company_id":"different-company"}`)
+	if err := os.WriteFile(newProfilePath, unrelated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runMigration()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(read(settings), &doc); err != nil {
+		t.Fatal(err)
+	}
+	alternate := hostJSONString(doc, "profile")
+	if alternate == newProfilePath || !bytes.Equal(read(alternate), expectedProfile) || !bytes.Equal(read(newProfilePath), unrelated) {
+		t.Fatal("migration replaced another company profile")
+	}
+	if !bytes.Equal(read(profilePath), profile) || !bytes.Equal(read(oldPath), old) {
+		t.Fatal("previous protocol settings changed")
+	}
+	if err := writeNewHostSetting(settings, []byte("overwrite")); err == nil {
+		t.Fatal("exclusive publication replaced settings")
+	}
+	got, _ := filepath.Glob(filepath.Join(private, ".host-setting-*.tmp"))
+	if len(got) != 0 {
+		t.Fatal("temporary settings left behind")
+	}
+}

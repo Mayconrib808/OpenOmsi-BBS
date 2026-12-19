@@ -689,3 +689,30 @@ func TestCommittedUpdateIsNeverRevertedDuringRecovery(t *testing.T) {
 		t.Fatal("committed update was reverted")
 	}
 }
+
+func TestCommittedUpdateCleanupFailureDoesNotBlockRecovery(t *testing.T) {
+	dir := t.TempDir()
+	tx, err := beginUpdateTransaction(dir, map[string]updateChange{"Setup.exe": {data: updateData{bytes: []byte("MZ new")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.apply(); err != nil {
+		t.Fatal(err)
+	}
+	finished := filepath.Join(dir, ".bridge-finished-"+strings.TrimPrefix(filepath.Base(tx.root), updateRollbackPrefix))
+	if err := os.Mkdir(finished, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(finished, "locked"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.commit(); err != nil {
+		t.Fatal("durable commit depended on cleanup", err)
+	}
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err != nil {
+		t.Fatal("completed journal blocked recovery", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "Setup.exe")); err != nil || string(b) != "MZ new" {
+		t.Fatal("committed update changed", err)
+	}
+}

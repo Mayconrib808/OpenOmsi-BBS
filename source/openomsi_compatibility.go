@@ -241,10 +241,10 @@ const p18GameVersion = "0.3.60.1-coop.18-candidate"
 const p18GameSHA256 = "c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb"
 const p18GameSize = 116971008
 
-// Exact candidate bytes from native Windows run 50445990030. The package
+// Exact candidate bytes from native Windows run 50457197554. The package
 // builder verifies the same length and digest before testing or assembling.
-const p18CandidateSHA256 = "c33d35dd8e962e4b703e13c29c4c7569ed1e8e5fb606d92175bc46b13dc12cd1"
-const p18CandidateSize = 116946944
+const p18CandidateSHA256 = "5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717"
+const p18CandidateSize = 116971008
 
 func verifiedP18Executable(path string) bool {
 	f, err := os.Open(path)

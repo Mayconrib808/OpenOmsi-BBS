@@ -654,6 +654,7 @@ func logMeasure(dc uintptr, content string, r guiRect, font uintptr) int32 {
 	guiGDI.NewProc("SelectObject").Call(dc, old)
 	return r.Bottom - r.Top
 }
+
 // Keep release history accessible at modest screen sizes instead of shrinking
 // dozens of native buttons until their labels overlap.
 func (s *logWindowState) showPage(window uintptr, page int) {
@@ -675,7 +676,7 @@ func (s *logWindowState) showPage(window uintptr, page int) {
 		guiUser.NewProc("ShowWindow").Call(button, 5)
 	}
 	for _, item := range []struct {
-		window uintptr
+		window  uintptr
 		enabled bool
 	}{{s.previous, page > 0}, {s.next, page < last}} {
 		if item.window == 0 {

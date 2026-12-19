@@ -97,7 +97,7 @@ func migrateDynamicHostSettings(data []byte, dir string, standalone bool, availa
 			return data, false, nil
 		}
 		var err error
-		company, err = os.ReadFile(profile)
+		company, err = readHostPreferences(profile)
 		if err != nil {
 			return data, false, nil
 		}
@@ -143,11 +143,10 @@ func migrateDynamicHostSettings(data []byte, dir string, standalone bool, availa
 	// not replace them. Recognize those exact package paths even after a move.
 	normalized := strings.ReplaceAll(selected, "\\", "/")
 	if strings.HasSuffix(strings.ToLower(normalized), "/"+relative) {
-		old, e := os.ReadFile(selected)
+		digest, e := companyFileHash(selected)
 		if os.IsNotExist(e) {
 			managed = true
 		} else if e == nil {
-			digest := fmt.Sprintf("%x", sha256.Sum256(old))
 			managed = digest == "8d6875bfd4b4143a8ceae149ee790291affb1f37167bb3db9250009be9217240" ||
 				digest == "0625f439103fbce94bbf30785cd7147d7d656cd97a1a5e61c67a722f7a95f841" ||
 				digest == "7496bba46c7d7b844ec3988843a44eae11ebea8be5846ab3eace64fc51f95f57"
@@ -257,12 +256,9 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 			if !st.Mode().IsRegular() {
 				return fmt.Errorf("host settings are not a regular file")
 			}
-			before, e := os.ReadFile(path)
+			before, e := readHostPreferences(path)
 			if e != nil {
 				return e
-			}
-			if len(before) > 4<<20 {
-				return fmt.Errorf("host settings exceed size limit")
 			}
 			after, changed, e := migrateDynamicHostSettings(before, dir, name == "CompanyHost.local.json", available...)
 			if e != nil {
@@ -324,7 +320,7 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 					if duplicate {
 						continue
 					}
-					raw, e := os.ReadFile(path)
+					raw, e := readHostPreferences(path)
 					if os.IsNotExist(e) {
 						continue
 					}
@@ -362,7 +358,7 @@ func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err erro
 		}
 	}()
 	for _, c := range plan {
-		current, e := os.ReadFile(c.path)
+		current, e := readHostPreferences(c.path)
 		if e != nil {
 			return e
 		}

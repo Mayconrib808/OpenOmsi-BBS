@@ -578,7 +578,8 @@ func (tx *updateTransaction) commit() error {
 	tx.committed = true
 	// Rename before recursive cleanup so a crash cannot delete the journal
 	// marker while leaving an apparently pending transaction behind.
-	return finishUpdateTransaction(tx.root)
+	_ = finishUpdateTransaction(tx.root)
+	return nil
 }
 func (tx *updateTransaction) rollback() error {
 	if tx.committed {
@@ -632,7 +633,8 @@ func (tx *updateTransaction) rollback() error {
 	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("rolled back\n")); err != nil {
 		return err
 	}
-	return finishUpdateTransaction(tx.root)
+	_ = finishUpdateTransaction(tx.root)
+	return nil
 }
 
 func finishUpdateTransaction(root string) error {
@@ -681,9 +683,10 @@ func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
 			if string(b) != "ok\n" && string(b) != "rolled back\n" {
 				return fmt.Errorf("invalid rollback completion marker")
 			}
-			if err := finishUpdateTransaction(root); err != nil {
-				return err
-			}
+			// The durable marker is authoritative. Antivirus or another
+			// process holding the backup folder cannot undo a committed
+			// transaction or prevent an unrelated later update.
+			_ = finishUpdateTransaction(root)
 			continue
 		} else if !os.IsNotExist(err) {
 			return err
