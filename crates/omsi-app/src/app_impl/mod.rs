@@ -10,7 +10,7 @@ mod depot;
 mod editor_ops;
 mod hover;
 pub(crate) use clock::{
-    JumpCx, ShiftClockCx, real_time_locked, restart_timetable, shift_clock, time_speed,
+    JumpCx, ShiftClockCx, real_time_locked, restart_timetable, shift_clock, shift_clock_background, time_speed,
     timetable_after_clock_jump,
 };
 pub(crate) use hover::{hud_cursor, hud_size, sight_extent, triple_rig};

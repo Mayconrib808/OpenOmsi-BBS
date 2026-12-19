@@ -258,7 +258,14 @@ fn clearing_the_waiting_keeps_riders_avatars_and_strollers() {
             lines: Vec::new(),
         },
     );
-    assert_eq!(h.clear_waiting(), 2);
+    h.stops.get_mut(&42).unwrap().near = true;
+    h.stops.get_mut(&42).unwrap().want = 5;
+    h.due_at = 100.0;
+    assert_eq!(h.refresh_waiting_for_time(), 2);
+    assert!(!h.stops[&42].near);
+    assert_eq!(h.stops[&42].want, 0);
+    assert!(h.due_dests.is_none());
+    assert_eq!(h.due_at, f64::NEG_INFINITY);
     assert_eq!(
         h.stops[&42].taken,
         vec![false, false],

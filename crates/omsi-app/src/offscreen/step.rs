@@ -205,10 +205,12 @@ impl Offscreen<'_> {
                 }
             }
         }
+        let clock_applied = srv_admin.shift != old_clock_shift;
         if let Some(t) = traffic.as_mut() {
             let (day_time, jump) = follow_server_clock(
                 t.day_time,
                 parse_time(&args.time) + *srv_clock + srv_admin.shift,
+                clock_applied,
             );
             t.day_time = day_time;
             if let (Some(s), Some(jump)) = (schedule.as_mut(), jump) {
@@ -217,14 +219,19 @@ impl Offscreen<'_> {
                     jump / 60.0
                 );
                 s.restart(t, day_time);
+                s.tick_t = 0.0;
                 view_sync::apply_traffic(t, &mut sim_view.traffic, world, renderer, scene);
+            }
+        }
+        if clock_applied {
+            if let Some(h) = humans_off.as_mut() {
+                h.refresh_waiting_for_time();
             }
         }
         if quit::requested().is_some() {
             log::info!("server: stopping");
             return false;
         }
-        let clock_applied = srv_admin.shift != old_clock_shift;
         if startup_settled && (i < super::steps_in(1.0)
             || i.is_multiple_of(super::steps_in(1.0)) || clock_applied) {
             if let Some(l) = lan_off.as_mut() {
@@ -412,7 +419,8 @@ impl Offscreen<'_> {
                 }
                 // at start, pick up trips that left within the last 20 minutes (a few per
                 // frame until they are all out, as the window does)
-                if i.is_multiple_of(super::steps_in(2.0)) || s.pending() > 0 {
+                if i.is_multiple_of(super::steps_in(2.0)) || s.pending() > 0 || s.tick_t <= 0.0 {
+                    s.tick_t = 2.0;
                     // no timetable vehicle is put into the player's bus or a LAN player's
                     steps::set_keep_clear(t, player.as_ref(), remotes_off);
                     steps::schedule_tick(
@@ -965,6 +973,7 @@ impl Offscreen<'_> {
             ref lan_off,
             ref mut player,
             ref mut traffic,
+            ref schedule,
             ref camera,
             ref duty,
             ref renderer,
@@ -982,6 +991,14 @@ impl Offscreen<'_> {
             // (a dedicated server's own passenger density, which its admins may change)
             let density = srv_admin.passenger_density.unwrap_or(settings.pax_density);
             steps::humans_by_hour(h, world, &*run_clock, density, duty.as_ref());
+            if let (Some(s), Some(t)) = (schedule.as_ref(), traffic.as_ref()) {
+                if h.due_dests.is_none() || (t.day_time - h.due_at).abs() >= 60.0 {
+                    h.due_dests = Some(s.due_trips(t.day_time, Some(&t.sim), duty.as_ref()));
+                    h.due_at = t.day_time;
+                } else if let Some(d) = h.due_dests.as_mut() {
+                    d.buses = s.tour_buses(Some(&t.sim), duty.as_ref());
+                }
+            }
             // Headless multiplayer host chooses the same weather-specific
             // CTI skins that connected clients will receive in the snapshot.
             h.climate_temp_c = weather.temp.0;
@@ -1450,9 +1467,9 @@ impl<F: FnMut(&mut crate::traffic::Traffic)> omsi_lan::admin::world::ServerTraff
     }
 }
 
-fn follow_server_clock(day_time: f64, want: f64) -> (f64, Option<f64>) {
+fn follow_server_clock(day_time: f64, want: f64, manual: bool) -> (f64, Option<f64>) {
     let jump = want - day_time;
-    (want, (jump.abs() >= 120.0).then_some(jump))
+    (want, (manual || jump.abs() >= 120.0).then_some(jump))
 }
 
 #[cfg(test)]
@@ -1460,16 +1477,22 @@ mod tests {
     use super::follow_server_clock;
 
     #[test]
+    fn explicit_server_clock_changes_restart_even_for_a_single_second() {
+        assert_eq!(follow_server_clock(54_000.0, 54_001.0, true), (54_001.0, Some(1.0)));
+        assert_eq!(follow_server_clock(54_000.0, 54_060.0, true), (54_060.0, Some(60.0)));
+    }
+
+    #[test]
     fn the_traffic_follows_the_servers_clock_and_a_jump_restarts_the_timetable() {
-        assert_eq!(follow_server_clock(54_000.0, 54_000.5), (54_000.5, None));
-        assert_eq!(follow_server_clock(54_000.0, 54_119.0), (54_119.0, None));
-        let (t, jump) = follow_server_clock(54_000.0, 94_560.0);
+        assert_eq!(follow_server_clock(54_000.0, 54_000.5, false), (54_000.5, None));
+        assert_eq!(follow_server_clock(54_000.0, 54_119.0, false), (54_119.0, None));
+        let (t, jump) = follow_server_clock(54_000.0, 94_560.0, false);
         assert_eq!(
             (t, jump),
             (94_560.0, Some(40_560.0)),
             "15:00 set to 02:16 the next day"
         );
-        let (t, jump) = follow_server_clock(54_000.0 + 3_600.0, 54_000.0 + 7_200.0);
+        let (t, jump) = follow_server_clock(54_000.0 + 3_600.0, 54_000.0 + 7_200.0, false);
         assert_eq!(
             (t, jump),
             (61_200.0, Some(3_600.0)),

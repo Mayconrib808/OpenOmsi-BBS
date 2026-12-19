@@ -46,6 +46,11 @@ impl App {
         shift_clock(ShiftClockCx::of(&mut self.parts()), secs);
     }
 
+    /// Temporary or scripted clock changes retain the previous timetable threshold.
+    pub(crate) fn shift_clock_background(&mut self, secs: f64) {
+        shift_clock_background(ShiftClockCx::of(&mut self.parts()), secs);
+    }
+
     /// Keep calendar changes on the same path as the existing date shortcuts.
     pub(crate) fn choose_calendar_date(&mut self, date: &str) {
         if self.menus.game_menu.is_none()
@@ -174,6 +179,17 @@ crate::app::stage_ctx!(
 
 /// Move the clock by `secs` (the traffic's clock with it), as OMSI's time dialog does.
 pub(crate) fn shift_clock(cx: ShiftClockCx, secs: f64) {
+    shift_clock_inner(cx, secs, true);
+}
+
+pub(crate) fn shift_clock_background(cx: ShiftClockCx, secs: f64) {
+    shift_clock_inner(cx, secs, false);
+}
+
+fn shift_clock_inner(cx: ShiftClockCx, secs: f64, manual: bool) {
+    if !secs.is_finite() || secs == 0.0 {
+        return;
+    }
     if real_time_locked(cx.common.settings, cx.net) {
         *cx.ui.service_msg = Some((
             "The time cannot be changed while the real-time sync is on".into(),
@@ -221,18 +237,31 @@ pub(crate) fn shift_clock(cx: ShiftClockCx, secs: f64) {
     *cx.clock.clock_jump += secs;
     // (held Page Up/Down: once they are let go)
     if cx.input.clock_hold == 0.0 {
-        timetable_after_clock_jump(
+        finish_clock_jump(
             crate::app::narrow!(cx => JumpCx { reads: [world], writes: [clock, traffic, gfx] }),
+            manual,
         );
     }
 }
 
-/// After the clock was set by more than two minutes: the timetable's buses put out again
-/// for the new time (`Schedule::restart`).
+/// A held clock shortcut commits its accumulated change only once, on release.
 pub(crate) fn timetable_after_clock_jump(cx: JumpCx) {
+    finish_clock_jump(cx, true);
+}
+
+fn clock_jump_needs_restart(jump: f64, manual: bool) -> bool {
+    jump.is_finite() && jump != 0.0 && (manual || jump.abs() >= 120.0)
+}
+
+fn finish_clock_jump(cx: JumpCx, manual: bool) {
     let jump = std::mem::take(&mut *cx.clock.clock_jump);
-    if jump.abs() < 120.0 {
+    if !clock_jump_needs_restart(jump, manual) {
         return;
+    }
+    // Only a committed change to the simulation clock resets stop demand. A temporary
+    // photo clock and ordinary time updates must not repeatedly clear waiting people.
+    if manual {
+        *cx.clock.refresh_waiting_after_clock = true;
     }
     restart_timetable(
         cx.traffic.schedule.as_mut(),
@@ -259,6 +288,7 @@ pub(crate) fn restart_timetable(
     };
     let day_time = t.day_time;
     s.restart(t, day_time);
+    s.tick_t = 0.0;
     crate::view_sync::apply_traffic(t, view, w, r, scene);
     true
 }
@@ -289,6 +319,32 @@ fn calendar_date_shift(clock: &omsi_sim::SimClock, date: &str) -> Option<f64> {
 #[cfg(test)]
 mod calendar_tests {
     use super::*;
+
+    #[test]
+    fn clock_jump_manual_changes_refresh_even_one_second() {
+        for delta in [0.001, 1.0, 60.0, 120.0, 3600.0, -1.0, -3600.0] {
+            assert!(clock_jump_needs_restart(delta, true), "{delta}");
+        }
+        for delta in [0.0, f64::NAN, f64::INFINITY] {
+            assert!(!clock_jump_needs_restart(delta, true));
+        }
+        assert!(!clock_jump_needs_restart(1.0, false));
+        assert!(clock_jump_needs_restart(120.0, false));
+    }
+
+    #[test]
+    fn clock_jump_sets_refresh_only_for_committed_manual_change() {
+        use clap::Parser;
+        let settings = crate::settings::Settings { time_sync: false, ..Default::default() };
+        let mut app = crate::assemble_app(crate::Args::parse_from(["openomsi"]), settings);
+        app.shift_clock_background(1.0);
+        assert!(!app.session.refresh_waiting_after_clock);
+        app.shift_clock(1.0);
+        assert!(app.session.refresh_waiting_after_clock);
+        app.session.refresh_waiting_after_clock = false;
+        app.shift_clock(0.0);
+        assert!(!app.session.refresh_waiting_after_clock);
+    }
 
     #[test]
     fn calendar_date_jumps_preserve_time_across_leap_days_and_years() {

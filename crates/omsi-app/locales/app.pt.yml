@@ -4737,3 +4737,9 @@
 "Validating graphics pipelines": "Gráficos"
 
 "Missing font replacement": "Substituir fontes ausentes"
+"Clutch pedal strength": "Força do pedal da embreagem"
+"Adjust how strongly pedal input affects the clutch": "Ajuste a resposta do pedal da embreagem"
+"Throttle dead zone": "Zona morta do acelerador"
+"Brake dead zone": "Zona morta do freio"
+"Clutch dead zone": "Zona morta da embreagem"
+"Ignore movement at pedal rest": "Ignore pequenos movimentos com o pedal em repouso"

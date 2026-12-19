@@ -9576,4 +9576,15 @@ _version: 2
 
 "Missing font replacement":
   en: "Missing font replacement"
-
+"Clutch pedal strength":
+  en: "Clutch pedal strength"
+"Adjust how strongly pedal input affects the clutch":
+  en: "Adjust how strongly pedal input affects the clutch"
+"Throttle dead zone":
+  en: "Throttle dead zone"
+"Brake dead zone":
+  en: "Brake dead zone"
+"Clutch dead zone":
+  en: "Clutch dead zone"
+"Ignore movement at pedal rest":
+  en: "Ignore movement at pedal rest"

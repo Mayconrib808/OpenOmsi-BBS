@@ -37,6 +37,7 @@ pub(crate) struct ClockPart<'p> {
     pub(crate) paused: &'p mut bool,
     pub(crate) world_day: &'p mut Option<(i32, Option<String>)>,
     pub(crate) clock_jump: &'p mut f64,
+    pub(crate) refresh_waiting_after_clock: &'p mut bool,
     pub(crate) pending_time: &'p mut Option<f64>,
     pub(crate) autosave_t: &'p mut f64,
     /// The fixed step's accumulator, when it is on (`ticked`).
@@ -222,6 +223,7 @@ impl App {
             envir,
             weather,
             clock_jump,
+            refresh_waiting_after_clock,
             seat_bus,
             on_foot,
             safe_pose,
@@ -259,6 +261,7 @@ impl App {
                 paused,
                 world_day,
                 clock_jump,
+                refresh_waiting_after_clock,
                 pending_time,
                 autosave_t,
                 fixed_tick,

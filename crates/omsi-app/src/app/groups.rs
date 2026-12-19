@@ -628,6 +628,8 @@ pub(crate) struct SessionState {
     /// How far the clock was set since the timetable was last put out again (s; see
     /// `shift_clock`).
     pub(crate) clock_jump: f64,
+    /// A committed manual clock change needs new passengers at the new time.
+    pub(crate) refresh_waiting_after_clock: bool,
     /// The bus whose seat (`settings::bus_seats`) `settings.seat` holds now.
     pub(crate) seat_bus: String,
     /// The player out of the seat, walking about (`on_foot`).

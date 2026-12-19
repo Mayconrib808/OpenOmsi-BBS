@@ -166,7 +166,8 @@ pub(super) fn steps_of(verb: &str) -> Option<Vec<f32>> {
         | "head_tracking_x_sens"
         | "head_tracking_y_sens"
         | "head_tracking_z_sens" => (0..=100).map(|v| v as f32).collect(),
-        "pedal_t" | "pedal_b" => PEDAL.to_vec(),
+        "pedal_t" | "pedal_b" | "pedal_c" => (5..=80).map(|v| v as f32 / 20.0).collect(),
+        "pedal_dz_t" | "pedal_dz_b" | "pedal_dz_c" => (0..=30).map(|v| v as f32 / 100.0).collect(),
         "ctrl_deadzone" => (0..=30).map(|v| v as f32 * 0.01).collect(),
         "mouse_sens" => (10..=300).map(|v| v as f32 / 100.0).collect(),
         "key_pedal_speed" => (5..=40).map(|v| v as f32 * 0.05).collect(),

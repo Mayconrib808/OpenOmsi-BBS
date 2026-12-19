@@ -40,6 +40,16 @@ pub(super) fn tag_preset_name(value: f32) -> &'static str {
     }
 }
 
+fn pedal_zone_func(verb: &str) -> Option<crate::controllers::Func> {
+    use crate::controllers::Func;
+    Some(match verb {
+        "pedal_dz_t" => Func::Throttle,
+        "pedal_dz_b" => Func::Brake,
+        "pedal_dz_c" => Func::Clutch,
+        _ => return None,
+    })
+}
+
 /// The value of the slider setting `verb` (`arg`: the seat's axis).
 pub(super) fn option_now(app: &App, verb: &str, arg: &str) -> Option<f32> {
     if let Some(field) = verb.strip_prefix("vr_nav_") {
@@ -85,6 +95,11 @@ pub(super) fn option_now(app: &App, verb: &str, arg: &str) -> Option<f32> {
         "ctrl_deadzone" => s.ctrl_deadzone,
         "pedal_t" => s.pedal_throttle,
         "pedal_b" => s.pedal_brake,
+        "pedal_c" => s.pedal_clutch,
+        "pedal_dz_t" | "pedal_dz_b" | "pedal_dz_c" => {
+            let f = pedal_zone_func(verb)?;
+            crate::controllers::Zones::parse(&s.ctrl_deadzone_axes).of(f, s.ctrl_deadzone)
+        },
         "mouse_sens" => s.mouse_sens,
         "key_pedal_speed" => s.key_pedal_speed,
         "mouse_pedal_strength" => s.mouse_pedal_strength,
@@ -299,6 +314,17 @@ pub(super) fn option_set(
         "pedal_b" => {
             app.settings.pedal_brake = v;
             Some(("pedal_brake", v.to_string()))
+        }
+        "pedal_c" => {
+            app.settings.pedal_clutch = v;
+            Some(("pedal_clutch", v.to_string()))
+        }
+        "pedal_dz_t" | "pedal_dz_b" | "pedal_dz_c" => {
+            let f = pedal_zone_func(verb)?;
+            app.settings.ctrl_deadzone_axes = crate::controllers::Zones::with_pedal(
+                &app.settings.ctrl_deadzone_axes, f, v,
+            );
+            Some(("ctrl_deadzone_axes", app.settings.ctrl_deadzone_axes.clone()))
         }
         "look_sens" => {
             app.settings.look_sens = (v * 100.0).round() / 100.0;

@@ -518,15 +518,19 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Rows {
                             "pedal_t",
                             "Throttle pedal strength",
                             "Pedal response",
-                            &|v| format!("x{v}"),
+                            &|v| format!("x{v:.2}"),
                         ),
                         crate::game_lists::slider_row(
                             app,
                             "pedal_b",
                             "Brake pedal strength",
                             "Pedal response",
-                            &|v| format!("x{v}"),
+                            &|v| format!("x{v:.2}"),
                         ),
+                        crate::game_lists::slider_row(app, "pedal_c", "Clutch pedal strength", "Pedal response", &|v| format!("x{v:.2}")),
+                        crate::game_lists::slider_row(app, "pedal_dz_t", "Throttle dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),
+                        crate::game_lists::slider_row(app, "pedal_dz_b", "Brake dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),
+                        crate::game_lists::slider_row(app, "pedal_dz_c", "Clutch dead zone", "Ignore movement at pedal rest", &|v| format!("{:.0}%", v * 100.0)),
                     ]
                     .into_iter()
                     .flatten(),

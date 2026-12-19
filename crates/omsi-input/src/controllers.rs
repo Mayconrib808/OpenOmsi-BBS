@@ -1358,6 +1358,7 @@ pub struct Controllers {
     /// The pedals' response curves (Settings → pedal strength; 1 = as the pedal reads).
     pub pedal_throttle: f32,
     pub pedal_brake: f32,
+    pub pedal_clutch: f32,
     /// Devices switched off (Settings: `ctrl_off`): not read at all.
     pub disabled: Vec<String>,
     /// Force feedback the other way round (Settings: `ff_invert`).
@@ -1539,6 +1540,7 @@ impl Controllers {
             pad_presets: true,
             pedal_throttle: 1.0,
             pedal_brake: 1.0,
+            pedal_clutch: 1.0,
             disabled: Vec::new(),
             ff_invert: false,
             ff_enabled: true,
@@ -1795,7 +1797,10 @@ impl Controllers {
                                 &mut out.brake,
                                 crate::pedal::pedal_curve(pedal, self.pedal_brake),
                             ),
-                            Func::Clutch => set(&mut out.clutch, pedal),
+                            Func::Clutch => set(
+                                &mut out.clutch,
+                                crate::pedal::pedal_curve(pedal, self.pedal_clutch),
+                            ),
                             Func::ThrottleBrake => {
                                 // Omsi.exe: throttle = 2v-1 and brake = 1-2v (v = 0..1), so the
                                 // raw-maximum half is the throttle
@@ -1966,9 +1971,9 @@ impl Controllers {
                     out.stick = true;
                 }
                 out.throttle
-                    .get_or_insert(crate::pedal::pedal_curve(rt, self.pedal_throttle));
+                    .get_or_insert(crate::pedal::trigger_curve(rt, self.pedal_throttle, self.zones.throttle));
                 out.brake
-                    .get_or_insert(crate::pedal::pedal_curve(lt, self.pedal_brake));
+                    .get_or_insert(crate::pedal::trigger_curve(lt, self.pedal_brake, self.zones.brake));
                 // the right stick looks round, as the truck games have it (#454)
                 out.apply_default_gamepad_look(
                     self.right_stick_look,
@@ -1999,13 +2004,15 @@ impl Controllers {
                 out.steering = Some(stick_deadzone_with(x, self.pad_deadzone));
                 out.stick = true;
             }
-            out.throttle.get_or_insert(crate::pedal::pedal_curve(
+            out.throttle.get_or_insert(crate::pedal::trigger_curve(
                 (axis(4) + 1.0) / 2.0,
                 self.pedal_throttle,
+                self.zones.throttle,
             ));
-            out.brake.get_or_insert(crate::pedal::pedal_curve(
+            out.brake.get_or_insert(crate::pedal::trigger_curve(
                 (axis(3) + 1.0) / 2.0,
                 self.pedal_brake,
+                self.zones.brake,
             ));
             out.apply_default_gamepad_look(self.right_stick_look, axis(2), -axis(5));
         }
@@ -2031,9 +2038,9 @@ impl Controllers {
             let throttle = (-z).max(0.0);
             let brake = z.max(0.0);
             out.throttle
-                .get_or_insert(crate::pedal::pedal_curve(throttle, self.pedal_throttle));
+                .get_or_insert(crate::pedal::trigger_curve(throttle, self.pedal_throttle, self.zones.throttle));
             out.brake
-                .get_or_insert(crate::pedal::pedal_curve(brake, self.pedal_brake));
+                .get_or_insert(crate::pedal::trigger_curve(brake, self.pedal_brake, self.zones.brake));
             out.apply_default_gamepad_look(self.right_stick_look, axis(3), axis(4));
         }
         // macOS: Xbox-type controllers, read through the GameController framework and so
@@ -2058,13 +2065,15 @@ impl Controllers {
                 out.steering = Some(stick_deadzone_with(x, self.pad_deadzone));
                 out.stick = true;
             }
-            out.throttle.get_or_insert(crate::pedal::pedal_curve(
+            out.throttle.get_or_insert(crate::pedal::trigger_curve(
                 (axis(4) + 1.0) / 2.0,
                 self.pedal_throttle,
+                self.zones.throttle,
             ));
-            out.brake.get_or_insert(crate::pedal::pedal_curve(
+            out.brake.get_or_insert(crate::pedal::trigger_curve(
                 (axis(5) + 1.0) / 2.0,
                 self.pedal_brake,
+                self.zones.brake,
             ));
             out.apply_default_gamepad_look(self.right_stick_look, axis(2), axis(3));
         }

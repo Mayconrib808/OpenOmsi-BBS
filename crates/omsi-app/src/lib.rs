@@ -822,6 +822,7 @@ fn assemble_app(args: Args, settings: settings::Settings) -> App {
             envir: None,
             weather: None,
             clock_jump: 0.0,
+            refresh_waiting_after_clock: false,
             seat_bus: String::new(),
             on_foot: None,
             safe_pose: None,

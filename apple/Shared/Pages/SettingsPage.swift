@@ -247,8 +247,9 @@ struct SettingsPage: View {
             if !phone {
                 SettingSlider(label: "Full lock at", key: "wheel_lock", range: 0 ... 1800, step: 30, fallback: 0, round: 1, zeroBelow: 45) { $0 < 45 ? "OMSI" : deg($0) }
                 SettingSlider(label: "Cab wheel rotation", key: "cab_wheel_rotation", range: 0 ... 1800, step: 30, fallback: 0, round: 1, zeroBelow: 90) { $0 < 90 ? String(localized: "Automatic") : deg($0) }
-                SettingSlider(label: "Throttle pedal strength", key: "pedal_throttle", range: 0.5 ... 2, step: 0.05, fallback: 1, round: 0.01) { pedal($0) }
-                SettingSlider(label: "Brake pedal strength", key: "pedal_brake", range: 0.5 ... 2, step: 0.05, fallback: 1, round: 0.01) { pedal($0) }
+                SettingSlider(label: "Throttle pedal strength", key: "pedal_throttle", range: 0.25 ... 4, step: 0.05, fallback: 1, round: 0.01) { pedal($0) }
+                SettingSlider(label: "Brake pedal strength", key: "pedal_brake", range: 0.25 ... 4, step: 0.05, fallback: 1, round: 0.01) { pedal($0) }
+                SettingSlider(label: "Clutch pedal strength", key: "pedal_clutch", range: 0.25 ... 4, step: 0.05, fallback: 1, round: 0.01) { pedal($0) }
             }
             SettingToggle(label: "H-pattern shifter: return to neutral when the gear is released", key: "momentary_gears")
             if !phone {

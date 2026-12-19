@@ -43,7 +43,7 @@ impl App {
             .filter(|_| !self.real_time_locked())
         {
             let d = (t - self.clock.time + 43_200.0).rem_euclid(86_400.0) - 43_200.0;
-            self.shift_clock(d);
+            self.shift_clock_background(d);
         }
         // the graphics device is gone (a driver reset, an external card unplugged):
         // nothing can be drawn again - end the session the ordinary way, so that the

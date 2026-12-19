@@ -8,6 +8,7 @@ import { Button, Card, Search, Segmented, Select, Toggle, Notice, Empty, Spinner
 import { SettingRow, settingRow } from './settings.js';
 import { actionText, actionNamesVersion, padActions, useActionNames, useKeyCatalog, PAD_ACTION_GROUPS } from './actions.js';
 import { SetupWizard, FeedbackTest, useMoving, Meter } from './controller-setup.js';
+import { pedalZone, withPedalZone, previewPedal } from './pedal-response.mjs';
 
 export const AXES = ['X axis', 'Y axis', 'Z axis', 'X rotation', 'Y rotation', 'Z rotation', 'Slider 1', 'Slider 2'];
 export const FUNCS = [
@@ -428,14 +429,14 @@ function DeviceDetail({ e, s, off, gears, actions, lit, capturing, padButtons, c
   `;
 }
 
-function gameValue(v, a) {
+function gameValue(v, a, settings) {
   const [f, rev, flags] = a;
   let x = rev ? -v : v;
   if (f === 5 || f === 6) return { centre: true, x };
   if (f === 0) return { centre: true, x: shape((x + 1) / 2, flags) * 2 - 1 };
   const p = shape((x + 1) / 2, flags);
-  if (f === 4) return { centre: true, x: p * 2 - 1 };
-  return { centre: false, x: p };
+  if (f === 4) return { centre: true, x: previewPedal(p, f, settings) };
+  return { centre: false, x: previewPedal(p, f, settings) };
 }
 
 function shape(v, flags) {
@@ -457,7 +458,32 @@ function curves(a) {
   return fit.some(([v]) => v === now) ? fit : [...fit, ...SHAPES.filter(([v]) => v === now)];
 }
 
+function PedalZoneRow({ axis, label, defaultZone }) {
+  const settings = useStore().settings || {};
+  const [shown, setShown] = useState(null);
+  const timer = useRef(0);
+  const pending = useRef(null);
+  const flush = () => {
+    clearTimeout(timer.current);
+    if (pending.current != null) {
+      saveSettings({ ctrl_deadzone_axes: withPedalZone(S.settings?.ctrl_deadzone_axes, axis, pending.current) });
+      pending.current = null;
+    }
+  };
+  useEffect(() => flush, []);
+  return html`<div class="setting-row">
+    <div class="grow"><${Slider} label=${label} value=${shown ?? pedalZone(settings.ctrl_deadzone_axes, axis, defaultZone)}
+      min=${0} max=${0.3} step=${0.01} format=${v => Math.round(v * 100) + ' %'}
+      onChange=${v => { setShown(v); pending.current = v; clearTimeout(timer.current); timer.current = setTimeout(() => { flush(); setShown(null); }, 180); }} /></div>
+    <${Button} small label="Reset" onClick=${() => {
+      clearTimeout(timer.current); pending.current = null; setShown(null);
+      saveSettings({ ctrl_deadzone_axes: withPedalZone(S.settings?.ctrl_deadzone_axes, axis, null) });
+    }} />
+  </div>`;
+}
+
 function AxesCard({ d, live, change, gamepad, setUp }) {
+  const settings = useStore().settings || {};
   const liveOf = (k) => live?.axes?.find((x) => x[0] === k)?.[1];
   const slots = [...Array(8).keys()].filter((k) => !live || d.axes[k][0] >= 0 || liveOf(k) != null);
   const moving = useMoving(live?.axes);
@@ -477,7 +503,7 @@ function AxesCard({ d, live, change, gamepad, setUp }) {
         ${slots.map((k) => {
           const a = d.axes[k];
           const raw = liveOf(k);
-          const g = raw != null && a[0] >= 0 ? gameValue(raw, a) : null;
+          const g = raw != null && a[0] >= 0 ? gameValue(raw, a, settings) : null;
           return html`<div class=${'axis-row' + (moving === k ? ' moving' : '') + (a[0] < 0 ? ' unused' : '')}>
             <div class="axis-name">${t(AXES[k])}</div>
             <div class="axis-meter">${raw != null ? html`<${Meter} value=${g ? g.x : raw} centre=${g ? g.centre : true} fill=${!!g} />` : html`<${Meter} value=${0} centre=${false} />`}</div>
@@ -487,7 +513,15 @@ function AxesCard({ d, live, change, gamepad, setUp }) {
           </div>`;
         })}
       </div>
-      ${!gamepad && html`<div class="stack" style="gap:2px"><${SettingRow} row=${DEAD_ZONE} /><${SettingRow} row=${settingRow('pedal_throttle')} /><${SettingRow} row=${settingRow('pedal_brake')} /></div>`}
+      <div class="stack" style="gap:2px">
+        ${!gamepad && html`<${SettingRow} row=${DEAD_ZONE} />`}
+        <${SettingRow} row=${settingRow('pedal_throttle')} />
+        <${PedalZoneRow} axis="throttle" defaultZone=${gamepad && has(1) < 0 ? 0 : settings.ctrl_deadzone} label="Throttle dead zone" />
+        <${SettingRow} row=${settingRow('pedal_brake')} />
+        <${PedalZoneRow} axis="brake" defaultZone=${gamepad && has(2) < 0 ? 0 : settings.ctrl_deadzone} label="Brake dead zone" />
+        <${SettingRow} row=${settingRow('pedal_clutch')} />
+        <${PedalZoneRow} axis="clutch" defaultZone=${gamepad && has(3) < 0 ? 0 : settings.ctrl_deadzone} label="Clutch dead zone" />
+      </div>
     </div>
   </${Card}>`;
 }

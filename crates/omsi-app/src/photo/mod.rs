@@ -577,7 +577,7 @@ fn exit_photo(cx: &mut PhotoCx) {
     *cx.ui.photo_settings = Some(ph.settings.clone());
     *cx.clock.paused = ph.prev_paused;
     if ph.clock_shift != 0.0 {
-        crate::app_impl::shift_clock(crate::app::narrow!(cx => ShiftClockCx { reads: [net, input, world], writes: [clock, traffic, player, ui, gfx] }), -ph.clock_shift);
+        crate::app_impl::shift_clock_background(crate::app::narrow!(cx => ShiftClockCx { reads: [net, input, world], writes: [clock, traffic, player, ui, gfx] }), -ph.clock_shift);
     }
     if let Some(c) = ph.prev_camera {
         *cx.view.camera = Some(c);
@@ -644,7 +644,7 @@ pub(crate) fn photo_request(cx: &mut PhotoCx, r: Request) {
                 }
             } else {
                 let moved = !crate::app_impl::real_time_locked(cx.common.settings, cx.net);
-                crate::app_impl::shift_clock(crate::app::narrow!(cx => ShiftClockCx { reads: [net, input, world], writes: [clock, traffic, player, ui, gfx] }), secs);
+                crate::app_impl::shift_clock_background(crate::app::narrow!(cx => ShiftClockCx { reads: [net, input, world], writes: [clock, traffic, player, ui, gfx] }), secs);
                 if let Some(ph) = cx.ui.photo.as_mut() {
                     if moved {
                         ph.clock_shift += secs;

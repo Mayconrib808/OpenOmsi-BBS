@@ -36,6 +36,7 @@ impl App {
         ctl.pad_presets = self.settings.pad_buttons;
         ctl.pedal_throttle = self.settings.pedal_throttle;
         ctl.pedal_brake = self.settings.pedal_brake;
+        ctl.pedal_clutch = self.settings.pedal_clutch;
         ctl.ff_invert = self.settings.ff_invert;
         ctl.ff_enabled = self.settings.ff_enabled;
         ctl.ff_road = self.settings.ff_road_vib;

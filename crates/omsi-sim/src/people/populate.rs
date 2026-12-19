@@ -23,6 +23,28 @@ impl PeopleSim {
         gone
     }
 
+    /// Rebuild the stop population after an explicit clock change. Riders, people
+    /// boarding, remote mirrors, and unrelated pedestrians keep their state.
+    pub fn refresh_waiting_for_time(&mut self) -> usize {
+        if self.mirror || self.avatar_only {
+            return 0;
+        }
+        let removed = self.clear_waiting();
+        self.due_dests = None;
+        self.due_at = f64::NEG_INFINITY;
+        self.stop_demand.clear();
+        // Treat each nearby stop as newly in range on its next tick. The existing
+        // population limits, destination weights and waiting-place claims still apply.
+        for stop in self.stops.values_mut() {
+            stop.near = false;
+            stop.was_near = false;
+            stop.clock_ms = 0.0;
+            stop.want = 0;
+        }
+        self.stroll_timer = 0.0;
+        removed
+    }
+
     /// Put people at the bus stops near `center`: at the start everywhere, later only at
     /// stops out of sight (the others fill with people walking up).
     pub fn populate(&mut self, world: &dyn World, center: DVec3) {

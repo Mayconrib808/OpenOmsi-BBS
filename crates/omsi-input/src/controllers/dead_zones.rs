@@ -57,6 +57,28 @@ impl Zones {
         out.join(";")
     }
 
+    /// Change one pedal without dropping another axis's override or an unknown setting.
+    pub fn with_pedal(spec: &str, f: Func, value: f32) -> String {
+        let (key, names): (&str, &[&str]) = match f {
+            Func::Throttle => ("throttle", &["throttle", "gas"]),
+            Func::Brake => ("brake", &["brake"]),
+            Func::Clutch => ("clutch", &["clutch"]),
+            _ => return spec.to_owned(),
+        };
+        if !value.is_finite() {
+            return spec.to_owned();
+        }
+        let mut parts: Vec<&str> = spec.split(';').filter(|part| {
+            !part.trim().is_empty()
+                && !part.split_once('=').is_some_and(|(name, _)| {
+                    names.iter().any(|n| name.trim().eq_ignore_ascii_case(n))
+                })
+        }).collect();
+        let entry = format!("{key}={}", trim_zone(value.clamp(0.0, Self::MAX)));
+        parts.push(&entry);
+        parts.join(";")
+    }
+
     pub fn of(&self, f: Func, all: f32) -> f32 {
         let own = match f {
             Func::Steering => self.steer,

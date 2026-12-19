@@ -437,7 +437,7 @@ pub(crate) fn refresh_for_the_time(app: &mut App) {
         app.scene.as_mut(),
         &mut app.gfx.sim_view.traffic,
     );
-    let people = app.session.humans.as_mut().map(|h| h.sim.clear_waiting());
+    let people = app.session.humans.as_mut().map(|h| h.sim.refresh_waiting_for_time());
     let n = people.unwrap_or(0).to_string();
     let msg = match (buses, people.is_some()) {
         (true, true) => omsi_ui::i18n::tr_fill(

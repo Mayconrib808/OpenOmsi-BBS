@@ -93,3 +93,15 @@ fn the_combined_axis_has_its_own_override_apart_from_the_pedals() {
     assert_eq!(Zones::default().of(Func::ThrottleBrake, 0.04), 0.04);
     assert_eq!(Zones::parse("steer=0.2").of(Func::LookX, 0.0), 0.0);
 }
+
+#[test]
+fn editing_one_pedal_keeps_other_axes_and_unknown_fields() {
+    let spec = "gas=0.1;steer=0.05;brake=0.07;future=xyz";
+    let edited = Zones::with_pedal(spec, Func::Throttle, 0.2);
+    let z = Zones::parse(&edited);
+    assert_eq!(z.throttle, Some(0.2));
+    assert_eq!(z.steer, Some(0.05));
+    assert_eq!(z.brake, Some(0.07));
+    assert!(edited.contains("future=xyz"));
+    assert!(!edited.contains("gas="));
+}
