@@ -9,6 +9,9 @@ SEQUENCE = 2026121902
 BASE_SHA = 'da23d230642350148d845b89246352ce31d90b95d1df19d4780002dcae4910f3'
 BASE_COOP = 'baa35f7ad5b1ba16a55f4ba9fa695cb6bfad91c7ffc035ccb54cd6609ff5aa3b'
 OLD_GAME = '17f6402a745099393a870f7dc8fb401820b3f352dd1c3f8e5f6d16b27138d138'
+CANDIDATE_GAME = '3a2e50f522e747925bc81332415f36f4d439bf867df0a6344ecb3a9589728af8'
+CANDIDATE_GAME_SIZE = 117023744
+CANDIDATE_LAUNCHER = 'abd7ca1953eb5e4a3d8cd53cb0914852283fd5ca19363e35f14fa593741459de'
 
 
 def main():
@@ -63,12 +66,12 @@ def main():
     assert file_sha(server) == file_sha(runtime / COOP / 'programa/openomsi.exe') == OLD_GAME
     native = ROOT / 'native'
     source = native / 'openomsi-source.tar.gz'
-    assert file_sha(native / 'openomsi.exe') == GAME
-    assert 1 << 20 < (native / 'openomsi.exe').stat().st_size <= 256 << 20
+    assert file_sha(native / 'openomsi.exe') == GAME == CANDIDATE_GAME
+    assert (native / 'openomsi.exe').stat().st_size == CANDIDATE_GAME_SIZE
     assert GAME != OLD_GAME
     changed, removed = set(), set()
     launcher = ROOT / 'launcher-candidate/openomsi-launcher-app.exe'
-    assert file_sha(launcher) == args.launcher_sha256
+    assert file_sha(launcher) == args.launcher_sha256 == CANDIDATE_LAUNCHER
     launcher_path = COOP + '/programa/openomsi-launcher-app.exe'
     shutil.copyfile(launcher, runtime / launcher_path)
     changed.add(launcher_path)
@@ -114,13 +117,14 @@ def main():
                    'source/BUILD-INFO.json', 'SHA256.json', 'CHANGELOG-2.2.3.4.md'))
     assert old['native_version'] == NATIVE and old['protocol'] == 18
     env_native = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0', GOTOOLCHAIN='local',
-                      BRIDGE_VERIFY_P18=str(server), OPENOMSI_GATEWAY_TEST_SERVER=str(server),
+                      BRIDGE_VERIFY_P18=str(server), BRIDGE_CHECK_BYTES=str(server),
+                      OPENOMSI_GATEWAY_TEST_SERVER=str(server),
                       OPENOMSI_GATEWAY_TEST_PROTOCOL='18', OPENOMSI_GATEWAY_TEST_VERSION=NATIVE,
                       OPENOMSI_GATEWAY_TEST_MANAGED_PORTS='1',
                       OPENOMSI_GATEWAY_TEST_PYTHON=sys.executable)
     sources = [*build.TEST_COMMON, 'process_teststub_test.go', 'company_host_process_windows.go',
                'openomsi_probe_windows.go', *build.TEST_FILES]
-    run(['go','test','-count=1','-timeout=5m','-v','-run=^Test(P18StartupContract|CompanyGatewayOfficialRuntime)$',
+    run(['go','test','-count=1','-timeout=5m','-v','-run=^Test(P18StartupContract|P18StartupWithoutExecutingGame|CompanyGatewayOfficialRuntime)$',
          *sources], cwd=SRC, env=env_native, timeout=360)
     # The isolated test copy must never be added to the distribution.
     for copy in server.parent.glob('OpenOmsi_BBS_Dedicated_*.exe'):
@@ -128,9 +132,19 @@ def main():
         copy.unlink()
     host_dir = runtime / 'app/hosts-p18'
     assert host_dir.is_dir()
-    # Preserve the exact complete host executables from the released baseline.
-    host_hashes = {name: file_sha(host_dir / name) for name in ('HostAgent.exe', 'CompanyHost.exe')}
-    assert all(host_hashes[name] == spec['files']['app/hosts-p18/' + name] for name in host_hashes)
+    # Only P18 hosts need the new digest. The published 2.2.3.5 built these
+    # exact host sources and passed the complete Windows UI regression gate.
+    # Do not rebuild or patch the older P15/P16/P17 hosts.
+    assert all(file_sha(host_dir / name) == spec['files']['app/hosts-p18/' + name]
+               for name in ('HostAgent.exe', 'CompanyHost.exe'))
+    env_host = dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0',
+                    GOTOOLCHAIN='local', GO111MODULE='off', GOEXPERIMENT='')
+    host_hashes = {}
+    for name in ('HostAgent.exe', 'CompanyHost.exe'):
+        flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
+             '-o', str(host_dir / name), *build.PROGRAMS[name]], cwd=SRC, env=env_host)
+        host_hashes[name] = file_sha(host_dir / name)
     host_manifest = runtime / 'docs/HOST-PESSOAL-2.2.0.3.json'
     info = js(host_manifest)
     info['version'] = VERSION
@@ -169,8 +183,15 @@ def main():
     assert js(out / 'native-p18-controls.json')['status'] == 'passed'
     env = dict(os.environ, GOOS='windows', GOARCH='386', GO386='sse2', CGO_ENABLED='0', GO111MODULE='on', GOTOOLCHAIN='local', GOEXPERIMENT='')
     pinned = ['PeDePeAdapter/openomsi.exe', 'app/OpenOMSI_BCS_Bridge.exe', 'app/compat/Omsi.exe', 'app/compat/omsi-plugin-host32.exe']
-    # Bridge adapters are unchanged; only the Setup/updater and native controls change.
-    adapters = []
+    # Both real entry points use the same digest-verified compatibility logic.
+    # Rebuild with the new known identity; preserve the two legacy compatibility
+    # binaries byte-for-byte.
+    adapters = pinned[:2]
+    for name in adapters:
+        flags = '-s -w' + (' -H=windowsgui' if name == 'PeDePeAdapter/openomsi.exe' else '')
+        run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
+             '-o', str(runtime / name), *build.PROGRAMS[name]], cwd=SRC, env=dict(env, GO111MODULE='off'))
+        payload[name] = (runtime / name).read_bytes()
     with tempfile.TemporaryDirectory(prefix='bbs-2234-') as folder:
         work = Path(folder)
         for name in build.PROGRAMS['Setup.exe']:

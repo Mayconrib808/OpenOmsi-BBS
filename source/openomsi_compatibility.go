@@ -247,6 +247,12 @@ const p18GameSize = 116971008
 const p18CandidateSHA256 = "17f6402a745099393a870f7dc8fb401820b3f352dd1c3f8e5f6d16b27138d138"
 const p18CandidateSize = 116976640
 
+// Exact 2.2.3.5.1 candidate, successful native Windows run 50550046690
+// (d20a0284fb30d2abfd4af17bfb587d0dc5cd8841). Like the 2.2.3.5 game,
+// it implements the native managed-port handshake. Keep both identities.
+const p18MaintenanceSHA256 = "3a2e50f522e747925bc81332415f36f4d439bf867df0a6344ecb3a9589728af8"
+const p18MaintenanceSize = 117023744
+
 const p18PreviousCandidateSHA256 = "5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717"
 const p18PreviousCandidateSize = 116971008
 
@@ -264,7 +270,7 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize && st.Size() != p18PreviousCandidateSize {
+	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize && st.Size() != p18PreviousCandidateSize && st.Size() != p18MaintenanceSize {
 		return false, false
 	}
 	h := sha256.New()
@@ -274,7 +280,8 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
 	switch {
-	case n == p18CandidateSize && digest == p18CandidateSHA256:
+	case n == p18CandidateSize && digest == p18CandidateSHA256,
+		n == p18MaintenanceSize && digest == p18MaintenanceSHA256:
 		return true, true
 	case n == p18GameSize && digest == p18GameSHA256,
 		n == p18PreviousCandidateSize && digest == p18PreviousCandidateSHA256:

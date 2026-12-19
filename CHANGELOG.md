@@ -7,7 +7,7 @@
 - Corrige a gravação duplicada das preferências de passageiros no launcher.
 
 ## Bridge
-- Atualização candidata do jogo, servidor P18 e launcher, preservando os executáveis de HostAgent e CompanyHost da 2.2.3.5.
+- Atualização candidata do jogo, servidor P18 e launcher. HostAgent e CompanyHost P18 reconhecem o novo executável; os hosts de protocolos anteriores permanecem intactos.
 - Publicação depende dos testes de compilação, instalação e jogabilidade.
 
 # 2.2.3.5 — candidato de manutenção
