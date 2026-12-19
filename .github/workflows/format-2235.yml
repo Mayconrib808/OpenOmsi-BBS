@@ -1,0 +1,29 @@
+name: Format changed Go sources
+on:
+  push:
+    branches: [build/format-2235]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Export gofmt patch
+        run: |
+          gofmt -w source/version.go source/company_gateway_ws.go source/setup_test.go source/company.go source/package_integrity.go source/company_host_share.go source/host_agent.go source/setup_changelog_windows.go source/bridge_update_windows.go source/company_host_tunnel.go source/setup_gui_windows.go source/coop_update.go source/bridge_update_main.go source/setup_gui_text.go source/company_host.go source/setup_server_status_windows.go source/live_trip.go source/bridge_update.go source/host_agent_test.go
+          git diff --binary -- source/version.go source/company_gateway_ws.go source/setup_test.go source/company.go source/package_integrity.go source/company_host_share.go source/host_agent.go source/setup_changelog_windows.go source/bridge_update_windows.go source/company_host_tunnel.go source/setup_gui_windows.go source/coop_update.go source/bridge_update_main.go source/setup_gui_text.go source/company_host.go source/setup_server_status_windows.go source/live_trip.go source/bridge_update.go source/host_agent_test.go > format.patch
+          echo FORMAT_PATCH_BEGIN
+          gzip -c format.patch | base64 -w 76
+          echo FORMAT_PATCH_END
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gofmt-patch
+          path: format.patch
