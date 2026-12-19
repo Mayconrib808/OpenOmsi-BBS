@@ -3,6 +3,8 @@
 ## OpenOMSI
 - Atualização das tabelas e da demanda de passageiros nos pontos após qualquer alteração manual de horário, sem alterar o avanço normal do relógio. Preserva os passageiros que estão dentro de um ônibus.
 - Regulagem independente da resposta e zona morta dos pedais do acelerador, freio e embreagem. Mantém a configuração original por padrão.
+- Intensidade da frenagem ajustável de 25% a 200% para o freio de serviço, incluindo teclado, mouse e volante. Travas automáticas continuam independentes.
+- Corrige a gravação duplicada das preferências de passageiros no launcher.
 
 ## Bridge
 - Atualização candidata do jogo, servidor P18 e launcher, preservando os executáveis de HostAgent e CompanyHost da 2.2.3.5.

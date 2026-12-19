@@ -12,10 +12,10 @@ concurrency:
 env:
   PYTHONUTF8: '1'
   OMSI_NO_UPDATE: '1'
-  NATIVE_RUN: '50528625085'
-  LAUNCHER_RUN: '50528783948'
-  LAUNCHER_COMMIT: '01729b8ad5f39ede720853db9910bd35a2167474'
-  NATIVE_COMMIT: '8a5d64be69dc5c6a96af0b537e3ea9dded1e7f52'
+  NATIVE_RUN: '50550046690'
+  LAUNCHER_RUN: '50550052576'
+  LAUNCHER_COMMIT: 'd20a0284fb30d2abfd4af17bfb587d0dc5cd8841'
+  NATIVE_COMMIT: 'd20a0284fb30d2abfd4af17bfb587d0dc5cd8841'
 jobs:
   bridge-tests:
     runs-on: ubuntu-latest
@@ -123,13 +123,13 @@ jobs:
           path: approved
       - uses: actions/checkout@v4
         with:
-          ref: 8a5d64be69dc5c6a96af0b537e3ea9dded1e7f52
+          ref: d20a0284fb30d2abfd4af17bfb587d0dc5cd8841
           path: game-source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: P18-22351-Windows
-          run-id: 50528625085
+          run-id: 50550046690
           github-token: ${{ github.token }}
           path: native
       - uses: actions/download-artifact@v4

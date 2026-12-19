@@ -1263,7 +1263,7 @@ func selectLogSections(from string) []logSection {
         accent: logAccent(112, 219, 164),
         entries: []logEntry{
             {logT("Tabela de horários", "Timetable", "Fahrplan"), logT("Alterar o horário manualmente atualiza as tabelas e os passageiros nos pontos, mesmo em pequenos saltos.", "Manual clock changes refresh timetables and waiting passengers, even for small jumps.", "Manuelle Zeitänderungen aktualisieren Fahrpläne und wartende Fahrgäste auch bei kleinen Zeitsprüngen.")},
-            {logT("Pedais", "Pedals", "Pedale"), logT("Ajustes separados de força e zona morta para acelerador, freio e embreagem.", "Independent strength and dead-zone settings for throttle, brake and clutch.", "Getrennte Einstellungen für Stärke und Totzone von Gas, Bremse und Kupplung.")},
+            {logT("Pedais", "Pedals", "Pedale"), logT("Ajustes separados de resposta e zona morta para acelerador, freio e embreagem, com intensidade da frenagem de 25% a 200%.", "Independent response and dead-zone settings for throttle, brake and clutch, plus braking intensity from 25% to 200%.", "Getrennte Einstellungen für Ansprechverhalten und Totzone von Gas, Bremse und Kupplung sowie Bremsintensität von 25% bis 200%.")},
         },
     }
     if from == changelogSeenVersion || from == "2.2.3.5" {
