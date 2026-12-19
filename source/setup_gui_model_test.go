@@ -325,3 +325,14 @@ func TestNativeBCSFallbackRejectsUnknownConfigurationWithoutWrite(t *testing.T) 
 		}
 	}
 }
+
+func TestSetupCurrentCoopSelectionAndSectionLabels(t *testing.T) {
+	for _, lang := range setupLanguages {
+		if strings.Contains(setupText(lang, "bundled_coop_selected"), "0.3.49") {
+			t.Fatal("outdated bundled version in", lang)
+		}
+		if strings.HasPrefix(setupText(lang, "games"), "1 ") || strings.HasPrefix(setupText(lang, "company"), "2 ") {
+			t.Fatal("obsolete numbered section in", lang)
+		}
+	}
+}

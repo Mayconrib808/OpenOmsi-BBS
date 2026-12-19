@@ -39,6 +39,46 @@ def wait_until(predicate,seconds,message):
         time.sleep(0.05)
     raise AssertionError(message)
 
+class ProcessMemoryCounters(ctypes.Structure):
+    _fields_ = [
+        ('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
+        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
+        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
+        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t),
+        ('PrivateUsage', ctypes.c_size_t),
+    ]
+
+
+def wait_with_memory(process, timeout):
+    """Measure the actual updater (not Python or the reopened Setup)."""
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    query = psapi.GetProcessMemoryInfo
+    query.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD]
+    query.restype = wintypes.BOOL
+    peak_working_set = peak_commit = samples = 0
+    start = time.monotonic()
+    while True:
+        data = ProcessMemoryCounters()
+        data.cb = ctypes.sizeof(data)
+        if query(wintypes.HANDLE(int(process._handle)), ctypes.byref(data), data.cb):
+            peak_working_set = max(peak_working_set, data.PeakWorkingSetSize)
+            peak_commit = max(peak_commit, data.PeakPagefileUsage)
+            samples += 1
+        if process.poll() is not None:
+            break
+        if time.monotonic() - start >= timeout:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        time.sleep(0.05)
+    assert samples and peak_working_set and peak_commit, 'actual updater memory could not be measured'
+    return process.returncode, {
+        'updater_peak_working_set_bytes': peak_working_set,
+        'updater_peak_commit_bytes': peak_commit,
+        'updater_memory_samples': samples,
+        'updater_install_seconds': round(time.monotonic() - start, 2),
+    }
+
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('--baseline',type=Path,required=True);p.add_argument('--existing-p18',action='store_true');a=p.parse_args()
     out=a.candidate.resolve();spec=json.loads((out/'coop-spec.json').read_text())
@@ -97,8 +137,20 @@ def main():
             p17 = private/'HostAgent-P17.local.json'
             original_p17 = json.dumps(dict(server=str(target/'app/server-dinamico-p17/openomsi.exe'),use_custom_server=True,company=dict(protocol=17,openomsi_version='0.3.52',future_company='keep'),maps={'ci-map':dict(voice=False,voice_radio=False,voice_range=135,public_server=False,require_hardware_id=False,admin_password='ci-private-admin')},host_key='ci-key',room_id='ci-room',control_key='ci-control',control_port=27199,future_private='keep')).encode()
             p17.write_bytes(original_p17)
+            # Exercise the standalone CompanyHost profile as well as the
+            # embedded HostAgent profile. The two protocols keep their own
+            # settings and a previous profile clone can survive interruption.
+            old_company_profile = private/'company-original.json'
+            old_company_bytes = json.dumps(dict(protocol=17,openomsi_version='0.3.52',company_id='ci-company',opaque_key='keep')).encode()
+            old_company_profile.write_bytes(old_company_bytes)
+            company_p17 = private/'CompanyHost-P17.local.json'
+            company_p17_bytes = json.dumps(dict(server=str(target/'app/server-dinamico-p17/openomsi.exe'),use_custom_server=True,profile=str(old_company_profile),future_setting='keep')).encode()
+            company_p17.write_bytes(company_p17_bytes)
+            company_p18 = private/'CompanyHost-P18.local.json'
+            company_p18_profile = private/'CompanyHost-P18.profile.json'
             p18 = private/'HostAgent-P18.local.json'
             original_p18 = None
+            original_company_p18 = original_company_profile = None
             if a.existing_p18:
                 marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
                 current = json.loads(original_p17)
@@ -108,6 +160,10 @@ def main():
                 current['maps']['ci-map']['voice_range'] = 240
                 original_p18 = json.dumps(current, indent=2).encode()
                 p18.write_bytes(original_p18)
+                original_company_profile = json.dumps(dict(protocol=18,openomsi_version=marker['openomsi_version'],company_id='existing-p18-company',opaque_key='preserve')).encode()
+                company_p18_profile.write_bytes(original_company_profile)
+                original_company_p18 = json.dumps(dict(server=str(target/'app/server-dinamico-p18/openomsi.exe'),use_custom_server=True,profile=str(company_p18_profile),future_setting='preserve')).encode()
+                company_p18.write_bytes(original_company_p18)
 
         try:
             old=subprocess.Popen([str(setup)],cwd=target,env=env)
@@ -119,7 +175,7 @@ def main():
             # Exercise the Windows CRLF form explicitly rather than relying on
             # this Python interpreter's platform-specific newline conversion.
             Path(str(ready)+'.accepted').write_bytes(b'ACCEPTED\r\n')
-            code=updater.wait(timeout=180)
+            code,memory=wait_with_memory(updater,180)
             install_log=(target/'app/setup-v1.1.3.log').read_text(errors='replace')
             assert code==0,f'first updater invocation failed: exit={code}\n{install_log[-6000:]}'
             assert 'automatic-update-install: <nil>' in install_log,f'updater exited without installing:\n{install_log[-6000:]}'
@@ -131,8 +187,12 @@ def main():
             assert note.read_text()=='preserve company preferences\n','unmanaged preferences changed'
             if p18_migration:
                 assert p17.read_bytes()==original_p17, 'P17 settings changed during the actual updater'
+                assert company_p17.read_bytes()==company_p17_bytes, 'P17 CompanyHost settings changed'
+                assert old_company_profile.read_bytes()==old_company_bytes, 'previous CompanyHost profile changed'
                 if a.existing_p18:
                     assert p18.read_bytes()==original_p18, 'existing P18 preferences changed during update'
+                    assert company_p18.read_bytes()==original_company_p18, 'existing P18 CompanyHost settings changed'
+                    assert company_p18_profile.read_bytes()==original_company_profile, 'existing P18 CompanyHost profile changed'
                 else:
                     migrated=json.loads(p18.read_bytes())
                     previous=json.loads(original_p17)
@@ -141,6 +201,12 @@ def main():
                     marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
                     assert migrated['company']==dict(protocol=18,openomsi_version=marker['openomsi_version'],future_company='keep')
                     assert os.path.samefile(migrated['server'],target/'app/server-dinamico-p18/openomsi.exe')
+                    company_config = json.loads(company_p18.read_bytes())
+                    assert company_config['future_setting']=='keep'
+                    assert os.path.samefile(company_config['server'],target/'app/server-dinamico-p18/openomsi.exe')
+                    profile = Path(company_config['profile'])
+                    assert profile==company_p18_profile
+                    assert json.loads(profile.read_bytes())==dict(protocol=18,openomsi_version=marker['openomsi_version'],company_id='ci-company',opaque_key='keep')
 
             wait_until(lambda:bool(windows()[1]),30,'updated Setup was not reopened visibly')
             log=(target/'app/setup-v1.1.3.log').read_text(errors='replace')
@@ -156,6 +222,7 @@ def main():
                 'existing_p18_preferences_preserved':a.existing_p18,
                 'unmanaged_preferences_preserved':True,'setup_reopened':True,
                 'setup_sha256':expected_setup,'windows_gameplay_tested':False,
+                'standalone_company_profile_tested':True,**memory,
             },indent=2)+'\n')
             print('ONE-CLICK UPDATE PASSED: actual old Setup replaced on first invocation')
         finally:

@@ -433,7 +433,17 @@ func (d updateData) read(max int64) ([]byte, error) {
 		return nil, err
 	}
 	defer r.Close()
-	return io.ReadAll(io.LimitReader(r, max+1))
+	b, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max || int64(len(b)) != d.length() {
+		return nil, fmt.Errorf("component length changed")
+	}
+	if d.path != "" && fmt.Sprintf("%x", sha256.Sum256(b)) != d.sha {
+		return nil, fmt.Errorf("staged update component changed")
+	}
+	return b, nil
 }
 
 type updateChange struct {
@@ -452,7 +462,11 @@ type updateTransaction struct {
 	committed bool
 }
 
-const updateRollbackPrefix = ".bridge-rollback-"
+const (
+	updateRollbackPrefix = ".bridge-rollback-"
+	updateJournalLimit   = 8 << 20
+	updateJournalEntries = 40000
+)
 
 // Journal entries are never absolute paths. Neither the installation nor
 // rollback tree may contain a linked component or intermediate directory.
@@ -539,6 +553,9 @@ func beginUpdateTransaction(dir string, changes map[string]updateChange) (*updat
 	journal, err := json.Marshal(tx.entries)
 	if err != nil {
 		return nil, err
+	}
+	if len(journal) > updateJournalLimit || len(tx.entries) > updateJournalEntries {
+		return nil, fmt.Errorf("update journal exceeds recovery limits")
 	}
 	if err := writeSetupAtomic(filepath.Join(root, "pending.json"), journal); err != nil {
 		return nil, err
@@ -660,6 +677,16 @@ func rollbackNameAllowed(name string, spec coopDistribution) bool {
 	return false
 }
 
+func readUpdateCompletionMarker(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	// One byte beyond the longest valid marker is enough for rejection.
+	return io.ReadAll(io.LimitReader(f, int64(len("rolled back\n")+1)))
+}
+
 // Called only under the installation's exclusive updater lock, before any
 // bundle checks. Replaying an interrupted journal is deliberately idempotent.
 func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
@@ -679,7 +706,7 @@ func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
 		if err != nil {
 			return err
 		}
-		if b, err := os.ReadFile(marker); err == nil {
+		if b, err := readUpdateCompletionMarker(marker); err == nil {
 			if string(b) != "ok\n" && string(b) != "rolled back\n" {
 				return fmt.Errorf("invalid rollback completion marker")
 			}
@@ -707,10 +734,10 @@ func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
 		if err != nil {
 			return err
 		}
-		b, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
+		b, err := io.ReadAll(io.LimitReader(f, updateJournalLimit+1))
 		f.Close()
 		var entries []updateJournalEntry
-		if err != nil || len(b) > 8<<20 || json.Unmarshal(b, &entries) != nil || len(entries) > 40000 {
+		if err != nil || len(b) > updateJournalLimit || json.Unmarshal(b, &entries) != nil || len(entries) > updateJournalEntries {
 			return fmt.Errorf("invalid pending update journal: %s", root)
 		}
 		seen := map[string]bool{}

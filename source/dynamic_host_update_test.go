@@ -510,7 +510,7 @@ func TestP18MigrationResumesPublishedProfileAndPreservesUnrelatedProfile(t *test
 	profile := []byte(`{"protocol":17,"openomsi_version":"0.3.52","company_id":"same-company"}`)
 	oldPath := filepath.Join(private, "CompanyHost-P17.local.json")
 	old, _ := json.Marshal(map[string]any{
-		"server": filepath.Join(dir, "app", "server-dinamico-p17", "openomsi.exe"),
+		"server":  filepath.Join(dir, "app", "server-dinamico-p17", "openomsi.exe"),
 		"profile": profilePath, "use_custom_server": true,
 	})
 	for path, data := range map[string][]byte{profilePath: profile, oldPath: old} {
@@ -521,10 +521,10 @@ func TestP18MigrationResumesPublishedProfileAndPreservesUnrelatedProfile(t *test
 	binary := []byte("MZ-p18")
 	marker, _ := json.Marshal(map[string]any{"protocol": 18, "native_sha256": fmt.Sprintf("%x", sha256.Sum256(binary))})
 	payload := map[string][]byte{
-		"app/server-dinamico-p18/openomsi.exe": binary,
+		"app/server-dinamico-p18/openomsi.exe":            binary,
 		"app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json": marker,
-		"app/hosts-p18/HostAgent.exe": []byte("MZ-agent"),
-		"app/hosts-p18/CompanyHost.exe": []byte("MZ-company"),
+		"app/hosts-p18/HostAgent.exe":                     []byte("MZ-agent"),
+		"app/hosts-p18/CompanyHost.exe":                   []byte("MZ-company"),
 	}
 	runMigration := func() {
 		t.Helper()

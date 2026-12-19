@@ -716,3 +716,46 @@ func TestCommittedUpdateCleanupFailureDoesNotBlockRecovery(t *testing.T) {
 		t.Fatal("committed update changed", err)
 	}
 }
+
+func TestStagedMetadataReadVerifiesSizeAndDigest(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "marker.json")
+	original := []byte(`{"protocol":18}`)
+	staged := updateData{path: name, size: int64(len(original)), sha: fmt.Sprintf("%x", sha256.Sum256(original))}
+	if err := os.WriteFile(name, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := staged.read(1 << 20); err != nil || !bytes.Equal(b, original) {
+		t.Fatal("valid metadata rejected", err)
+	}
+	changed := []byte(`{"protocol":17}`)
+	if err := os.WriteFile(name, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staged.read(1 << 20); err == nil {
+		t.Fatal("changed metadata was accepted")
+	}
+	if err := os.WriteFile(name, bytes.Repeat(original, 200), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staged.read(64); err == nil {
+		t.Fatal("file larger than the staged bound was accepted")
+	}
+}
+
+func TestOversizedCompletionMarkerCannotDiscardPendingJournal(t *testing.T) {
+	dir := t.TempDir()
+	tx, err := beginUpdateTransaction(dir, map[string]updateChange{"Setup.exe": {data: updateData{bytes: []byte("MZ new")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(tx.root, "committed")
+	if err := os.WriteFile(marker, bytes.Repeat([]byte("ok\n"), 1<<16), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err == nil {
+		t.Fatal("invalid marker accepted")
+	}
+	if !fileExists(filepath.Join(tx.root, "pending.json")) {
+		t.Fatal("pending journal discarded")
+	}
+}

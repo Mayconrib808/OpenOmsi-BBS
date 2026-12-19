@@ -225,7 +225,12 @@ def main():
     assert all(sha(payload[n]) == old['components_sha256'][n] for n in payload if n not in [*adapters, 'Setup.exe'])
     run(['python', str(ROOT / 'scripts/test_2235_install.py'), str(out), '--baseline', str(approved)], timeout=420)
     run(['python', str(ROOT / 'scripts/test_2235_install.py'), str(out), '--baseline', str(approved), '--existing-p18'], timeout=420)
-    assert js(out / 'one-click-install-p18-test.json')['existing_p18_preferences_preserved']
+    migrated = js(out / 'one-click-install-test.json')
+    preserved = js(out / 'one-click-install-p18-test.json')
+    assert migrated['p18_actual_updater_migration_tested'] and preserved['existing_p18_preferences_preserved']
+    for test in (migrated, preserved):
+        assert test['standalone_company_profile_tested'] and test['updater_memory_samples'] > 0
+        assert test['updater_peak_working_set_bytes'] > 0 and test['updater_peak_commit_bytes'] > 0
 
     report = dict(old)
     report.update(native_candidate_commit=COMMIT, native_build_commit=COMMIT, native_candidate_run=RUN,
@@ -236,7 +241,9 @@ def main():
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
                   coop_archive_sha256=new_spec['sha256'], p18_host_hashes=host_hashes,
                   p18_runtime_verified=True, p18_digest_verified=True, p18_bus_transfers_tested=True,
-                  desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, setup_redesigned=True)
+                  desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
+                  updater_measurements={name: {key: value for key, value in report.items() if key.startswith('updater_')}
+                                        for name, report in [('migration', migrated), ('preservation', preserved)]})
     (out / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
     print('Verified Windows hotfix', VERSION, report['updater_sha256'], len(parts), 'parts')
 
