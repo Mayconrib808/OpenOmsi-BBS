@@ -97,10 +97,12 @@ func (g *setupGUI) renderServerStatus() {
 	}
 	guiUser.NewProc("EnableWindow").Call(g.serverPrevious, previous)
 	guiUser.NewProc("EnableWindow").Call(g.serverNext, next)
-	show:=uintptr(0)
-	if pages>1 {show=5}
-	for _, h := range []uintptr{g.serverPrevious,g.serverNext,g.serverPageLabel} {
-		guiUser.NewProc("ShowWindow").Call(h,show)
+	show := uintptr(0)
+	if pages > 1 {
+		show = 5
+	}
+	for _, h := range []uintptr{g.serverPrevious, g.serverNext, g.serverPageLabel} {
+		guiUser.NewProc("ShowWindow").Call(h, show)
 	}
 }
 

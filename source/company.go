@@ -574,7 +574,9 @@ func snapshotCompanyFolder(root, folder string) ([]CompanyFile, error) {
 	}
 	base := filepath.Join(root, filepath.FromSlash(folder))
 	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	var files []CompanyFile
 	err = filepath.WalkDir(base, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -595,14 +597,20 @@ func snapshotCompanyFolder(root, folder string) ([]CompanyFile, error) {
 			return nil
 		}
 		actual, err := filepath.EvalSymlinks(path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		within, err := filepath.Rel(resolvedRoot, actual)
 		if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(os.PathSeparator)) {
 			return fmt.Errorf("asset outside OMSI root")
 		}
 		info, err := os.Stat(actual)
-		if err != nil { return err }
-		if !info.Mode().IsRegular() { return fmt.Errorf("asset is not a regular file") }
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("asset is not a regular file")
+		}
 		digest, err := companyFileHash(actual)
 		if err != nil {
 			return err

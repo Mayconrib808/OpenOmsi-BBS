@@ -28,6 +28,7 @@ import (
 const companyHostPollInterval = 5 * time.Second
 const companyHostMaxGap = 12 * time.Hour
 const companyHostClockTolerance = 90 * time.Second
+
 // Model/region loading can pause the simulation while HTTP still serves its last clock.
 const companyHostRecoveryGrace = 3 * time.Minute
 
@@ -60,16 +61,16 @@ func isolatedCompanyHostExecutable(server string) (string, error) {
 }
 
 type companyHostOptions struct {
-	Profile, Session, Server, Root, Config string
-	MaxPeople                              int
-	AllowAdminTime                         bool
+	Profile, Session, Server, Root, Config             string
+	MaxPeople                                          int
+	AllowAdminTime                                     bool
 	Voice, VoiceRadio, PublicServer, RequireHardwareID bool
-	VoiceRange int
-	AdminPassword string
-	Share                                  string
-	onReady                                func()
-	onPublicReady                          func(string)
-	onStatus                               func(companyHostStatus, bool)
+	VoiceRange                                         int
+	AdminPassword                                      string
+	Share                                              string
+	onReady                                            func()
+	onPublicReady                                      func(string)
+	onStatus                                           func(companyHostStatus, bool)
 }
 
 type companyHostStatus struct {
@@ -191,15 +192,20 @@ func renderCompanyHostConfig(cfg companyHostConfig, session CompanySession, flee
 	keys := []string{"map", "date", "time", "real_time", "time_speed", "vehicles", "free_player_vehicles", "fallback_vehicles", "admin_password"}
 	// HostAgent supplies a validated voice range with all per-map controls.
 	// Standalone CompanyHost has no P15 overrides; retain its server.cfg values.
-	if len(extra)>0 && extra[0].VoiceRange > 0 {
-		advanced:=extra[0]
-		flag:=func(ok bool) string { if ok { return "1" }; return "0" }
-		values["voice"]=flag(advanced.Voice)
-		values["voice_radio"]=flag(advanced.VoiceRadio)
-		values["voice_range"]=strconv.Itoa(advanced.VoiceRange)
-		values["public_server"]=flag(advanced.PublicServer)
-		values["require_hardware_id"]=flag(advanced.RequireHardwareID)
-		keys=append(keys,"voice","voice_radio","voice_range","public_server","require_hardware_id")
+	if len(extra) > 0 && extra[0].VoiceRange > 0 {
+		advanced := extra[0]
+		flag := func(ok bool) string {
+			if ok {
+				return "1"
+			}
+			return "0"
+		}
+		values["voice"] = flag(advanced.Voice)
+		values["voice_radio"] = flag(advanced.VoiceRadio)
+		values["voice_range"] = strconv.Itoa(advanced.VoiceRange)
+		values["public_server"] = flag(advanced.PublicServer)
+		values["require_hardware_id"] = flag(advanced.RequireHardwareID)
+		keys = append(keys, "voice", "voice_radio", "voice_range", "public_server", "require_hardware_id")
 	}
 	text := cfg.Text
 	if bytes.HasPrefix(text, []byte{0xef, 0xbb, 0xbf}) {
@@ -462,7 +468,7 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		return err
 	}
 	transfers := openOMSIBusTransfers(compatibility.Version)
-    fmt.Fprintf(output, "Servidor openOMSI %s verificado. Preparando o mapa.\n", compatibility.Version)
+	fmt.Fprintf(output, "Servidor openOMSI %s verificado. Preparando o mapa.\n", compatibility.Version)
 	profile, err := loadCompanyProfile(ctx, options.Profile, ".", companyHostClient())
 	if err != nil {
 		return err
@@ -517,9 +523,13 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		return err
 	}
 	password := hex.EncodeToString(secret)
-	if options.AdminPassword != "" { password = options.AdminPassword }
-	if len(password) < 12 || len(password) > 128 { return fmt.Errorf("invalid native admin password") }
-	models, catalog, mask, err := companyGatewayFleet(options.Root, fleet, password[:min(24,len(password))])
+	if options.AdminPassword != "" {
+		password = options.AdminPassword
+	}
+	if len(password) < 12 || len(password) > 128 {
+		return fmt.Errorf("invalid native admin password")
+	}
+	models, catalog, mask, err := companyGatewayFleet(options.Root, fleet, password[:min(24, len(password))])
 	if err != nil {
 		return err
 	}
@@ -635,12 +645,16 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		case <-ctx.Done():
 			return nil
 		case err := <-tunnelFailures:
-			if !ready { return err }
+			if !ready {
+				return err
+			}
 			// The native world remains available locally. Restart only the
 			// tunnel, and immediately stop advertising the invalid endpoint.
 			fmt.Fprintf(output, "Túnel indisponível; mantendo o servidor local: %v\n", err)
 			tunnelAddress, exportedAddress = "", ""
-			if options.onPublicReady != nil { options.onPublicReady("") }
+			if options.onPublicReady != nil {
+				options.onPublicReady("")
+			}
 			tunnelFailures = nil
 		case err := <-finished:
 			childExited = true
@@ -654,7 +668,9 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 				if address != tunnelAddress {
 					if exportedAddress != "" && exportedAddress != address {
 						exportedAddress = ""
-						if options.onPublicReady != nil { options.onPublicReady("") }
+						if options.onPublicReady != nil {
+							options.onPublicReady("")
+						}
 					}
 					tunnelAddress = address
 					nextShareAttempt = time.Time{}

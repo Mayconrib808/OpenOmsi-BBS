@@ -145,7 +145,9 @@ func (a *hostAgent) demand(ctx context.Context, id string, requested int64, dir 
 				m.state.State = "starting"
 			} else {
 				m.state.State = "online"
-				if m.idleSince.IsZero() { m.idleSince = time.Now() }
+				if m.idleSince.IsZero() {
+					m.idleSince = time.Now()
+				}
 			}
 			a.dirty = true
 		}
@@ -262,7 +264,9 @@ func runHostAgent(ctx context.Context, config hostAgentConfig, dir string, outpu
 			}
 		}
 		heartbeatErr := companyDirectoryHTTP(ctx, client, "POST", config.Company.DirectoryURL+"/heartbeat", config.HostKey, map[string]any{"sessions": a.snapshot().Sessions}, nil)
-		if cycleErr == nil { cycleErr = heartbeatErr }
+		if cycleErr == nil {
+			cycleErr = heartbeatErr
+		}
 		var requests struct {
 			Requests []struct {
 				SessionID   string `json:"session_id"`
@@ -271,7 +275,9 @@ func runHostAgent(ctx context.Context, config hostAgentConfig, dir string, outpu
 			} `json:"requests"`
 		}
 		requestErr := companyDirectoryHTTP(ctx, client, "GET", config.Company.DirectoryURL+"/requests", config.HostKey, nil, &requests)
-		if cycleErr == nil { cycleErr = requestErr }
+		if cycleErr == nil {
+			cycleErr = requestErr
+		}
 		a.mu.Lock()
 		if cycleErr != nil {
 			a.directoryError = companyDirectoryErrorText(cycleErr, config.Language)

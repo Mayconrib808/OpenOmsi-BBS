@@ -158,15 +158,17 @@ func (g *companyGateway) serveWS(w http.ResponseWriter, r *http.Request) {
 	p.ws = ws
 	p.mu.Unlock()
 	conn := ws.conn
-	handshakeDeadline := time.Now().Add(20*time.Second)
+	handshakeDeadline := time.Now().Add(20 * time.Second)
 	var message []byte
 	fragmenting := false
 	for {
 		g.mu.Lock()
 		authenticated := p.id != 0
 		g.mu.Unlock()
-		deadline := time.Now().Add(120*time.Second)
-		if !authenticated { deadline = handshakeDeadline }
+		deadline := time.Now().Add(120 * time.Second)
+		if !authenticated {
+			deadline = handshakeDeadline
+		}
 		_ = conn.SetReadDeadline(deadline)
 		op, final, data, err := ws.readFrame()
 		if err != nil {

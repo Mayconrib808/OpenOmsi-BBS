@@ -163,14 +163,16 @@ func TestRegistryFailureRollsBackBothViews(t *testing.T) {
 		}
 	}
 }
+
 // Simulate an elevated Setup on a machine where Windows or a security policy
 // denies IFEO writes in exactly one Registry view. A rejected write must never
 // be "reversed" with a second denied operation against that untouched key.
 type deniedRegistryView struct {
 	*memoryRegistry
-	view int
+	view       int
 	deniedUndo int
 }
+
 func (r *deniedRegistryView) Write(view int, key, name string, value registryValue) error {
 	if view == r.view {
 		return fmt.Errorf("Access is denied")
@@ -194,7 +196,7 @@ func (r *deniedRegistryView) DeleteKey(view int, key string) error {
 func TestDeniedIFEOActivationReportsOriginalErrorWithoutFalseRollback(t *testing.T) {
 	for _, blocked := range []int{64, 32} {
 		t.Run(fmt.Sprintf("blocked-%d-bit", blocked), func(t *testing.T) {
-			reg := &deniedRegistryView{memoryRegistry:newMemoryRegistry(false),view:blocked}
+			reg := &deniedRegistryView{memoryRegistry: newMemoryRegistry(false), view: blocked}
 			before := cloneValues(reg.memoryRegistry)
 			err := activateRegistry(reg, `C:\\OMSI\Omsi.exe`, `C:\\Bridge\OpenOMSI_BCS_Bridge.exe`)
 			if err == nil || !strings.Contains(err.Error(), "Access is denied") ||
@@ -948,14 +950,14 @@ func TestPackageVerificationDetectsTamperingAndTraversal(t *testing.T) {
 func TestActivationIntegrityAllowsCustomHostWithoutSkippingBridgeChecks(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string][]byte{
-		"Setup.exe": []byte("setup"),
-		"app/OpenOMSI_BCS_Bridge.exe": []byte("bridge"),
-		"app/compat/Omsi.exe": []byte("facade"),
+		"Setup.exe":                         []byte("setup"),
+		"app/OpenOMSI_BCS_Bridge.exe":       []byte("bridge"),
+		"app/compat/Omsi.exe":               []byte("facade"),
 		"app/compat/omsi-plugin-host32.exe": []byte("helper"),
-		"PeDePeAdapter/openomsi.exe": []byte("adapter"),
-		"CompanyHost.exe": []byte("released host"),
-		"HostAgent.exe": []byte("released agent"),
-		"source/local-instructions.txt": []byte("stock source"),
+		"PeDePeAdapter/openomsi.exe":        []byte("adapter"),
+		"CompanyHost.exe":                   []byte("released host"),
+		"HostAgent.exe":                     []byte("released agent"),
+		"source/local-instructions.txt":     []byte("stock source"),
 	}
 	manifest(t, dir, files)
 	if _, err := verifyPackageForActivation(dir); err != nil {
@@ -1037,34 +1039,55 @@ func checkPinnedActivation(t *testing.T, prefix string) {
 	for _, name := range runtimeFiles {
 		contents := []byte("approved P17 runtime: " + name)
 		target := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil { t.Fatal(err) }
-		if err := os.WriteFile(target, contents, 0644); err != nil { t.Fatal(err) }
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, contents, 0644); err != nil {
+			t.Fatal(err)
+		}
 		hashes = append(hashes, fmt.Sprintf("%x", sha256.Sum256(contents)))
 	}
-	for i, name := range runtimeFiles[4:] { bundledCoopDistribution.Files[name] = hashes[i+4] }
+	for i, name := range runtimeFiles[4:] {
+		bundledCoopDistribution.Files[name] = hashes[i+4]
+	}
 	activationPinnedRuntimeSHA256 = strings.Join(hashes[:4], ":")
 	setupPath := filepath.Join(dir, "Setup.exe")
-	if err := os.WriteFile(setupPath, []byte("new signed Hotfix 1 Setup"), 0644); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(setupPath, []byte("new signed Hotfix 1 Setup"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	oldSHA := fmt.Sprintf("%x", sha256.Sum256([]byte("original Setup")))
-	if err := os.MkdirAll(filepath.Join(dir,"docs"), 0755); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	var legacy strings.Builder
 	fmt.Fprintf(&legacy, "%s  Setup.exe\n", oldSHA)
-	for i, name := range runtimeFiles[:4] { fmt.Fprintf(&legacy, "%s  %s\n", hashes[i], name) }
-	if err := os.WriteFile(filepath.Join(dir,"docs","SHA256.txt"), []byte(legacy.String()), 0644); err != nil { t.Fatal(err) }
-	if _, err := verifyPackageWithPolicy(dir,nil,true); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch: Setup.exe") {
+	for i, name := range runtimeFiles[:4] {
+		fmt.Fprintf(&legacy, "%s  %s\n", hashes[i], name)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docs", "SHA256.txt"), []byte(legacy.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackageWithPolicy(dir, nil, true); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch: Setup.exe") {
 		t.Fatalf("legacy activation does not reproduce screenshot: %v", err)
 	}
 	if count, err := verifyPackageForActivation(dir); err != nil || count != 8 {
-		t.Fatalf("signed P17 activation rejected legitimate updated Setup with stale legacy list: count=%d error=%v",count,err)
+		t.Fatalf("signed P17 activation rejected legitimate updated Setup with stale legacy list: count=%d error=%v", count, err)
 	}
 	for _, name := range runtimeFiles {
-		path := filepath.Join(dir,filepath.FromSlash(name))
-		good, err := os.ReadFile(path); if err != nil { t.Fatal(err) }
-		if err := os.WriteFile(path,[]byte("CORRUPTED"),0644);err!=nil{t.Fatal(err)}
-		if _, err := verifyPackageForActivation(dir); err == nil || !strings.Contains(err.Error(),"SHA256 mismatch") {
-			t.Fatalf("tampered signed P17 file was not rejected: %s / %v",name,err)
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		good, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := os.WriteFile(path,good,0644);err!=nil{t.Fatal(err)}
+		if err := os.WriteFile(path, []byte("CORRUPTED"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyPackageForActivation(dir); err == nil || !strings.Contains(err.Error(), "SHA256 mismatch") {
+			t.Fatalf("tampered signed P17 file was not rejected: %s / %v", name, err)
+		}
+		if err := os.WriteFile(path, good, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

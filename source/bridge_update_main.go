@@ -218,11 +218,18 @@ func main() {
 			if e = ctx.Err(); e != nil {
 				return nil, e
 			}
-			runtime.GC()    // release compressed archive/read buffers before old-file inspection
-			if e = checkUpdateHostClosed(dir); e != nil { return nil, e }
-			if running, checkErr := gamesRunning(); checkErr != nil { return nil, checkErr
-			} else if running { return nil, fmt.Errorf("feche OMSI e openOMSI antes de instalar a atualização") }
-			if e = checkBridgeSetupClosedForUpdate(dir); e != nil { return nil, e }
+			runtime.GC() // release compressed archive/read buffers before old-file inspection
+			if e = checkUpdateHostClosed(dir); e != nil {
+				return nil, e
+			}
+			if running, checkErr := gamesRunning(); checkErr != nil {
+				return nil, checkErr
+			} else if running {
+				return nil, fmt.Errorf("feche OMSI e openOMSI antes de instalar a atualização")
+			}
+			if e = checkBridgeSetupClosedForUpdate(dir); e != nil {
+				return nil, e
+			}
 			progress(-1, 0) // keep the same visible window throughout installation
 			logAutomaticUpdate(dir, "automatic-update-install-start", nil)
 			state, e = installAutomaticBridgeUpdate(dir, c, payload, checkBCSClosedForUpdate)

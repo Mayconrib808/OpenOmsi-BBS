@@ -222,9 +222,11 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 	// Only remove the exact previously shipped metallic clip when a new P18
 	// binary is installed. User-modified audio is never removed.
 	if len(payload["app/server-dinamico-p18/openomsi.exe"]) > 0 {
-		for _, base := range []string{bundledCoopFolder+"/programa/", "app/server-dinamico-p18/"} {
-			name := base+"bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav"
-			if _, included := payload[name]; included { continue }
+		for _, base := range []string{bundledCoopFolder + "/programa/", "app/server-dinamico-p18/"} {
+			name := base + "bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav"
+			if _, included := payload[name]; included {
+				continue
+			}
 			path := filepath.Join(dir, filepath.FromSlash(name))
 			if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size() < 16<<20 {
 				if digest, e := companyFileHash(path); e == nil && digest == "1436d630ecbf2660b441510a2481a1c1cb8a93f7b0d62b43b6f2389e842611" {
@@ -266,7 +268,9 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 	}
 	keepBackup := false
 	defer func() {
-		if !keepBackup { _ = os.RemoveAll(backupRoot) }
+		if !keepBackup {
+			_ = os.RemoveAll(backupRoot)
+		}
 	}()
 	previous := map[string]string{}
 	var order []string
@@ -294,8 +298,12 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 		var e error
 		if obsolete[name] {
 			_, e = os.Lstat(path)
-			if os.IsNotExist(e) { continue }
-		} else { equal, e = installedUpdateFileEquals(path, files[name]) }
+			if os.IsNotExist(e) {
+				continue
+			}
+		} else {
+			equal, e = installedUpdateFileEquals(path, files[name])
+		}
 		if e != nil && !os.IsNotExist(e) {
 			return state, e
 		}
@@ -318,11 +326,15 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 	// shutdown leaves both the plan and original files available for recovery.
 	sort.Strings(order)
 	journal, e := json.MarshalIndent(struct {
-		Files []string `json:"files"`
+		Files    []string          `json:"files"`
 		Previous map[string]string `json:"previous"`
 	}{order, previous}, "", "  ")
-	if e != nil { return state, e }
-	if e = writeSetupAtomic(filepath.Join(backupRoot, "pending.json"), journal); e != nil { return state, e }
+	if e != nil {
+		return state, e
+	}
+	if e = writeSetupAtomic(filepath.Join(backupRoot, "pending.json"), journal); e != nil {
+		return state, e
+	}
 	var written []string
 	defer func() {
 		if err == nil {
@@ -348,7 +360,11 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 			traceAutomaticUpdate(dir, "install-write "+name)
 		}
 		path := filepath.Join(dir, filepath.FromSlash(name))
-		if obsolete[name] { err = os.Remove(path) } else { err = writeSetupAtomic(path, files[name]) }
+		if obsolete[name] {
+			err = os.Remove(path)
+		} else {
+			err = writeSetupAtomic(path, files[name])
+		}
 		if err != nil {
 			return state, err
 		}
@@ -494,7 +510,6 @@ func restoreUpdateRollback(source, destination string) error {
 	return replaceSetupAtomicFile(name, destination)
 }
 
-
 // The exact eight user-approved V2 WAV files, distributed as the optional
 // Correcao_Vozes_PTBR_2.2.2.4_V2_mais_alta.zip. Keep them if present in an
 // installed Bridge. This never trusts an arbitrary replacement or network
@@ -505,17 +520,21 @@ var approvedPassengerVoiceV2Digests = map[string]string{
 	"ExitThanks_3.wav": "7f5c625b5c7ef05c484e382e072d536dde59846be6b8d5b5366bfbbef3d4199b",
 	"MissedStop_1.wav": "814a84c321db0aea89ac85c63eda68c808464941c69e7df37d33e2a869066890",
 	"MissedStop_2.wav": "69b509b818714030e34b7f3cb9083d1b459cd19ca37961c154302700f83206b4",
-	"OpenDoor_1.wav": "287ed8845e1d159e8659954bfcb5ec7c9e5488f2dcf864319d8efe266892628c",
-	"OpenDoor_2.wav": "18e1e2afe67216a7859f69350c33f2d30db29431f21dffa180a1bd5c55eb4372",
-	"OpenDoor_3.wav": "48aaf1808e202482cb8372800be8829235da7423aab82f9dd5c085d3101fb236",
+	"OpenDoor_1.wav":   "287ed8845e1d159e8659954bfcb5ec7c9e5488f2dcf864319d8efe266892628c",
+	"OpenDoor_2.wav":   "18e1e2afe67216a7859f69350c33f2d30db29431f21dffa180a1bd5c55eb4372",
+	"OpenDoor_3.wav":   "48aaf1808e202482cb8372800be8829235da7423aab82f9dd5c085d3101fb236",
 }
 
 // Recognize only the exact eight independently hashed, user-approved WAVs.
 func approvedPassengerVoiceV2Digest(name, actualSHA256 string) bool {
 	const prefix = "OpenOmsi Coop 0.3.41/programa/bcs-assets/PassengerVoices/pt-BR/"
-	if !strings.HasPrefix(name, prefix) { return false }
+	if !strings.HasPrefix(name, prefix) {
+		return false
+	}
 	part := strings.TrimPrefix(name, prefix)
-	if strings.ContainsAny(part, "/\\") { return false }
+	if strings.ContainsAny(part, "/\\") {
+		return false
+	}
 	expected, ok := approvedPassengerVoiceV2Digests[part]
 	return ok && expected == actualSHA256
 }
@@ -528,12 +547,17 @@ func approvedPassengerVoiceV2File(dir, name string) bool {
 	}
 	path := filepath.Join(dir, filepath.FromSlash(name))
 	file, err := os.Open(path)
-	if err != nil { return false }
+	if err != nil {
+		return false
+	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > (512<<10) { return false }
+	if err != nil || !info.Mode().IsRegular() || info.Size() > (512<<10) {
+		return false
+	}
 	fileHash := sha256.New()
-	if _, err := io.Copy(fileHash, file); err != nil { return false }
+	if _, err := io.Copy(fileHash, file); err != nil {
+		return false
+	}
 	return approvedPassengerVoiceV2Digest(name, fmt.Sprintf("%x", fileHash.Sum(nil)))
 }
-
