@@ -6,6 +6,18 @@ spec=importlib.util.spec_from_file_location('p15ui',root/'build-support/bridge22
 def main_window(self):
  return next((w for w in self.windows() if 'Host Agent ' in self.text(w)),None)
 m.NativeUI.main_window=main_window
+
+def select_map(self, controls, index):
+ combo=controls['map']
+ hwnd=combo['hwnd']
+ self.send(hwnd,0x14E,index)
+ # Finish the actual CBN_SELCHANGE handler before selecting the next map.
+ # A fixed 250 ms sleep does not ensure that an asynchronous posted command
+ # has run on a busy hosted Windows runner.
+ self.send(self.u.GetParent(hwnd),0x111,combo['id'] | (1 << 16),hwnd)
+ assert self.send(hwnd,0x147)==index,'Native map selection did not complete'
+
+m.NativeUI.select_map=select_map
 p=argparse.ArgumentParser();p.add_argument('package',type=Path);p.add_argument('--protocol',type=int,default=15);p.add_argument('--server',type=Path);p.add_argument('--report',type=Path);p.add_argument('--large-inventory',action='store_true');a=p.parse_args();package=a.package.resolve()
 with tempfile.TemporaryDirectory() as tmp:
  folder=Path(tmp);env=os.environ.copy()
@@ -40,9 +52,33 @@ with tempfile.TemporaryDirectory() as tmp:
    else:
     ui.set_values(controls,values);ui.select_map(controls,1);ui.select_map(controls,0);ui.assert_values(controls,values)
    assert bool(ui.send(clock, 0xF0)) == clock_enabled, 'Map switching reset admin clock setting'
-   ui.set_values(controls,values);ui.save(controls)
-   m.wait_for(lambda:all(json.loads(config.read_text())['maps']['ci-a'].get(k,False)==v for k,v in values.items()))
-   m.wait_for(lambda: json.loads(config.read_text()).get('allow_admin_time', False) == clock_enabled)
+   ui.set_values(controls,values)
+   save=controls['save']
+   assert ui.u.PostMessageW(ui.u.GetParent(save['hwnd']),0x111,save['id'],save['hwnd']), 'Could not send actual Save command'
+   def persisted():
+    settings=json.loads(config.read_text())
+    return all(settings['maps']['ci-a'].get(k,False)==v for k,v in values.items()) and settings.get('allow_admin_time',False)==clock_enabled
+   try:
+    m.wait_for(persisted,timeout=45 if a.large_inventory else 15)
+   except RuntimeError:
+    # Keep the strict assertions but provide evidence instead of an opaque
+    # timeout. Report field names, not passwords, keys or profile contents.
+    differences=[]
+    try:
+     settings=json.loads(config.read_text())
+     differences=[k for k,v in values.items() if settings['maps']['ci-a'].get(k,False)!=v]
+     if settings.get('allow_admin_time',False)!=clock_enabled:differences.append('allow_admin_time')
+    except (OSError,ValueError,KeyError):
+     differences=['configuration unreadable']
+    captions=[]
+    try:
+     captions=[ui.text(w) for w in ui.windows()]
+    except RuntimeError:
+     captions=['native UI unresponsive']
+    failure=dict(status='failed',phase='save_reopen' if reopen else 'first_save',different_fields=differences,windows=captions,process_exit=proc.poll())
+    (a.report or package/('native-p'+str(a.protocol)+'-controls.json')).write_text(json.dumps(failure,indent=2)+'\n')
+    print('ACTUAL HOST SAVE VALIDATION FAILED:',json.dumps(failure))
+    raise
    saved=json.loads(config.read_text())
    assert saved['maps']['ci-a']['future_map']=='keep'
    for key in ('host_key','room_id','control_key','server','company','future_private'):assert saved[key]==before[key],key
