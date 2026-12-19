@@ -38,9 +38,10 @@ func liveShiftClosed(text, id string) bool {
 	}
 	return false
 }
+
 type liveLogSelection struct {
-	trip liveBCSTrip
-	hof string
+	trip              liveBCSTrip
+	hof               string
 	wantRoute, closed bool
 }
 
@@ -199,11 +200,11 @@ func readLiveTripLog(path string) (string, error) {
 // drained on rotation; a checkpoint also detects truncation/rewrite in place.
 // No unbounded log body is held, and partial UTF-16 code units stay on disk.
 type liveLogCursor struct {
-	file *os.File
-	offset int64
-	bom []byte
-	line []byte
-	skip bool
+	file       *os.File
+	offset     int64
+	bom        []byte
+	line       []byte
+	skip       bool
 	checkpoint []byte
 }
 
@@ -288,7 +289,7 @@ func (c *liveLogCursor) read(accept func(string)) (bool, error) {
 			n -= n % 2
 		}
 		for pos := 0; pos < n; pos += width {
-			unit := buf[pos:pos+width]
+			unit := buf[pos : pos+width]
 			newline := unit[0] == '\n'
 			if width == 2 {
 				if c.bom[0] == 0xff {

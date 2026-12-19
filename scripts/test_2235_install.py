@@ -40,8 +40,9 @@ def wait_until(predicate,seconds,message):
     raise AssertionError(message)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('--baseline',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('--baseline',type=Path,required=True);p.add_argument('--existing-p18',action='store_true');a=p.parse_args()
     out=a.candidate.resolve();spec=json.loads((out/'coop-spec.json').read_text())
+    report_stem='one-click-install-p18' if a.existing_p18 else 'one-click-install'
     previous=embedded_payload((a.baseline/'Atualizar-Bridge.exe').read_bytes())
     expected_setup=hashlib.sha256((out/'runtime/Setup.exe').read_bytes()).hexdigest()
     old=None;updater=None;target=None
@@ -96,6 +97,17 @@ def main():
             p17 = private/'HostAgent-P17.local.json'
             original_p17 = json.dumps(dict(server=str(target/'app/server-dinamico-p17/openomsi.exe'),use_custom_server=True,company=dict(protocol=17,openomsi_version='0.3.52',future_company='keep'),maps={'ci-map':dict(voice=False,voice_radio=False,voice_range=135,public_server=False,require_hardware_id=False,admin_password='ci-private-admin')},host_key='ci-key',room_id='ci-room',control_key='ci-control',control_port=27199,future_private='keep')).encode()
             p17.write_bytes(original_p17)
+            p18 = private/'HostAgent-P18.local.json'
+            original_p18 = None
+            if a.existing_p18:
+                marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
+                current = json.loads(original_p17)
+                current.update(server=str(target/'app/server-dinamico-p18/openomsi.exe'),
+                               company=dict(protocol=18,openomsi_version=marker['openomsi_version'],future_company='existing-p18'),
+                               host_key='existing-p18-key',future_private='existing-p18-private')
+                current['maps']['ci-map']['voice_range'] = 240
+                original_p18 = json.dumps(current, indent=2).encode()
+                p18.write_bytes(original_p18)
 
         try:
             old=subprocess.Popen([str(setup)],cwd=target,env=env)
@@ -119,25 +131,29 @@ def main():
             assert note.read_text()=='preserve company preferences\n','unmanaged preferences changed'
             if p18_migration:
                 assert p17.read_bytes()==original_p17, 'P17 settings changed during the actual updater'
-                migrated=json.loads((private/'HostAgent-P18.local.json').read_bytes())
-                previous=json.loads(original_p17)
-                for field in ('maps','host_key','room_id','control_key','control_port','future_private'):
-                    assert migrated[field]==previous[field], 'P18 migration lost '+field
-                marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
-                assert migrated['company']==dict(protocol=18,openomsi_version=marker['openomsi_version'],future_company='keep')
-                assert os.path.samefile(migrated['server'],target/'app/server-dinamico-p18/openomsi.exe')
+                if a.existing_p18:
+                    assert p18.read_bytes()==original_p18, 'existing P18 preferences changed during update'
+                else:
+                    migrated=json.loads(p18.read_bytes())
+                    previous=json.loads(original_p17)
+                    for field in ('maps','host_key','room_id','control_key','control_port','future_private'):
+                        assert migrated[field]==previous[field], 'P18 migration lost '+field
+                    marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
+                    assert migrated['company']==dict(protocol=18,openomsi_version=marker['openomsi_version'],future_company='keep')
+                    assert os.path.samefile(migrated['server'],target/'app/server-dinamico-p18/openomsi.exe')
 
             wait_until(lambda:bool(windows()[1]),30,'updated Setup was not reopened visibly')
             log=(target/'app/setup-v1.1.3.log').read_text(errors='replace')
             assert 'automatic-update-install: <nil>' in log or 'automatic-update automatic-update-install: <nil>' in log,log[-6000:]
-            (out/'one-click-install-test.json').write_text(json.dumps({
+            (out/(report_stem+'-test.json')).write_text(json.dumps({
                 'status':'passed','actual_executable':'Atualizar-Bridge.exe',
                 'invocations':1,'running_old_setup_replaced':True,
                 'startup_acceptance_required':True,'coop_extraction_exercised':True,
                 'windows_crlf_acceptance_tested':True,
                 'full_previous_runtime_replaced_bytes':changed_bytes,
                 'real_previous_release_fixture':True,'rollback_storage':'disk','updater_architecture':'amd64',
-                'managed_files_verified':len(spec['files']),'p18_actual_updater_migration_tested':p18_migration,
+                'managed_files_verified':len(spec['files']),'p18_actual_updater_migration_tested':p18_migration and not a.existing_p18,
+                'existing_p18_preferences_preserved':a.existing_p18,
                 'unmanaged_preferences_preserved':True,'setup_reopened':True,
                 'setup_sha256':expected_setup,'windows_gameplay_tested':False,
             },indent=2)+'\n')
@@ -145,7 +161,7 @@ def main():
         finally:
             if target:
                 log=target/'app/setup-v1.1.3.log'
-                if log.exists():shutil.copy2(log,out/'one-click-install-setup.log')
+                if log.exists():shutil.copy2(log,out/(report_stem+'-setup.log'))
             user,opened=windows()
             for hwnd,pid in opened:user.PostMessageW(hwnd,0x10,0,0)
             time.sleep(0.3)

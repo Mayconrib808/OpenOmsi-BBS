@@ -167,8 +167,41 @@ func (g *setupGUI) scrollTo(top int) {
 		return
 	}
 	g.scrollTop = top
-	guiUser.NewProc("ScrollWindowEx").Call(g.window, 0, uintptr(int32(delta)), 0, 0, 0, 0, 7)
+	// Move every direct child, including controls initially outside the
+	// viewport. ScrollWindowEx can leave fully off-screen controls unmoved.
+	child, _, _ := guiUser.NewProc("GetWindow").Call(g.window, 5) // GW_CHILD
+	for child != 0 {
+		var bounds guiRect
+		guiUser.NewProc("GetWindowRect").Call(child, uintptr(unsafe.Pointer(&bounds)))
+		guiUser.NewProc("MapWindowPoints").Call(0, g.window, uintptr(unsafe.Pointer(&bounds)), 2)
+		guiUser.NewProc("SetWindowPos").Call(child, 0, uintptr(bounds.Left), uintptr(int(bounds.Top)+delta), 0, 0, 0x001D)
+		child, _, _ = guiUser.NewProc("GetWindow").Call(child, 2) // GW_HWNDNEXT
+	}
 	guiUser.NewProc("SetScrollPos").Call(g.window, 1, uintptr(top), 1)
+	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, 0x0581)
+}
+
+func (g *setupGUI) revealFocusedControl() {
+	if g.scrollMax == 0 {
+		return
+	}
+	focused, _, _ := guiUser.NewProc("GetFocus").Call()
+	if focused == 0 {
+		return
+	}
+	parent, _, _ := guiUser.NewProc("GetParent").Call(focused)
+	if parent != g.window {
+		return
+	}
+	var client, bounds guiRect
+	guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
+	guiUser.NewProc("GetWindowRect").Call(focused, uintptr(unsafe.Pointer(&bounds)))
+	guiUser.NewProc("MapWindowPoints").Call(0, g.window, uintptr(unsafe.Pointer(&bounds)), 2)
+	if bounds.Top < 0 {
+		g.scrollTo(g.scrollTop + int(bounds.Top) - 8)
+	} else if bounds.Bottom > client.Bottom {
+		g.scrollTo(g.scrollTop + int(bounds.Bottom-client.Bottom) + 8)
+	}
 }
 
 var activeSetupGUI *setupGUI
@@ -697,7 +730,7 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 		g.scrollTo(top)
 		return 0
 	case 0x020A: // WM_MOUSEWHEEL
-		g.scrollTo(g.scrollTop - int(int16(wparam>>16))/120*84)
+		g.scrollTo(g.scrollTop - int(int16(wparam>>16))*84/120)
 		return 0
 	case guiWMCommand:
 		if int(wparam&0xFFFF) == guiIDLanguage && (wparam>>16)&0xFFFF != 1 {
@@ -866,6 +899,9 @@ func runSetupGUI(dir string, smoke bool) error {
 	g.autoCheckUpdates = readSetupAutomaticUpdates(g.dir)
 	g.createControls()
 	if g.scrollMax > 0 {
+		var client guiRect
+		guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
+		g.scrollMax = max(0, 894-int(client.Bottom))
 		guiUser.NewProc("SetScrollRange").Call(g.window, 1, 0, uintptr(g.scrollMax), 1)
 	}
 	if g.language == 0 || g.multiplayer == 0 || g.autoStart == 0 || g.root == 0 || g.executable == 0 || g.profile == 0 || g.player == 0 || g.status == 0 {
@@ -941,48 +977,67 @@ func runSetupGUI(dir string, smoke bool) error {
 					guiUser.NewProc("DestroyWindow").Call(g.window)
 					return err
 				}
+				if g.scrollMax > 0 {
+					g.scrollTo(g.scrollMax)
+					var client, footer guiRect
+					guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
+					for _, id := range []int{guiIDLogs, guiIDTutorial, guiIDHost, guiIDCompany} {
+						button, _, _ := guiUser.NewProc("GetDlgItem").Call(g.window, uintptr(id))
+						guiUser.NewProc("GetWindowRect").Call(button, uintptr(unsafe.Pointer(&footer)))
+						guiUser.NewProc("MapWindowPoints").Call(0, g.window, uintptr(unsafe.Pointer(&footer)), 2)
+						if button == 0 || footer.Top < 0 || footer.Bottom > client.Bottom || footer.Right > client.Right {
+							return fmt.Errorf("Setup footer control %d is clipped after scrolling: %s", id, lang)
+						}
+					}
+					if err := captureSetupPreview(g.window, filepath.Join(previews, "setup-footer-"+lang+".png")); err != nil {
+						return err
+					}
+					g.scrollTo(0)
+				}
 				// A user can upgrade directly from any prior release. The
 				// changelog tour must include every unseen milestone, but
-				// never replay one the user already acknowledged. 2.2.2.1
-				// had no working tour, so Hotfix 3 -> Hotfix 1 shows BOTH.
+				// never replay one the user already acknowledged. The new
+				// 2.2.3.5 chapter precedes the complete Hotfix 2 history.
 				for _, tc := range []struct {
 					from   string
 					want   int
 					newest string
 				}{
-					{"2.2.3.4-hotfix.1", 1, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3.4", 2, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3.3", 3, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3.2-hotfix.1", 4, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3.2", 5, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3-hotfix.2", 7, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3-hotfix.1", 8, "2.2.3.4 HOTFIX 2"},
-					{"2.2.3", 9, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4-hotfix.5", 10, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4-hotfix.4", 11, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4-hotfix.3", 12, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.2-test.1", 17, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.2-test.2", 16, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.2-hotfix.1", 18, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.2", 19, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.1-hotfix.2", 20, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.1-hotfix.1", 21, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.1", 22, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2-hotfix.3", 23, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2-hotfix.2", 24, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2-hotfix.1", 25, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2", 25, "2.2.3.4 HOTFIX 2"},
-					{"2.2.1.9", 31, "2.2.3.4 HOTFIX 2"},
-					{"2.2.0.8", 32, "2.2.3.4 HOTFIX 2"},
-					{"", 32, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.3-test.1", 16, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.3", 15, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4", 14, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4-hotfix.1", 14, "2.2.3.4 HOTFIX 2"},
-					{"2.2.2.4-hotfix.2", 13, "2.2.3.4 HOTFIX 2"},
+					{"2.2.3.5", 1, "2.2.3.5"},
+					{"2.2.3.4-hotfix.2", 1, "2.2.3.5"},
+					{"2.2.3.4-hotfix.1", 2, "2.2.3.5"},
+					{"2.2.3.4", 3, "2.2.3.5"},
+					{"2.2.3.3", 4, "2.2.3.5"},
+					{"2.2.3.2-hotfix.1", 5, "2.2.3.5"},
+					{"2.2.3.2", 6, "2.2.3.5"},
+					{"2.2.3-hotfix.2", 8, "2.2.3.5"},
+					{"2.2.3-hotfix.1", 9, "2.2.3.5"},
+					{"2.2.3", 10, "2.2.3.5"},
+					{"2.2.2.4-hotfix.5", 11, "2.2.3.5"},
+					{"2.2.2.4-hotfix.4", 12, "2.2.3.5"},
+					{"2.2.2.4-hotfix.3", 13, "2.2.3.5"},
+					{"2.2.2.2-test.1", 18, "2.2.3.5"},
+					{"2.2.2.2-test.2", 17, "2.2.3.5"},
+					{"2.2.2.2-hotfix.1", 19, "2.2.3.5"},
+					{"2.2.2.2", 20, "2.2.3.5"},
+					{"2.2.2.1-hotfix.2", 21, "2.2.3.5"},
+					{"2.2.2.1-hotfix.1", 22, "2.2.3.5"},
+					{"2.2.2.1", 23, "2.2.3.5"},
+					{"2.2.2-hotfix.3", 24, "2.2.3.5"},
+					{"2.2.2-hotfix.2", 25, "2.2.3.5"},
+					{"2.2.2-hotfix.1", 26, "2.2.3.5"},
+					{"2.2.2", 26, "2.2.3.5"},
+					{"2.2.1.9", 32, "2.2.3.5"},
+					{"2.2.0.8", 33, "2.2.3.5"},
+					{"", 33, "2.2.3.5"},
+					{"2.2.2.3-test.1", 17, "2.2.3.5"},
+					{"2.2.2.3", 16, "2.2.3.5"},
+					{"2.2.2.4", 15, "2.2.3.5"},
+					{"2.2.2.4-hotfix.1", 15, "2.2.3.5"},
+					{"2.2.2.4-hotfix.2", 14, "2.2.3.5"},
 				} {
 					sections := selectLogSections(tc.from)
-					for i, label := range []string{"2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.2 HOTFIX 1", "2.2.3.2 • OPENOMSI 0.3.50", "2.2.3.1 • OPENOMSI 0.3.49", "🚌 2.2.3 HOTFIX 2", "♿ 2.2.3 HOTFIX 1", "♿ 2.2.3 • CADEIRANTES", "2.2.2.4 HOTFIX 5 • EMBARQUE", "2.2.2.4 HOTFIX 4 • ROTA P16"} {
+					for i, label := range []string{"2.2.3.5", "2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.2 HOTFIX 1", "2.2.3.2 • OPENOMSI 0.3.50", "2.2.3.1 • OPENOMSI 0.3.49", "🚌 2.2.3 HOTFIX 2", "♿ 2.2.3 HOTFIX 1", "♿ 2.2.3 • CADEIRANTES", "2.2.2.4 HOTFIX 5 • EMBARQUE", "2.2.2.4 HOTFIX 4 • ROTA P16"} {
 						if i < len(sections) && sections[i].label.pt != label {
 							return fmt.Errorf("changelog from %q has wrong release order at %d", tc.from, i)
 						}
@@ -990,7 +1045,7 @@ func runSetupGUI(dir string, smoke bool) error {
 					if len(sections) != tc.want {
 						return fmt.Errorf("changelog from %q expected %d chapters, got %d", tc.from, tc.want, len(sections))
 					}
-					if tc.want > 0 && (sections[0].label.pt != tc.newest || (tc.from == "2.2.2-hotfix.3" && sections[22].label.pt != "🚌 2.2.2.1 • NOVIDADES")) {
+					if tc.want > 0 && (sections[0].label.pt != tc.newest || (tc.from == "2.2.2-hotfix.3" && sections[23].label.pt != "🚌 2.2.2.1 • NOVIDADES")) {
 						return fmt.Errorf("changelog from %q has missing or wrong cumulative sections", tc.from)
 					}
 				}
@@ -1007,13 +1062,46 @@ func runSetupGUI(dir string, smoke bool) error {
 				}
 				var notesClient guiRect
 				guiUser.NewProc("GetClientRect").Call(notes, uintptr(unsafe.Pointer(&notesClient)))
-				for i, button := range changelogState.buttons {
-					var bounds guiRect
-					guiUser.NewProc("GetWindowRect").Call(button, uintptr(unsafe.Pointer(&bounds)))
-					guiUser.NewProc("MapWindowPoints").Call(0, notes, uintptr(unsafe.Pointer(&bounds)), 2)
-					if bounds.Top < 114 || bounds.Bottom > notesClient.Bottom-77 {
-						return fmt.Errorf("changelog navigation %d overlaps header/footer: %s (top=%d bottom=%d footer=%d)", i, lang, bounds.Top, bounds.Bottom, notesClient.Bottom-77)
+				// Drive every navigation page through the actual native controls.
+				state := changelogState
+				pages := (len(state.buttons) + state.pageSize - 1) / state.pageSize
+				for page := 0; page < pages; page++ {
+					if page > 0 {
+						guiUser.NewProc("SendMessageW").Call(notes, guiWMCommand, logIDNext, 0)
 					}
+					if state.page != page {
+						return fmt.Errorf("changelog did not open navigation page %d: %s", page, lang)
+					}
+					lastBottom := int32(114)
+					for i, button := range state.buttons {
+						visible, _, _ := guiUser.NewProc("IsWindowVisible").Call(button)
+						wantVisible := i/state.pageSize == page
+						if (visible != 0) != wantVisible {
+							return fmt.Errorf("wrong visibility for changelog section %d: %s", i, lang)
+						}
+						if !wantVisible {
+							continue
+						}
+						var bounds guiRect
+						guiUser.NewProc("GetWindowRect").Call(button, uintptr(unsafe.Pointer(&bounds)))
+						guiUser.NewProc("MapWindowPoints").Call(0, notes, uintptr(unsafe.Pointer(&bounds)), 2)
+						if bounds.Top < lastBottom || bounds.Bottom > notesClient.Bottom-158 || bounds.Bottom-bounds.Top < 40 {
+							return fmt.Errorf("changelog navigation %d has clipped or overlapping labels: %s (top=%d bottom=%d)", i, lang, bounds.Top, bounds.Bottom)
+						}
+						lastBottom = bounds.Bottom
+					}
+					if lang == "pt" {
+						guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, 0x0581)
+						if err := captureSetupPreview(notes, filepath.Join(previews, fmt.Sprintf("changelog-pt-page-%d.png", page+1))); err != nil {
+							return err
+						}
+					}
+				}
+				for page := pages - 1; page > 0; page-- {
+					guiUser.NewProc("SendMessageW").Call(notes, guiWMCommand, logIDPrevious, 0)
+				}
+				if state.page != 0 {
+					return fmt.Errorf("changelog could not return to the first navigation page")
 				}
 				done, _, _ := guiUser.NewProc("GetDlgItem").Call(notes, logIDDone)
 				var doneBounds guiRect
@@ -1111,6 +1199,9 @@ func runSetupGUI(dir string, smoke bool) error {
 		}
 		if dialog == 0 {
 			dialog, _, _ = guiUser.NewProc("IsDialogMessageW").Call(g.window, uintptr(unsafe.Pointer(&message)))
+		}
+		if dialog != 0 && changelogWindow == 0 && message.Message == 0x0100 && message.WParam == 9 {
+			g.revealFocusedControl()
 		}
 		if dialog == 0 {
 			guiUser.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&message)))

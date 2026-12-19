@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,8 @@ const (
 	logWMKeyDown     = 0x0100
 	logWMSize        = 0x0005
 	logIDDone        = 1401
+	logIDPrevious    = 1402
+	logIDNext        = 1403
 	logIDSectionBase = 1410
 )
 
@@ -40,6 +43,8 @@ type logWindowState struct {
 	section, scroll, maxScroll   int
 	heading, body, subhead, tiny uintptr
 	buttons                      []uintptr
+	page, pageSize               int
+	previous, next               uintptr
 }
 
 var changelogWindow uintptr
@@ -649,6 +654,42 @@ func logMeasure(dc uintptr, content string, r guiRect, font uintptr) int32 {
 	guiGDI.NewProc("SelectObject").Call(dc, old)
 	return r.Bottom - r.Top
 }
+// Keep release history accessible at modest screen sizes instead of shrinking
+// dozens of native buttons until their labels overlap.
+func (s *logWindowState) showPage(window uintptr, page int) {
+	if s.pageSize < 1 {
+		return
+	}
+	last := (len(s.buttons) - 1) / s.pageSize
+	if page < 0 || page > last {
+		return
+	}
+	s.page = page
+	first := page * s.pageSize
+	for i, button := range s.buttons {
+		if i < first || i >= first+s.pageSize {
+			guiUser.NewProc("ShowWindow").Call(button, 0)
+			continue
+		}
+		guiUser.NewProc("SetWindowPos").Call(button, 0, 17, uintptr(122+(i-first)*48), 232, 44, 0x0014)
+		guiUser.NewProc("ShowWindow").Call(button, 5)
+	}
+	for _, item := range []struct {
+		window uintptr
+		enabled bool
+	}{{s.previous, page > 0}, {s.next, page < last}} {
+		if item.window == 0 {
+			continue
+		}
+		var enabled uintptr
+		if item.enabled {
+			enabled = 1
+		}
+		guiUser.NewProc("EnableWindow").Call(item.window, enabled)
+	}
+	guiUser.NewProc("InvalidateRect").Call(window, 0, 1)
+}
+
 func logWindowPaint(window uintptr) {
 	state := changelogState
 	if state == nil {
@@ -684,6 +725,10 @@ func logWindowPaint(window uintptr) {
 	logFill(dc, guiRect{0, h - 77, w, h - 74}, guiRGB(43, 63, 89))
 	logTextDraw(dc, logL(g.config.Language, logT("📌  Algumas mudanças ainda precisam de testes em viagens reais.", "📌  Some changes still need testing in real journeys.", "📌  Einige Änderungen benötigen noch Tests im Spiel.")), guiRect{26, h - 65, w - 245, h - 28}, state.tiny, muted, 0x0010)
 	sections := logSections()
+	if state.pageSize > 0 && len(sections) > state.pageSize {
+		pages := (len(sections) + state.pageSize - 1) / state.pageSize
+		logTextDraw(dc, fmt.Sprintf("%d / %d", state.page+1, pages), guiRect{18, h - 154, 250, h - 134}, state.tiny, muted, 0x0001|0x0020)
+	}
 	if state.section < 0 || state.section >= len(sections) {
 		state.section = 0
 	}
@@ -694,19 +739,25 @@ func logWindowPaint(window uintptr) {
 	save, _, _ := guiGDI.NewProc("SaveDC").Call(dc)
 	guiGDI.NewProc("IntersectClipRect").Call(dc, uintptr(x0), uintptr(top), uintptr(x1), uintptr(bottom))
 	y := top + 8 - int32(state.scroll)
-	logFill(dc, guiRect{x0, y, x0 + 5, y + 42}, selected.accent)
-	logTextDraw(dc, logL(g.config.Language, selected.label), guiRect{x0 + 16, y, x1 - 18, y + 37}, state.heading, white, 0x0020)
-	y += 52
+	headingHeight := logMeasure(dc, logL(g.config.Language, selected.label), guiRect{x0 + 16, y, x1 - 18, y + 150}, state.heading)
+	logFill(dc, guiRect{x0, y, x0 + 5, y + headingHeight + 8}, selected.accent)
+	logTextDraw(dc, logL(g.config.Language, selected.label), guiRect{x0 + 16, y, x1 - 18, y + headingHeight + 5}, state.heading, white, 0x0010)
+	y += headingHeight + 20
 	for _, item := range selected.entries {
 		head := logL(g.config.Language, item.title)
 		body := logL(g.config.Language, item.body)
-		bodyRect := guiRect{x0 + 24, y + 52, x1 - 26, y + 52}
-		bodyHeight := logMeasure(dc, body, guiRect{Left: bodyRect.Left, Top: bodyRect.Top, Right: bodyRect.Right, Bottom: bodyRect.Top + 500}, state.body)
-		cardHeight := int32(71) + bodyHeight
+		headRect := guiRect{x0 + 22, y + 12, x1 - 20, y + 120}
+		headHeight := logMeasure(dc, head, headRect, state.subhead)
+		headRect.Bottom = headRect.Top + headHeight
+		bodyTop := headRect.Bottom + 10
+		bodyRect := guiRect{x0 + 24, bodyTop, x1 - 28, bodyTop + 500}
+		bodyHeight := logMeasure(dc, body, bodyRect, state.body)
+		bodyRect.Bottom = bodyTop + bodyHeight
+		cardHeight := bodyRect.Bottom - y + 16
 		logFill(dc, guiRect{x0 + 2, y, x1 - 9, y + cardHeight}, guiRGB(31, 46, 68))
 		logFill(dc, guiRect{x0 + 2, y, x0 + 7, y + cardHeight}, selected.accent)
-		logTextDraw(dc, head, guiRect{x0 + 22, y + 12, x1 - 20, y + 47}, state.subhead, guiRGB(232, 245, 255), 0x0010)
-		logTextDraw(dc, body, guiRect{x0 + 24, y + 51, x1 - 28, y + 52 + bodyHeight}, state.body, guiRGB(186, 204, 224), 0x0010)
+		logTextDraw(dc, head, headRect, state.subhead, guiRGB(232, 245, 255), 0x0010)
+		logTextDraw(dc, body, bodyRect, state.body, guiRGB(186, 204, 224), 0x0010)
 		y += cardHeight + 14
 	}
 	y += 12
@@ -787,9 +838,25 @@ func changelogWindowProc(window uintptr, message uint32, wparam, lparam uintptr)
 		return 0
 	case guiWMCommand:
 		id := int(wparam & 0xffff)
+		if (id == logIDPrevious || id == logIDNext) && changelogState != nil {
+			state := changelogState
+			page := state.page - 1
+			if id == logIDNext {
+				page = state.page + 1
+			}
+			if page >= 0 && page*state.pageSize < len(state.buttons) {
+				state.showPage(window, page)
+				state.section, state.scroll = page*state.pageSize, 0
+				guiUser.NewProc("SetFocus").Call(state.buttons[state.section])
+			}
+			return 0
+		}
 		if id >= logIDSectionBase && id < logIDSectionBase+len(logSections()) {
 			if changelogState != nil {
 				changelogState.section = id - logIDSectionBase
+				if page := changelogState.section / changelogState.pageSize; page != changelogState.page {
+					changelogState.showPage(window, page)
+				}
 				changelogState.scroll = 0
 				for _, button := range changelogState.buttons {
 					guiUser.NewProc("InvalidateRect").Call(button, 0, 1)
@@ -843,7 +910,21 @@ func changelogWindowProc(window uintptr, message uint32, wparam, lparam uintptr)
 		if chosen && int(item.ID) != logIDDone {
 			logFill(dc, guiRect{item.Rect.Left, item.Rect.Top, item.Rect.Left + 5, item.Rect.Bottom}, logSections()[changelogState.section].accent)
 		}
-		logTextDraw(dc, guiText(item.Window), guiRect{item.Rect.Left + 12, item.Rect.Top, item.Rect.Right - 8, item.Rect.Bottom}, g.font, fgcolor, 0x0000|0x0004|0x0020)
+		if item.State&0x0004 != 0 {
+			fgcolor = guiRGB(112, 130, 148)
+		}
+		label := guiText(item.Window)
+		bounds := guiRect{item.Rect.Left + 12, item.Rect.Top, item.Rect.Right - 8, item.Rect.Bottom}
+		if int(item.ID) >= logIDSectionBase {
+			h := logMeasure(dc, label, bounds, g.smallFont)
+			bounds.Top += max(0, (bounds.Bottom-bounds.Top-h)/2)
+			logTextDraw(dc, label, bounds, g.smallFont, fgcolor, 0x0010|0x8000)
+		} else {
+			logTextDraw(dc, label, bounds, g.font, fgcolor, 0x0001|0x0004|0x0020)
+		}
+		if item.State&0x0010 != 0 {
+			guiUser.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&item.Rect)))
+		}
 		return 1
 	}
 	result, _, _ := guiUser.NewProc("DefWindowProcW").Call(window, uintptr(message), wparam, lparam)
@@ -868,6 +949,9 @@ func (g *setupGUI) showReleaseChangelog(force bool) uintptr {
 		// left by the last release window if available.
 		from, _ = os.ReadFile(filepath.Join(appDir(g.dir), "changelog-seen.txt"))
 	}
+	if g.smoke {
+		from = nil // Exercise the full cumulative navigation in the real window.
+	}
 	shownLogSections = selectLogSections(string(from))
 	instance, _, _ := setupKernel.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := guiUser.NewProc("LoadCursorW").Call(0, 32512)
@@ -880,12 +964,18 @@ func (g *setupGUI) showReleaseChangelog(force bool) uintptr {
 	var parent guiRect
 	guiUser.NewProc("GetWindowRect").Call(g.window, uintptr(unsafe.Pointer(&parent)))
 	width, height := int(rect.Right-rect.Left), int(rect.Bottom-rect.Top)
-	x, y := int(parent.Left)+(int(parent.Right-parent.Left)-width)/2, int(parent.Top)
-	if x < 0 {
-		x = 0
+	var work guiRect
+	metrics, _, _ := guiUser.NewProc("SystemParametersInfoW").Call(0x0030, 0, uintptr(unsafe.Pointer(&work)), 0)
+	if metrics != 0 {
+		width = min(width, int(work.Right-work.Left)-12)
+		height = min(height, int(work.Bottom-work.Top)-12)
 	}
-	if y < 0 {
-		y = 0
+	x, y := int(parent.Left)+(int(parent.Right-parent.Left)-width)/2, int(parent.Top)
+	if metrics != 0 {
+		x = max(int(work.Left), min(x, int(work.Right)-width))
+		y = max(int(work.Top), min(y, int(work.Bottom)-height))
+	} else {
+		x, y = max(0, x), max(0, y)
 	}
 	window, _, _ := guiUser.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(winPtr("OpenOMSI BCS Bridge  •  "+changelogSeenVersion))), style, uintptr(x), uintptr(y), uintptr(width), uintptr(height), g.window, 0, instance, 0)
 	if window == 0 {
@@ -903,29 +993,21 @@ func (g *setupGUI) showReleaseChangelog(force bool) uintptr {
 		guiUser.NewProc("SendMessageW").Call(hwnd, guiWMSetFont, g.font, 1)
 		return hwnd
 	}
-	// Fit every cumulative release section above the footer, including the
-	// complete history shown to users upgrading from an old installation.
-	// Keep ALL section buttons above the footer at the actual client height.
-	tabTop, tabStep, tabHeight := 152, 65, 54
-	if len(logSections()) > 8 {
-		tabTop, tabStep, tabHeight = 141, 48, 42
-	}
-	if len(logSections()) > 11 {
-		tabTop, tabStep, tabHeight = 130, 33, 30
-	}
-	if len(logSections()) > 15 {
-		tabTop, tabStep, tabHeight = 118, 26, 24
-	}
-	if count := len(logSections()); count > 0 {
-		if step := (clientHeight - 90 - tabTop) / count; step < tabStep {
-			tabStep = step
-			tabHeight = tabStep - 2
-		}
-	}
-	for i, s := range logSections() {
-		hwnd := control(logL(g.config.Language, s.label), 17, tabTop+i*tabStep, 232, tabHeight, logIDSectionBase+i)
+	// Eight normal-sized rows are easier to scan than compressed text.
+	// Reserve the footer, a page indicator, and the previous/next controls.
+	changelogState.pageSize = max(1, min(8, (clientHeight-158-122)/48))
+	for i, section := range logSections() {
+		hwnd := control(logL(g.config.Language, section.label), 17, 122, 232, 44, logIDSectionBase+i)
 		changelogState.buttons = append(changelogState.buttons, hwnd)
+		guiUser.NewProc("ShowWindow").Call(hwnd, 0)
 	}
+	if len(logSections()) > changelogState.pageSize {
+		previous := logL(g.config.Language, logT6("Anterior", "Previous", "Zurück", "Anterior", "Précédent", "Назад"))
+		next := logL(g.config.Language, logT6("Próxima", "Next", "Weiter", "Siguiente", "Suivant", "Далее"))
+		changelogState.previous = control(previous, 17, clientHeight-128, 110, 36, logIDPrevious)
+		changelogState.next = control(next, 139, clientHeight-128, 110, 36, logIDNext)
+	}
+	changelogState.showPage(window, 0)
 	done := control(logL(g.config.Language, logT("✓ VAMOS JOGAR", "✓ LET'S PLAY", "✓ LOS GEHT'S")), clientWidth-270, clientHeight-64, 230, 44, logIDDone)
 	guiUser.NewProc("EnableWindow").Call(g.window, 0)
 	guiUser.NewProc("ShowWindow").Call(window, 1)
@@ -1174,6 +1256,7 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+	from = strings.TrimSpace(from)
 	newest := logSection{
 		label:  logT("2.2.3.5", "2.2.3.5", "2.2.3.5"),
 		accent: logAccent(239, 179, 99),
@@ -1184,7 +1267,7 @@ func selectLogSections(from string) []logSection {
 			{logT("Trânsito e acessibilidade", "Traffic and accessibility", "Verkehr und Barrierefreiheit"), logT("Correções na seleção de veículos, detecção de acessibilidade e reprodução de falas.", "Fixes for vehicle selection, accessibility detection and speech.", "Korrekturen bei Fahrzeugauswahl, Barrierefreiheit und Sprachausgabe.")},
 		},
 	}
-	if from == changelogSeenVersion || strings.TrimSpace(from) == "2.2.3.4-hotfix.2" {
+	if from == changelogSeenVersion || from == "2.2.3.4-hotfix.2" {
 		return []logSection{newest}
 	}
 	return append([]logSection{newest}, select2234HF2LogSections(from)...)

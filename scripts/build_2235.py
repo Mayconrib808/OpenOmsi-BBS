@@ -177,8 +177,11 @@ def main():
         work = Path(folder)
         for name in build.PROGRAMS['Setup.exe']:
             shutil.copy2(SRC / name, work / name)
+        shutil.copy2(SRC / 'setup_changelog_hotfix1_test.go', work / 'setup_changelog_hotfix1_test.go')
         (work / 'go.mod').write_text('module openomsi-bbs/setup\n\ngo 1.23.2\n')
         resources = setup_resources.prepare(work, SRC / 'resources')
+        run(['go', 'test', '-count=1', '-run=Test2235ChangelogIncludesOnlyUnseenReleases', '.'],
+            cwd=work, env=env, timeout=120)
         flags = '-s -w -H=windowsgui' + ' -X=main.bundledPluginHostSHA256=' + sha(payload['app/compat/omsi-plugin-host32.exe'])
         flags += ' -X=main.activationPinnedRuntimeSHA256=' + ':'.join(sha(payload[n]) for n in pinned)
         flags += ' -X=main.bridgeUpdateOrigin=' + ORIGIN + ' -X=main.bridgeUpdateSequence=' + str(SEQUENCE)
@@ -197,7 +200,14 @@ def main():
         stream.seek(64); stream.write(original)
     for folder in (runtime / COOP / 'programa', runtime / 'app/server-dinamico-p18'):
         run([str(folder / 'openomsi.exe'), '--self-test'], cwd=folder, timeout=90)
-    run([str(runtime / 'Setup.exe'), '--gui-smoke'], cwd=runtime, env=dict(os.environ, BRIDGE_SETUP_PREVIEWS=str(out / 'setup-previews')), timeout=120)
+    try:
+        run([str(runtime / 'Setup.exe'), '--gui-smoke'], cwd=runtime,
+            env=dict(os.environ, BRIDGE_SETUP_PREVIEWS=str(out / 'setup-previews')), timeout=120)
+    finally:
+        setup_log = runtime / 'app/setup-v1.1.3.log'
+        if setup_log.exists():
+            shutil.copyfile(setup_log, out / 'setup-smoke.log')
+            print((out / 'setup-smoke.log').read_text(encoding='utf-8', errors='replace')[-4000:])
     payload['Setup.exe'] = (runtime / 'Setup.exe').read_bytes()
     embedded = SRC / 'bridge_update_payload.zip'
     assert not embedded.exists()
@@ -214,6 +224,8 @@ def main():
     assert embedded_payload(installer) == payload and len(installer) < 25 << 20
     assert all(sha(payload[n]) == old['components_sha256'][n] for n in payload if n not in [*adapters, 'Setup.exe'])
     run(['python', str(ROOT / 'scripts/test_2235_install.py'), str(out), '--baseline', str(approved)], timeout=420)
+    run(['python', str(ROOT / 'scripts/test_2235_install.py'), str(out), '--baseline', str(approved), '--existing-p18'], timeout=420)
+    assert js(out / 'one-click-install-p18-test.json')['existing_p18_preferences_preserved']
 
     report = dict(old)
     report.update(native_candidate_commit=COMMIT, native_build_commit=COMMIT, native_candidate_run=RUN,
@@ -224,7 +236,7 @@ def main():
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
                   coop_archive_sha256=new_spec['sha256'], p18_host_hashes=host_hashes,
                   p18_runtime_verified=True, p18_digest_verified=True, p18_bus_transfers_tested=True,
-                  desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, setup_redesigned=True)
+                  desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, setup_redesigned=True)
     (out / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
     print('Verified Windows hotfix', VERSION, report['updater_sha256'], len(parts), 'parts')
 
