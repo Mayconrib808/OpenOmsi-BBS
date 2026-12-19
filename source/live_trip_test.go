@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func liveTestBlock(id, line, tour string) string {
@@ -249,6 +251,7 @@ func testLiveTripMonitorHandoff(t *testing.T, appliedPhase string, signOK, accep
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(m.cursor.close)
 	b, _ := os.ReadFile("testdata/bbs-before.odr")
 	native := filepath.Join(root, "native.odr")
 	_ = os.WriteFile(native, b, 0600)
@@ -357,5 +360,108 @@ func TestLiveTripPatchKeepsBaseIntegrityChecks(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "docs/PATCH-HOST-SHA256.txt"), []byte(fmt.Sprintf("%x  Setup.exe\n", sha256.Sum256([]byte("different setup")))), 0600)
 	if _, e := verifyPackage(dir); e == nil {
 		t.Fatal("conflicting patch pair accepted")
+	}
+}
+
+func appendLiveLog(t *testing.T, path string, data []byte) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+}
+
+func newCursorTestMonitor(t *testing.T, encoding func(string) []byte) (*liveTripMonitor, string) {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "log.txt")
+	if err := os.WriteFile(path, encoding(liveTestBlock("1001", "130", "09")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newLiveTripMonitor(Config{Root: root, BCSLog: path}, pedepeNativeInvocation{
+		Map: "maps/Test/global.cfg", Bus: gatewayTestKnown, Line: "130", Tour: "09", Trip: "04:05",
+	}, root, filepath.Join(root, "adapter.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.cursor.close)
+	return m, path
+}
+
+func TestLiveTripLogBurstKeepsClosureBeyondOldTail(t *testing.T) {
+	m, path := newCursorTestMonitor(t, func(s string) []byte { return []byte(s) })
+	appendLiveLog(t, path, []byte("Schicht abschließen: 1001\n"+strings.Repeat("irrelevant BCS log entry\n", 120000)+liveTestBlock("1002", "454", "03")))
+	now := time.Now()
+	m.poll(now, nil)
+	if !m.closed || m.selection.trip.ID != "1002" || m.pending != nil {
+		t.Fatal("lost closure or newest trip in large burst", m.closed, m.selection.trip)
+	}
+	m.poll(now.Add(2*time.Second), nil)
+	if m.pending == nil || m.pending.ID != "1002" {
+		t.Fatal("next trip was not prepared after catch-up")
+	}
+}
+
+func TestLiveTripLogRotationAndTruncation(t *testing.T) {
+	m, path := newCursorTestMonitor(t, func(s string) []byte { return []byte(s) })
+	old := path + ".old"
+	if err := os.Rename(path, old); err != nil {
+		t.Fatal(err)
+	}
+	appendLiveLog(t, old, []byte("Schicht abschließen: 1001\n"))
+	if err := os.WriteFile(path, []byte(liveTestBlock("1002", "454", "03")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	m.poll(now, nil)
+	if !m.closed || m.selection.trip.ID != "1002" {
+		t.Fatal("lost closure during rotation", m.closed, m.selection.trip)
+	}
+	if err := os.WriteFile(path, []byte(liveTestBlock("1003", "455", "04")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.poll(now.Add(2*time.Second), nil)
+	if m.pending != nil || m.selection.trip.ID != "1003" {
+		t.Fatal("reused stale selection after log rewrite", m.selection.trip)
+	}
+	m.poll(now.Add(4*time.Second), nil)
+	if m.pending == nil || m.pending.ID != "1003" {
+		t.Fatal("replacement shift was not prepared")
+	}
+}
+
+func TestLiveTripLogUTF16PartialEvent(t *testing.T) {
+	encode := func(s string) []byte {
+		units := utf16.Encode([]rune(s))
+		data := make([]byte, len(units)*2)
+		for i, unit := range units {
+			binary.LittleEndian.PutUint16(data[i*2:], unit)
+		}
+		return data
+	}
+	m, path := newCursorTestMonitor(t, func(s string) []byte {
+		return append([]byte{0xff, 0xfe}, encode(s)...)
+	})
+	data := encode("Schicht abschließen: 1001\n" + liveTestBlock("1002", "454", "03"))
+	split := len(encode("Schicht abschlie")) + 1 // Split the UTF-16 code unit for ß.
+	appendLiveLog(t, path, data[:split])
+	now := time.Now()
+	m.poll(now, nil)
+	if m.closed {
+		t.Fatal("partial completion event accepted")
+	}
+	appendLiveLog(t, path, data[split:])
+	m.poll(now.Add(time.Second), nil)
+	if !m.closed || m.selection.trip.ID != "1002" || m.pending != nil {
+		t.Fatal("split UTF-16 event was lost", m.selection.trip)
+	}
+	m.poll(now.Add(3*time.Second), nil)
+	if m.pending == nil || m.pending.ID != "1002" {
+		t.Fatal("UTF-16 next trip not prepared")
 	}
 }

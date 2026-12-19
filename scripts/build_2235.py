@@ -10,6 +10,7 @@ BASE_SHA = '7bbb75f5cbda36fb43fd21f6a98478dc7ab3e3d0c87d01cbbad1cef14e3f6bec'
 BASE_COOP = '29ebf6ab50f2365d3e0a00cf72f9f21615c53a16f9679c74a4f767e807a4cd32'
 OLD_GAME = 'c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb'
 CANDIDATE_GAME = 'c33d35dd8e962e4b703e13c29c4c7569ed1e8e5fb606d92175bc46b13dc12cd1'
+CANDIDATE_GAME_SIZE = 116946944
 
 
 def main():
@@ -62,7 +63,7 @@ def main():
     native = ROOT / 'native'
     source = native / 'openomsi-source.tar.gz'
     assert file_sha(native / 'openomsi.exe') == GAME == CANDIDATE_GAME
-    game_flags = ' -X=main.p18CandidateSize=' + str((native / 'openomsi.exe').stat().st_size)
+    assert (native / 'openomsi.exe').stat().st_size == CANDIDATE_GAME_SIZE
     changed, removed = set(), set()
     for base in (COOP + '/programa/', 'app/server-dinamico-p18/'):
         assert file_sha(native / 'steam_api64.dll') == file_sha(runtime / base / 'steam_api64.dll')
@@ -111,8 +112,7 @@ def main():
                       OPENOMSI_GATEWAY_TEST_PYTHON=sys.executable)
     sources = [*build.TEST_COMMON, 'process_teststub_test.go', 'company_host_process_windows.go',
                'openomsi_probe_windows.go', *build.TEST_FILES]
-    run(['go','test','-count=1','-timeout=5m','-v','-ldflags=' + game_flags.strip(),
-         '-run=^Test(P18StartupContract|CompanyGatewayOfficialRuntime)$',
+    run(['go','test','-count=1','-timeout=5m','-v','-run=^Test(P18StartupContract|CompanyGatewayOfficialRuntime)$',
          *sources], cwd=SRC, env=env_native, timeout=360)
     # The isolated test copy must never be added to the distribution.
     for copy in server.parent.glob('OpenOmsi_BBS_Dedicated_*.exe'):
@@ -124,7 +124,7 @@ def main():
                     GOTOOLCHAIN='local', GO111MODULE='off', GOEXPERIMENT='')
     host_hashes = {}
     for name in ('HostAgent.exe', 'CompanyHost.exe'):
-        flags = '-s -w' + game_flags + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
+        flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
         run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
              '-o', str(host_dir / name), *build.PROGRAMS[name]], cwd=SRC, env=env_host)
         host_hashes[name] = file_sha(host_dir / name)
@@ -169,7 +169,7 @@ def main():
     # Carry the BCS profile fix into both entry points and bind their new digests.
     adapters = pinned[:2]
     for name in adapters:
-        flags = '-s -w' + game_flags + (' -H=windowsgui' if name == 'PeDePeAdapter/openomsi.exe' else '')
+        flags = '-s -w' + (' -H=windowsgui' if name == 'PeDePeAdapter/openomsi.exe' else '')
         run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
              '-o', str(runtime / name), *build.PROGRAMS[name]], cwd=SRC, env=dict(env, GO111MODULE='off'))
         payload[name] = (runtime / name).read_bytes()
@@ -179,7 +179,7 @@ def main():
             shutil.copy2(SRC / name, work / name)
         (work / 'go.mod').write_text('module openomsi-bbs/setup\n\ngo 1.23.2\n')
         resources = setup_resources.prepare(work, SRC / 'resources')
-        flags = '-s -w -H=windowsgui' + game_flags + ' -X=main.bundledPluginHostSHA256=' + sha(payload['app/compat/omsi-plugin-host32.exe'])
+        flags = '-s -w -H=windowsgui' + ' -X=main.bundledPluginHostSHA256=' + sha(payload['app/compat/omsi-plugin-host32.exe'])
         flags += ' -X=main.activationPinnedRuntimeSHA256=' + ':'.join(sha(payload[n]) for n in pinned)
         flags += ' -X=main.bridgeUpdateOrigin=' + ORIGIN + ' -X=main.bridgeUpdateSequence=' + str(SEQUENCE)
         run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags, '-o', str(runtime / 'Setup.exe'), '.'], cwd=work, env=env)

@@ -38,40 +38,61 @@ func liveShiftClosed(text, id string) bool {
 	}
 	return false
 }
-func readLiveBCSTrip(text string) (liveBCSTrip, error) {
-	var t liveBCSTrip
-	ids := liveShiftRE.FindAllStringSubmatchIndex(text, -1)
-	if len(ids) == 0 {
-		return t, fmt.Errorf("no BCS shift identity")
+type liveLogSelection struct {
+	trip liveBCSTrip
+	hof string
+	wantRoute, closed bool
+}
+
+func (s *liveLogSelection) accept(line string) {
+	if i := strings.Index(line, "Zielpfad Hof-Datei:"); i >= 0 {
+		s.hof = strings.TrimSpace(line[i+len("Zielpfad Hof-Datei:"):])
 	}
-	m := ids[len(ids)-1]
-	t.ID = text[m[2]:m[3]]
-	// HOF selection precedes Schicht ID. Keep the most recent selection, but
-	// never parse an older complete trip when the newest block is incomplete.
-	for _, line := range strings.Split(text[:m[0]], "\n") {
-		if i := strings.Index(line, "Zielpfad Hof-Datei:"); i >= 0 {
-			t.Hof = strings.TrimSpace(line[i+len("Zielpfad Hof-Datei:"):])
+	if v := liveShiftRE.FindStringSubmatch(line); len(v) == 2 {
+		s.trip = liveBCSTrip{ID: v[1], Hof: s.hof}
+		s.wantRoute, s.closed = false, false
+	}
+	if s.trip.ID == "" {
+		return
+	}
+	if v := liveClosedRE.FindStringSubmatch(line); len(v) == 2 && v[1] == s.trip.ID {
+		s.closed = true
+	}
+	if s.wantRoute {
+		s.wantRoute = false
+		if u := liveUmlaufRE.FindStringSubmatch(strings.TrimSpace(line)); len(u) == 2 {
+			s.trip.Tour = strings.TrimSpace(u[1])
+			s.trip.Route = strings.TrimSpace(liveUmlaufRE.ReplaceAllString(strings.TrimSpace(line), ""))
 		}
 	}
-	lines := strings.Split(text[m[0]:], "\n")
-	for i, line := range lines {
-		if j := strings.Index(line, "Karte:"); j >= 0 {
-			t.Map = strings.TrimSpace(line[j+6:])
-		}
-		if v := liveTourRE.FindStringSubmatch(line); len(v) == 4 {
-			t.Start, t.End, t.Line = v[1], v[2], strings.TrimSpace(v[3])
-			if i+1 < len(lines) {
-				if u := liveUmlaufRE.FindStringSubmatch(strings.TrimSpace(lines[i+1])); len(u) == 2 {
-					t.Tour = strings.TrimSpace(u[1])
-					t.Route = strings.TrimSpace(liveUmlaufRE.ReplaceAllString(strings.TrimSpace(lines[i+1]), ""))
-				}
-			}
-		}
+	if i := strings.Index(line, "Karte:"); i >= 0 {
+		s.trip.Map = strings.TrimSpace(line[i+len("Karte:"):])
 	}
-	if t.Map == "" || t.Line == "" || t.Tour == "" || t.Start == "" || t.End == "" || t.Route == "" || liveShiftClosed(text, t.ID) {
+	if v := liveTourRE.FindStringSubmatch(line); len(v) == 4 {
+		s.trip.Start, s.trip.End, s.trip.Line = v[1], v[2], strings.TrimSpace(v[3])
+		s.trip.Route, s.trip.Tour = "", ""
+		s.wantRoute = true
+	}
+}
+
+func (s *liveLogSelection) selected() (liveBCSTrip, error) {
+	t := s.trip
+	if t.ID == "" || t.Map == "" || t.Line == "" || t.Tour == "" || t.Start == "" || t.End == "" || t.Route == "" || s.closed {
 		return t, fmt.Errorf("BCS selection is incomplete or closed")
 	}
 	return t, nil
+}
+
+func readLiveBCSTrip(text string) (liveBCSTrip, error) {
+	var selection liveLogSelection
+	for _, line := range strings.Split(text, "\n") {
+		selection.accept(line)
+	}
+	t, err := selection.selected()
+	if err == nil && liveShiftClosed(text, t.ID) {
+		return t, fmt.Errorf("BCS selection is incomplete or closed")
+	}
+	return t, err
 }
 
 type liveTripCommand struct {
@@ -121,8 +142,9 @@ type liveTripMonitor struct {
 	retryID                          string
 	retryAt                          time.Time
 	retries                          int
-	logInfo                          os.FileInfo
-	logText                          string
+	cursor                           liveLogCursor
+	selection                        liveLogSelection
+	closeObserved, historyFull       bool
 }
 
 func findLiveBCSLog(c Config) string {
@@ -140,7 +162,7 @@ func findLiveBCSLog(c Config) string {
 }
 
 func readLiveTripLog(path string) (string, error) {
-	f, e := os.Open(path)
+	f, e := openLiveBCSLog(path)
 	if e != nil {
 		return "", e
 	}
@@ -173,6 +195,188 @@ func readLiveTripLog(path string) (string, error) {
 	return decodeText(b), nil
 }
 
+// Each pass consumes only complete appended lines. Keep the old handle until
+// drained on rotation; a checkpoint also detects truncation/rewrite in place.
+// No unbounded log body is held, and partial UTF-16 code units stay on disk.
+type liveLogCursor struct {
+	file *os.File
+	offset int64
+	bom []byte
+	line []byte
+	skip bool
+	checkpoint []byte
+}
+
+const liveLogReadBudget int64 = 8 << 20
+
+func (c *liveLogCursor) close() {
+	if c.file != nil {
+		_ = c.file.Close()
+		c.file = nil
+	}
+}
+
+func (c *liveLogCursor) reset(tail bool) error {
+	info, err := c.file.Stat()
+	if err != nil {
+		return err
+	}
+	c.offset, c.bom, c.line, c.checkpoint = 0, nil, nil, nil
+	c.skip = false
+	head := make([]byte, 2)
+	if n, _ := c.file.ReadAt(head, 0); n == 2 && (bytes.Equal(head, []byte{0xff, 0xfe}) || bytes.Equal(head, []byte{0xfe, 0xff})) {
+		c.bom = head
+		c.offset = 2
+	}
+	if tail && info.Size() > 2<<20 {
+		c.offset = info.Size() - (2 << 20)
+		if len(c.bom) != 0 {
+			c.offset -= c.offset % 2
+		}
+		c.skip = true // The first line may have started before the tail.
+	}
+	return nil
+}
+
+func (c *liveLogCursor) open(path string, tail bool) error {
+	f, err := openLiveBCSLog(path)
+	if err != nil {
+		return err
+	}
+	c.file = f
+	if err := c.reset(tail); err != nil {
+		c.close()
+		return err
+	}
+	return nil
+}
+
+func (c *liveLogCursor) decodeLine() string {
+	if len(c.bom) == 0 {
+		return decodeText(c.line)
+	}
+	return decodeText(append(append([]byte(nil), c.bom...), c.line...))
+}
+
+func (c *liveLogCursor) read(accept func(string)) (bool, error) {
+	// A rotated file may be created empty before its UTF-16 BOM is written.
+	if c.offset == 0 {
+		if err := c.reset(false); err != nil {
+			return false, err
+		}
+	}
+	info, err := c.file.Stat()
+	if err != nil {
+		return false, err
+	}
+	end := info.Size()
+	if len(c.bom) != 0 {
+		end -= end % 2
+	}
+	goal := min(end, c.offset+liveLogReadBudget)
+	if goal < c.offset {
+		return false, fmt.Errorf("BCS log truncated during read")
+	}
+	var buf [32 << 10]byte
+	width := 1
+	if len(c.bom) != 0 {
+		width = 2
+	}
+	for c.offset < goal {
+		n, err := c.file.ReadAt(buf[:min(int64(len(buf)), goal-c.offset)], c.offset)
+		if width == 2 {
+			n -= n % 2
+		}
+		for pos := 0; pos < n; pos += width {
+			unit := buf[pos:pos+width]
+			newline := unit[0] == '\n'
+			if width == 2 {
+				if c.bom[0] == 0xff {
+					newline = unit[0] == '\n' && unit[1] == 0
+				} else {
+					newline = unit[0] == 0 && unit[1] == '\n'
+				}
+			}
+			if newline {
+				if !c.skip {
+					accept(c.decodeLine())
+				}
+				c.line = c.line[:0]
+				c.skip = false
+			} else if !c.skip {
+				if len(c.line)+width > 64<<10 {
+					c.line = c.line[:0]
+					c.skip = true
+				} else {
+					c.line = append(c.line, unit...)
+				}
+			}
+		}
+		c.offset += int64(n)
+		if n > 0 {
+			length := min(n, 64)
+			c.checkpoint = append(c.checkpoint[:0], buf[n-length:n]...)
+		}
+		if err != nil || n == 0 {
+			return false, err
+		}
+	}
+	return c.offset == info.Size(), nil
+}
+
+func (c *liveLogCursor) changed(info os.FileInfo) bool {
+	if info.Size() < c.offset {
+		return true
+	}
+	if len(c.checkpoint) == 0 {
+		return false
+	}
+	var previous [64]byte
+	n, err := c.file.ReadAt(previous[:len(c.checkpoint)], c.offset-int64(len(c.checkpoint)))
+	return err != nil || n != len(c.checkpoint) || !bytes.Equal(previous[:n], c.checkpoint)
+}
+
+func (c *liveLogCursor) poll(path string, accept func(string), truncated func()) (bool, error) {
+	if c.file == nil {
+		if err := c.open(path, false); err != nil {
+			return false, err
+		}
+	}
+	info, err := c.file.Stat()
+	if err != nil {
+		return false, err
+	}
+	if c.changed(info) {
+		truncated()
+		if err := c.reset(false); err != nil {
+			return false, err
+		}
+	}
+	done, err := c.read(accept)
+	if err != nil || !done {
+		return false, err
+	}
+	// A missing path is normal during rotation. Keep the prior handle to
+	// catch final writes, and do not apply a trip until the new path exists.
+	current, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	if os.SameFile(info, current) {
+		return true, nil
+	}
+	// Recheck the old handle after discovering rotation, including writes
+	// finishing between the old size snapshot and discovery of the new path.
+	if done, err := c.read(accept); err != nil || !done {
+		return false, err
+	}
+	c.close()
+	if err := c.open(path, false); err != nil {
+		return false, err
+	}
+	return c.read(accept)
+}
+
 func liveDepartureMinute(t float64) int {
 	if math.IsNaN(t) || math.IsInf(t, 0) {
 		return -1
@@ -181,11 +385,36 @@ func liveDepartureMinute(t float64) int {
 }
 func newLiveTripMonitor(cfg Config, in pedepeNativeInvocation, contentDir, logPath string) (*liveTripMonitor, error) {
 	p := findLiveBCSLog(cfg)
-	text, e := readLiveTripLog(p)
-	if e != nil {
+	monitor := &liveTripMonitor{cfg: cfg, in: in, logPath: logPath, bcsPath: p, historical: map[string]bool{}}
+	if e := monitor.cursor.open(p, true); e != nil {
 		return nil, fmt.Errorf("BCS log unavailable: %w", e)
 	}
-	t, e := readLiveBCSTrip(text)
+	keep := false
+	defer func() {
+		if !keep {
+			monitor.cursor.close()
+		}
+	}()
+	completed := map[string]bool{}
+	accept := func(line string) {
+		monitor.acceptLogLine(line)
+		if v := liveClosedRE.FindStringSubmatch(line); len(v) == 2 && len(completed) < 4096 {
+			completed[v[1]] = true
+		}
+	}
+	if _, e := monitor.cursor.read(accept); e != nil {
+		return nil, e
+	}
+	// Keep the incomplete line in the cursor. For launch compatibility the
+	// existing final line can provisionally describe the initial trip.
+	initial := monitor.selection
+	if !monitor.cursor.skip && len(monitor.cursor.line) != 0 {
+		initial.accept(monitor.cursor.decodeLine())
+	}
+	t, e := initial.selected()
+	if e == nil && completed[t.ID] {
+		e = fmt.Errorf("BCS selection is incomplete or closed")
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -211,10 +440,8 @@ func newLiveTripMonitor(cfg Config, in pedepeNativeInvocation, contentDir, logPa
 	if e = os.WriteFile(filepath.Join(contentDir, "plugins", name+".lua"), []byte(plugin), 0600); e != nil {
 		return nil, e
 	}
-	monitor := &liveTripMonitor{cfg: cfg, in: in, logPath: logPath, bcsPath: p, dataDir: dir, token: token, current: t, historical: map[string]bool{}}
-	for _, m := range liveShiftRE.FindAllStringSubmatch(text, -1) {
-		monitor.historical[m[1]] = true
-	}
+	monitor.dataDir, monitor.token, monitor.current = dir, token, t
+	keep = true
 	monitor.log("monitor ready for BCS shift " + t.ID + "; private plugin " + name)
 	return monitor, nil
 }
@@ -285,55 +512,58 @@ func (m *liveTripMonitor) fail(reason string) {
 	m.pending = nil
 	m.preparedBytes = nil
 }
-func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
-	info, e := os.Stat(m.bcsPath)
-	if e != nil {
+func (m *liveTripMonitor) rememberShift(id string) {
+	if m.historical[id] {
 		return
 	}
-	if m.logInfo == nil || !os.SameFile(info, m.logInfo) || info.Size() != m.logInfo.Size() || !info.ModTime().Equal(m.logInfo.ModTime()) {
-		text, readErr := readLiveTripLog(m.bcsPath)
-		if readErr != nil {
-			return
+	if len(m.historical) >= 4096 {
+		if !m.historyFull {
+			m.log("BCS shift history limit reached; keeping the current evaluation")
 		}
-		m.logText, m.logInfo = text, info
-		// Bound the history to the IDs still visible in the log. The
-		// current/blocked IDs remain tracked separately.
-		if len(m.historical) > 4096 {
-			recent := map[string]bool{}
-			for _, v := range liveShiftRE.FindAllStringSubmatch(text, -1) {
-				if m.historical[v[1]] {
-					recent[v[1]] = true
-				}
-			}
-			m.historical = recent
+		m.historyFull = true
+		return
+	}
+	m.historical[id] = true
+}
+
+func (m *liveTripMonitor) acceptLogLine(line string) {
+	if !m.selection.wantRoute && !strings.Contains(line, "Schicht") && !strings.Contains(line, "Karte:") &&
+		!strings.Contains(line, "Tour:") && !strings.Contains(line, "Zielpfad Hof-Datei:") {
+		return
+	}
+	if v := liveShiftRE.FindStringSubmatch(line); len(v) == 2 && !m.closed && !m.closeObserved {
+		m.rememberShift(v[1])
+	}
+	if v := liveClosedRE.FindStringSubmatch(line); len(v) == 2 {
+		m.rememberShift(v[1])
+		if v[1] == m.current.ID {
+			m.closeObserved = true
 		}
 	}
-	text := m.logText
+	m.selection.accept(line)
+}
+
+func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
+	caughtUp, _ := m.cursor.poll(m.bcsPath, m.acceptLogLine, func() {
+		m.selection = liveLogSelection{}
+	})
 	if !m.closed {
-		if !liveShiftClosed(text, m.current.ID) {
-			for _, v := range liveShiftRE.FindAllStringSubmatch(text, -1) {
-				m.historical[v[1]] = true
-			}
+		if !m.closeObserved {
 			return
 		}
 		m.closed = true
-		for _, v := range liveClosedRE.FindAllStringSubmatchIndex(text, -1) {
-			if text[v[2]:v[3]] == m.current.ID {
-				for _, old := range liveShiftRE.FindAllStringSubmatch(text[:v[0]], -1) {
-					m.historical[old[1]] = true
-				}
-				break
-			}
-		}
 		// Freeze only after BCS explicitly accepts this exact shift.
 		if driver != nil {
-			if e = driver.freezeEvaluation(); e != nil {
-				m.log("evaluation freeze: " + e.Error())
+			if err := driver.freezeEvaluation(); err != nil {
+				m.log("evaluation freeze: " + err.Error())
 			}
 		}
 		m.log("BCS completed shift " + m.current.ID + "; retaining its evaluation")
 	}
-	t, e := readLiveBCSTrip(text)
+	if !caughtUp || m.historyFull {
+		return
+	}
+	t, e := m.selection.selected()
 	if m.pending != nil {
 		if e != nil || t != *m.pending {
 			m.fail("selection changed before confirmation")
@@ -413,8 +643,9 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 			m.log("destination warning: " + s.Error)
 		}
 		m.current = t
-		m.historical[t.ID] = true
+		m.rememberShift(t.ID)
 		m.closed = false
+		m.closeObserved = false
 		m.pending = nil
 		m.preparedBytes = nil
 		m.candidate = liveBCSTrip{}

@@ -241,16 +241,10 @@ const p18GameVersion = "0.3.60.1-coop.18-candidate"
 const p18GameSHA256 = "c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb"
 const p18GameSize = 116971008
 
-// The new candidate is pinned to the successful native Windows run. Its exact
-// byte length is supplied by the packager, not inferred from a user's file.
+// Exact candidate bytes from native Windows run 50445990030. The package
+// builder verifies the same length and digest before testing or assembling.
 const p18CandidateSHA256 = "c33d35dd8e962e4b703e13c29c4c7569ed1e8e5fb606d92175bc46b13dc12cd1"
-
-var p18CandidateSize string
-
-func p18CandidateLength(size int64) bool {
-	expected, err := strconv.ParseInt(p18CandidateSize, 10, 64)
-	return err == nil && expected > 0 && expected <= 512<<20 && size == expected
-}
+const p18CandidateSize = 116946944
 
 func verifiedP18Executable(path string) bool {
 	f, err := os.Open(path)
@@ -259,7 +253,7 @@ func verifiedP18Executable(path string) bool {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && !p18CandidateLength(st.Size()) {
+	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize {
 		return false
 	}
 	h := sha256.New()
@@ -269,7 +263,7 @@ func verifiedP18Executable(path string) bool {
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
 	return (n == p18GameSize && digest == p18GameSHA256) ||
-		(p18CandidateLength(n) && digest == p18CandidateSHA256)
+		(n == p18CandidateSize && digest == p18CandidateSHA256)
 }
 
 func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) (openOMSICompatibility, error) {
@@ -281,7 +275,7 @@ func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) 
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 512<<20 {
 		return result, fmt.Errorf("openOMSI executable is missing, invalid or too large: %s", executable)
 	}
-	if (st.Size() == p18GameSize || p18CandidateLength(st.Size())) && verifiedP18Executable(executable) {
+	if (st.Size() == p18GameSize || st.Size() == p18CandidateSize) && verifiedP18Executable(executable) {
 		return openOMSICompatibility{Version: p18GameVersion}, nil
 	}
 	help, err := runOpenOMSICLIProbe(executable, "--help")

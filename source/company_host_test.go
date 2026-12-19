@@ -496,3 +496,39 @@ func TestStandaloneCompanyHostPreservesExistingNativeP15Settings(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanyBackendPortRaceRetriesWithinOriginalStartupWindow(t *testing.T) {
+	ctx := context.Background()
+	calls := 0
+	first := time.Now().Add(startupTimeout)
+	err := retryCompanyBackendStartup(ctx, io.Discard, func(deadline *time.Time) error {
+		calls++
+		if calls == 1 {
+			*deadline = first
+		} else if !deadline.Equal(first) {
+			t.Fatal("retry reset the map startup allowance")
+		}
+		if calls < 3 {
+			return errCompanyBackendPortRace
+		}
+		return nil
+	})
+	if err != nil || calls != 3 {
+		t.Fatal(err, calls)
+	}
+	calls = 0
+	err = retryCompanyBackendStartup(ctx, io.Discard, func(deadline *time.Time) error {
+		calls++
+		return io.ErrUnexpectedEOF
+	})
+	if err != io.ErrUnexpectedEOF || calls != 1 {
+		t.Fatal("unrelated native failure retried", err, calls)
+	}
+}
+
+func TestCompanyGatewayDetectsPrivatePortOccupationAfterHandoff(t *testing.T) {
+	f := newGatewayFixture(t)
+	if !f.g.backendPortsOccupied() {
+		t.Fatal("private listener collision not detected")
+	}
+}

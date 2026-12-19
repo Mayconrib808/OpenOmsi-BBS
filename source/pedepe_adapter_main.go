@@ -194,6 +194,7 @@ func main() {
 				peDePeAdapterLog(logPath, "Live next-trip monitor unavailable; initial trip remains unchanged: "+err.Error())
 			}
 			if live != nil {
+				defer live.cursor.close()
 				live.in.Situation = parsePeDePeNativeInvocation(args).Situation
 			}
 		}

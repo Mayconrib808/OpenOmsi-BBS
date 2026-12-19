@@ -170,6 +170,24 @@ func (g *companyGateway) releaseBackend() {
 	})
 }
 
+// Probe only after the native child has exited, never while serving players.
+// The public ports and user configuration do not change on a retry.
+func (g *companyGateway) backendPortsOccupied() bool {
+	for _, port := range []int{g.backendPort, g.backendWebPort} {
+		listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			return true
+		}
+		_ = listener.Close()
+	}
+	listener, err := net.ListenUDP("udp4", g.backendUDP)
+	if err != nil {
+		return true
+	}
+	_ = listener.Close()
+	return false
+}
+
 func (g *companyGateway) Close() {
 	g.closeOnce.Do(func() {
 		g.mu.Lock()

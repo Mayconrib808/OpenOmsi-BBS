@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -38,21 +39,71 @@ var companyHostExecutableMu sync.Mutex
 // Keep the official executable and its resources together, but launch a verified
 // copy under a dedicated name. The content hash permits updates while an older
 // server is still running, without replacing that running executable.
-func isolatedCompanyHostExecutable(server string) (string, error) {
-	companyHostExecutableMu.Lock()
-	defer companyHostExecutableMu.Unlock()
-	b, err := os.ReadFile(server)
+const maxHostExecutableSize = 512 << 20
+
+func hostExecutableDigest(r io.Reader) (string, error) {
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(r, maxHostExecutableSize+1))
 	if err != nil {
 		return "", err
 	}
-	hash := sha256.Sum256(b)
-	path := filepath.Join(filepath.Dir(server), "OpenOmsi_BBS_Dedicated_"+hex.EncodeToString(hash[:16])+".exe")
-	if existing, err := os.ReadFile(path); err == nil && sha256.Sum256(existing) == hash {
+	if n == 0 || n > maxHostExecutableSize {
+		return "", fmt.Errorf("invalid dedicated server executable size")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func hostExecutableMatches(path, expected string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	digest, err := hostExecutableDigest(f)
+	return err == nil && digest == expected
+}
+
+func isolatedCompanyHostExecutable(server string) (string, error) {
+	companyHostExecutableMu.Lock()
+	defer companyHostExecutableMu.Unlock()
+	source, err := os.Open(server)
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	digest, err := hostExecutableDigest(source)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(filepath.Dir(server), "OpenOmsi_BBS_Dedicated_"+digest[:32]+".exe")
+	if hostExecutableMatches(path, digest) {
 		return path, nil
 	}
-	if err := writeCompanyHostFileAtomic(path, b); err != nil {
-		// Another supervisor may have prepared the same copy concurrently.
-		if existing, readErr := os.ReadFile(path); readErr == nil && sha256.Sum256(existing) == hash {
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	copy, err := os.CreateTemp(filepath.Dir(path), "dedicated-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(copy.Name())
+	actual, writeErr := hostExecutableDigest(io.TeeReader(source, copy))
+	if writeErr == nil && actual != digest {
+		writeErr = fmt.Errorf("dedicated server changed during copy")
+	}
+	if writeErr == nil {
+		writeErr = copy.Sync()
+	}
+	closeErr := copy.Close()
+	if writeErr != nil {
+		return "", writeErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if err := os.Rename(copy.Name(), path); err != nil {
+		// Another supervisor may have installed the identical copy already.
+		if hostExecutableMatches(path, digest) {
 			return path, nil
 		}
 		return "", fmt.Errorf("cannot prepare the isolated dedicated server: %w", err)
@@ -450,7 +501,29 @@ func ensureCompanyHostPortsFree(cfg companyHostConfig) error {
 	return udp.Close()
 }
 
+var errCompanyBackendPortRace = errors.New("dedicated server private port was occupied during startup")
+
+func retryCompanyBackendStartup(ctx context.Context, output io.Writer, start func(*time.Time) error) error {
+	var deadline time.Time
+	for attempt := 0; ; attempt++ {
+		err := start(&deadline)
+		if err == nil || !errors.Is(err, errCompanyBackendPortRace) || attempt >= 2 || (!deadline.IsZero() && time.Now().After(deadline)) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		fmt.Fprintln(output, "Uma porta interna foi ocupada durante a inicialização. Tentando outra porta automaticamente...")
+	}
+}
+
 func runCompanyHost(ctx context.Context, options companyHostOptions, output io.Writer) error {
+	return retryCompanyBackendStartup(ctx, output, func(deadline *time.Time) error {
+		return runCompanyHostOnce(ctx, options, output, deadline)
+	})
+}
+
+func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output io.Writer, startupDeadline *time.Time) error {
 	if strings.Contains(options.Profile, "://") {
 		return fmt.Errorf("host supervision requires a local company JSON file")
 	}
@@ -507,6 +580,11 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		return err
 	}
 	started := time.Now()
+	if startupDeadline.IsZero() {
+		*startupDeadline = started.Add(startupTimeout)
+	} else if started.After(*startupDeadline) {
+		return fmt.Errorf("o servidor não concluiu a inicialização dentro de %s", startupTimeout)
+	}
 	civil, err := companyNow(*profile.Clock, started)
 	if err != nil {
 		return err
@@ -630,7 +708,7 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 	var nextShareAttempt time.Time
 	shareFailureReported := false
 	monitor := companyHostMonitor{serverCivil: civil, sampledAt: started}
-	deadline := started.Add(startupTimeout)
+	deadline := *startupDeadline
 	ready := false
 	var statusUnavailableSince time.Time
 	ticker := time.NewTicker(companyHostPollInterval)
@@ -658,6 +736,9 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 			tunnelFailures = nil
 		case err := <-finished:
 			childExited = true
+			if !ready && gateway.backendPortsOccupied() {
+				return fmt.Errorf("%w: %v", errCompanyBackendPortRace, err)
+			}
 			if err == nil {
 				return fmt.Errorf("the dedicated server stopped")
 			}

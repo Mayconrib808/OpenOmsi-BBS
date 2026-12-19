@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,8 @@ import (
 )
 
 const companyTunnelRelease = "2026.9.3"
+
+var errCompanyTunnelDigest = errors.New("o download do túnel não corresponde ao SHA-256 publicado pela Cloudflare")
 
 var companyTunnelDownloadLock = make(chan struct{}, 1)
 
@@ -111,7 +114,7 @@ func ensureCompanyTunnel(ctx context.Context, serverDir string, output io.Writer
 		return "", closeErr
 	}
 	if n < 1<<20 || n > 200<<20 || hex.EncodeToString(h.Sum(nil)) != digest {
-		return "", fmt.Errorf("o download do túnel não corresponde ao SHA-256 publicado pela Cloudflare")
+		return "", errCompanyTunnelDigest
 	}
 	if err := os.Chmod(temporary, 0755); err != nil {
 		return "", err
@@ -173,31 +176,67 @@ func startCompanyManagedTunnel(parent context.Context, serverDir string, port in
 				failures <- err
 			}
 		}
-		bin, err := ensureCompanyTunnel(ctx, serverDir, output)
-		if err != nil {
+		if _, _, err := companyTunnelAsset(); err != nil {
 			fail(err)
 			return
 		}
 		attempts := 0
+		bin := ""
+		retry := func(err error) bool {
+			attempts++
+			fmt.Fprintf(output, "Túnel da empresa temporariamente indisponível: %v. Tentando novamente...\n", err)
+			delay := 3 * time.Second
+			if attempts >= 3 {
+				delay = 30 * time.Second
+			}
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return false
+			case <-timer.C:
+				return true
+			}
+		}
 		for ctx.Err() == nil {
+			if bin == "" {
+				var err error
+				bin, err = ensureCompanyTunnel(ctx, serverDir, output)
+				if err != nil {
+					// An improperly signed/downloaded tool must never run.
+					if errors.Is(err, errCompanyTunnelDigest) {
+						fail(err)
+						return
+					}
+					if !retry(err) {
+						return
+					}
+					continue
+				}
+			}
 			started := time.Now()
 			child := exec.Command(bin, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:"+strconv.Itoa(port))
 			child.Dir = serverDir
 			log := &companyTunnelOutput{output: output}
 			child.Stdout = log
 			child.Stderr = log
-			prepareOpenOMSIProbe(child) // Keep this background helper's console hidden on Windows.
+			prepareOpenOMSIProbe(child)
 			prepareCompanyHostProcess(child)
 			if err := child.Start(); err != nil {
-				fail(fmt.Errorf("não foi possível iniciar o túnel: %w", err))
-				return
+				bin = "" // Revalidate the helper if files changed while offline.
+				if !retry(err) {
+					return
+				}
+				continue
 			}
 			stop, err := ownCompanyHostProcess(child)
 			if err != nil {
 				_ = child.Process.Kill()
 				_ = child.Wait()
-				fail(err)
-				return
+				if !retry(err) {
+					return
+				}
+				continue
 			}
 			finished := make(chan error, 1)
 			go func() { finished <- child.Wait() }()
@@ -209,25 +248,18 @@ func startCompanyManagedTunnel(parent context.Context, serverDir string, port in
 				case <-time.After(5 * time.Second):
 				}
 				return
-			case <-finished:
+			case err = <-finished:
 				stop()
 				fmt.Fprintln(output, "BBS tunnel disconnected")
 			}
 			if time.Since(started) > time.Minute {
 				attempts = 0
 			}
-			attempts++
-			delay := 3 * time.Second
-			if attempts >= 3 {
-				delay = 30 * time.Second
+			if err == nil {
+				err = errors.New("o túnel encerrou")
 			}
-			fmt.Fprintln(output, "O túnel da empresa encerrou. Reconectando este mapa...")
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+			if !retry(err) {
 				return
-			case <-timer.C:
 			}
 		}
 	}()
