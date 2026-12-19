@@ -8,12 +8,22 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"syscall"
 	"unsafe"
 )
 
 // Capture the real native controls for CI review. This is called only by
 // --gui-smoke with an explicit output directory; normal Setup captures nothing.
 func captureSetupPreview(window uintptr, path string) error {
+	// PrintWindow may otherwise read the previous DWM surface after a
+	// locale switch or scroll, even though the native labels are correct.
+	// Force background erasure and child painting, then wait for DWM to
+	// finish presenting. This synchronization is only for CI captures.
+	guiUser.NewProc("RedrawWindow").Call(window, 0, 0, guiRedrawAll)
+	flush := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmFlush")
+	if flush.Find() == nil {
+		flush.Call()
+	}
 	var rect guiRect
 	guiUser.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&rect)))
 	w, h := int(rect.Right-rect.Left), int(rect.Bottom-rect.Top)

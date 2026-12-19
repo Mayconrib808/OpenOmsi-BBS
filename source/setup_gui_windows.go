@@ -155,6 +155,9 @@ type setupGUI struct {
 	scrollTop, scrollMax                                                         int
 }
 
+// RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME.
+const guiRedrawAll = 0x0585
+
 func (g *setupGUI) scrollTo(top int) {
 	if top < 0 {
 		top = 0
@@ -178,7 +181,7 @@ func (g *setupGUI) scrollTo(top int) {
 		child, _, _ = guiUser.NewProc("GetWindow").Call(child, 2) // GW_HWNDNEXT
 	}
 	guiUser.NewProc("SetScrollPos").Call(g.window, 1, uintptr(top), 1)
-	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, 0x0581)
+	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 }
 
 func (g *setupGUI) revealFocusedControl() {
@@ -290,7 +293,7 @@ func (g *setupGUI) applyLanguage() {
 	g.renderUpdateState()
 	g.renderServerStatus()
 	guiSetText(g.status, g.text("ready"))
-	guiUser.NewProc("InvalidateRect").Call(g.window, 0, 1)
+	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 }
 func (g *setupGUI) populate() {
 	guiSetText(g.root, g.config.Root)
@@ -972,7 +975,7 @@ func runSetupGUI(dir string, smoke bool) error {
 			}
 			if previews := os.Getenv("BRIDGE_SETUP_PREVIEWS"); previews != "" {
 				guiUser.NewProc("ShowWindow").Call(g.window, 1)
-				guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, 0x0581)
+				guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 				if err := captureSetupPreview(g.window, filepath.Join(previews, "setup-"+lang+".png")); err != nil {
 					guiUser.NewProc("DestroyWindow").Call(g.window)
 					return err
@@ -1053,7 +1056,7 @@ func runSetupGUI(dir string, smoke bool) error {
 				if notes == 0 {
 					return fmt.Errorf("changelog window did not open: %s", lang)
 				}
-				guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, 0x0581)
+				guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, guiRedrawAll)
 				if err := captureSetupPreview(notes, filepath.Join(previews, "changelog-"+lang+".png")); err != nil {
 					return err
 				}
@@ -1091,7 +1094,7 @@ func runSetupGUI(dir string, smoke bool) error {
 						lastBottom = bounds.Bottom
 					}
 					if lang == "pt" {
-						guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, 0x0581)
+						guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, guiRedrawAll)
 						if err := captureSetupPreview(notes, filepath.Join(previews, fmt.Sprintf("changelog-pt-page-%d.png", page+1))); err != nil {
 							return err
 						}
@@ -1115,7 +1118,7 @@ func runSetupGUI(dir string, smoke bool) error {
 					if changelogState.section != i {
 						return fmt.Errorf("changelog category %d did not switch: %s", i, lang)
 					}
-					guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, 0x0581)
+					guiUser.NewProc("RedrawWindow").Call(notes, 0, 0, guiRedrawAll)
 					if lang == "pt" {
 						if err := captureSetupPreview(notes, filepath.Join(previews, fmt.Sprintf("changelog-pt-section-%d.png", i))); err != nil {
 							return err
@@ -1142,7 +1145,7 @@ func runSetupGUI(dir string, smoke bool) error {
 				return fmt.Errorf("native server status result did not update lamp and label")
 			}
 			if previews := os.Getenv("BRIDGE_SETUP_PREVIEWS"); previews != "" {
-				guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, 0x0581)
+				guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 				if err := captureSetupPreview(g.window, filepath.Join(previews, "setup-"+sample.Key+".png")); err != nil {
 					return err
 				}

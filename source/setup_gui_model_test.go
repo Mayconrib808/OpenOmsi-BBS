@@ -265,20 +265,32 @@ func TestSetupSixLanguagesHaveCompleteNativeGUITranslation(t *testing.T) {
 func TestNativeBCSAccessDeniedFallbackBacksUpAndRestoresExactSettings(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
 	bcs := filepath.Join(root, "Busbetrieb-Simulator")
-	if err := os.MkdirAll(bcs, 0755); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(filepath.Join(bcs, "busbetrieb-simulator.jar"), []byte("fixture"), 0644); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(bcs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bcs, "busbetrieb-simulator.jar"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	adapter := filepath.Join(dir, "PeDePeAdapter")
-	if err := os.MkdirAll(adapter, 0755); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(filepath.Join(adapter, "openomsi.exe"), []byte("fixture"), 0644); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(adapter, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adapter, "openomsi.exe"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	lines := make([]string, 53)
-	for i := range lines { lines[i] = fmt.Sprintf("saved-option-%d", i) }
+	for i := range lines {
+		lines[i] = fmt.Sprintf("saved-option-%d", i)
+	}
 	lines[0] = root
 	lines[49] = filepath.Join(root, "OldCoop")
 	lines[50] = "false"
 	lines[51] = "preserved-extra-field"
 	original := []byte(strings.Join(lines, "\r\n"))
 	config := filepath.Join(bcs, "config.cfg")
-	if err := os.WriteFile(config, original, 0644); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(config, original, 0644); err != nil {
+		t.Fatal(err)
+	}
 	c := defaultConfig()
 	c.Root = root
 	enabled, err := enableNativeBCSFallback(dir, c, nil)
@@ -290,7 +302,9 @@ func TestNativeBCSAccessDeniedFallbackBacksUpAndRestoresExactSettings(t *testing
 		t.Fatalf("BCS preferences backup was modified or absent: %v", err)
 	}
 	updated, err := os.ReadFile(config)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var expectedLines = append([]string(nil), lines...)
 	expectedLines[49], expectedLines[50] = adapter, "true"
 	if !bytes.Equal(updated, []byte(strings.Join(expectedLines, "\r\n"))) {
