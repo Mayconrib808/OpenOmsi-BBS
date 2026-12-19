@@ -118,6 +118,11 @@ type liveTripMonitor struct {
 	openBase, nativeBase             driverRecord
 	nativeHash                       [32]byte
 	blocked                          string
+	retryID                          string
+	retryAt                          time.Time
+	retries                          int
+	logInfo                          os.FileInfo
+	logText                          string
 }
 
 func findLiveBCSLog(c Config) string {
@@ -258,7 +263,14 @@ func (m *liveTripMonitor) status() (liveTripStatus, error) {
 }
 func (m *liveTripMonitor) fail(reason string) {
 	if m.pending != nil {
-		m.blocked = m.pending.ID
+		// Retrying after an apply may duplicate an already applied shift.
+		// Only the pre-apply phase is safe to retry and only a bounded number.
+		if m.command.Phase == "prepare" {
+			if m.retryID != m.pending.ID { m.retryID=m.pending.ID; m.retries=0 }
+			m.retries++
+			if m.retries <= 2 { m.retryAt=time.Now().Add(5*time.Second)
+			} else { m.blocked=m.pending.ID }
+		} else { m.blocked=m.pending.ID }
 		_ = m.writeCommand("cancel")
 		m.log("shift " + m.pending.ID + ": " + reason)
 	}
@@ -266,10 +278,23 @@ func (m *liveTripMonitor) fail(reason string) {
 	m.preparedBytes = nil
 }
 func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
-	text, e := readLiveTripLog(m.bcsPath)
-	if e != nil {
-		return
+	info, e := os.Stat(m.bcsPath)
+	if e != nil { return }
+	if m.logInfo == nil || !os.SameFile(info,m.logInfo) || info.Size()!=m.logInfo.Size() || !info.ModTime().Equal(m.logInfo.ModTime()) {
+		text, readErr := readLiveTripLog(m.bcsPath)
+		if readErr != nil { return }
+		m.logText, m.logInfo = text, info
+		// Bound the history to the IDs still visible in the log. The
+		// current/blocked IDs remain tracked separately.
+		if len(m.historical)>4096 {
+			recent:=map[string]bool{}
+			for _, v:=range liveShiftRE.FindAllStringSubmatch(text,-1) {
+				if m.historical[v[1]] { recent[v[1]]=true }
+			}
+			m.historical=recent
+		}
 	}
+	text := m.logText
 	if !m.closed {
 		if !liveShiftClosed(text, m.current.ID) {
 			for _, v := range liveShiftRE.FindAllStringSubmatch(text, -1) {
@@ -381,7 +406,8 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 		m.candidate = liveBCSTrip{}
 		return
 	}
-	if e != nil || t.ID == m.current.ID || m.historical[t.ID] || t.ID == m.blocked {
+	if e != nil || t.ID == m.current.ID || m.historical[t.ID] || t.ID == m.blocked ||
+		(t.ID == m.retryID && now.Before(m.retryAt)) {
 		m.candidate = liveBCSTrip{}
 		return
 	}

@@ -154,7 +154,7 @@ func (w *companyHostTunnelOutput) Write(b []byte) (int, error) {
 	for _, c := range b[:n] {
 		if c == '\n' {
 			if !w.tooLong {
-				if address := companyHostTunnelURL(string(w.line)); address != "" {
+				if address := companyHostTunnelURL(string(w.line)); address != "" || string(w.line) == "BBS tunnel disconnected" {
 					select {
 					case <-w.urls:
 					default:

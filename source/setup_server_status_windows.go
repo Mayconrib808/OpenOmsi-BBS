@@ -85,6 +85,7 @@ func (g *setupGUI) renderServerStatus() {
 		guiSetText(label, text)
 		guiSetText(g.serverCopyButtons[i], g.text("server_copy"))
 		guiUser.NewProc("EnableWindow").Call(g.serverCopyButtons[i], enabled)
+		guiUser.NewProc("ShowWindow").Call(g.serverCopyButtons[i], enabled*5)
 	}
 	guiSetText(g.serverPageLabel, fmt.Sprintf("%d/%d", g.serverPage+1, pages))
 	previous, next := uintptr(0), uintptr(0)
@@ -96,6 +97,11 @@ func (g *setupGUI) renderServerStatus() {
 	}
 	guiUser.NewProc("EnableWindow").Call(g.serverPrevious, previous)
 	guiUser.NewProc("EnableWindow").Call(g.serverNext, next)
+	show:=uintptr(0)
+	if pages>1 {show=5}
+	for _, h := range []uintptr{g.serverPrevious,g.serverNext,g.serverPageLabel} {
+		guiUser.NewProc("ShowWindow").Call(h,show)
+	}
 }
 
 func (g *setupGUI) copyServerLink(row int) {

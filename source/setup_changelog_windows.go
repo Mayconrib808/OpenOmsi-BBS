@@ -1044,6 +1044,21 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+    newest := logSection{
+        label: logT("2.2.3.5", "2.2.3.5", "2.2.3.5"),
+        accent: logAccent(239, 179, 99),
+        entries: []logEntry{
+            {logT("Novo Setup", "New Setup", "Neues Setup"), logT("Interface renovada, novos botões e uma apresentação mais clara das configurações.", "Refreshed interface, controls and clearer settings.", "Überarbeitete Oberfläche und übersichtlichere Einstellungen.")},
+            {logT("Atualização", "Updater", "Update"), logT("Menor consumo de memória no download e restauração; backups preservados quando a recuperação falhar.", "Lower memory use while downloading and restoring; backups retained if recovery fails.", "Weniger Speicherbedarf; Sicherungen bleiben bei fehlgeschlagener Wiederherstellung erhalten.")},
+            {logT("Multiplayer e viagens", "Multiplayer and trips", "Multiplayer und Fahrten"), logT("Melhor tratamento de reconexões e erros temporários; validação de perfis e viagens aprimorada.", "Improved reconnect and temporary error handling, profile and trip validation.", "Verbesserte Wiederverbindung sowie Profil- und Fahrtprüfung.")},
+            {logT("Trânsito e acessibilidade", "Traffic and accessibility", "Verkehr und Barrierefreiheit"), logT("Correções na seleção de veículos, detecção de acessibilidade e reprodução de falas.", "Fixes for vehicle selection, accessibility detection and speech.", "Korrekturen bei Fahrzeugauswahl, Barrierefreiheit und Sprachausgabe.")},
+        },
+    }
+    if from == changelogSeenVersion || strings.TrimSpace(from) == "2.2.3.4-hotfix.2" { return []logSection{newest} }
+    return append([]logSection{newest}, select2234HF2LogSections(from)...)
+}
+
+func select2234HF2LogSections(from string) []logSection {
     result := []logSection{{
         label: logT("2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 2"),
         accent: logAccent(112, 219, 164),

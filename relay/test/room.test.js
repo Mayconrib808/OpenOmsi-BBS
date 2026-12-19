@@ -10,7 +10,10 @@ class Storage {
 }
 const base='https://directory.example/rooms/0123456789abcdef0123456789abcdef';
 const key='a'.repeat(64);
-function profile(){return{schema_version:1,company_id:'transfort-br',company_name:'Transfort',protocol:6,directory_url:base,packages:[],sessions:[{id:'map-a',server_url:'http://127.0.0.1:27025'},{id:'map-b',server_url:'http://127.0.0.1:27026'}]};}
+function profile(){
+ const sessions=['a','b'].map((x,i)=>({id:'map-'+x,name:'Map '+x,map_name:'Map '+x,map_file:'Maps/'+x+'/global.cfg',date:'2026-12-14',server_url:'http://127.0.0.1:'+(27025+i),required_packages:['maps'],clock_tolerance_seconds:30}));
+ return {schema_version:1,company_id:'transfort-br',company_name:'Transfort',openomsi_version:'0.3.60.1',protocol:6,directory_url:base,packages:[{id:'maps',name:'Maps',version:'1',folders:['Maps/a','Maps/b'],files:sessions.map(s=>({path:s.map_file,sha256:'c'.repeat(64)}))}],sessions};
+}
 function fixture(){let now=100000;const room=new RoomProtocol(new Storage(),key,()=>now);return{room,setNow:n=>now=n,call:async(path,method='GET',body=null,auth=false)=>room.fetch(new Request(base+path,{method,headers:{...(auth?{Authorization:`Bearer ${key}`}:{})},...(body?{body:JSON.stringify(body)}:{})}))};}
 test('all Bridge protocols publish, heartbeat, wake and rotate tunnels without rewriting metadata',async()=>{
  const {call}=fixture();
@@ -97,12 +100,38 @@ test('tunnel rotation uses the same profile URL; disconnected host is not announ
  const wake=await(await call('/wake','POST',{session_id:'map-a'})).json();assert.equal(wake.host_online,false);
 });
 test('legacy manifest is chunked beneath Durable Object per-value limits and replaces atomically',async()=>{
- const{call,room}=fixture();const p=profile();p.packages=[{name:'á'.repeat(150000)}];await call('/publish','POST',p,true);
+ const{call,room}=fixture();const p=profile();p.packages[0].files.push(...Array.from({length:1700},(_,i)=>({path:'Maps/a/á-'+i+'.map',sha256:'b'.repeat(64)})));await call('/publish','POST',p,true);
  assert.deepEqual(await(await call('/profile')).json(),p);
- for(const[k,v]of room.storage.data){if(k.startsWith('profile_')&&k!=='profile_count')assert.ok(v.length<=65536);}
+ for(const[k,v]of room.storage.data){if(k.startsWith('profile_')&&k!=='profile_count'&&k!=='profile_index')assert.ok(v.length<=65536);}
  await call('/publish','POST',profile(),true);assert.equal(await room.storage.get('profile_count'),1);assert.equal(await room.storage.get('profile_1'),undefined);
 });
 test('only verified HTTPS tunnel addresses can be advertised online',async()=>{
  const{call}=fixture();await call('/publish','POST',profile(),true);
  for(const address of ['http://bad.trycloudflare.com','https://evil.example','https://good.trycloudflare.com/?redirect=1'])assert.equal((await call('/heartbeat','POST',{sessions:[{session_id:'map-a',state:'online',address,players:0},{session_id:'map-b',state:'offline',players:0}]},true)).status,400);
+});
+
+test('invalid nested profiles are rejected without replacing a valid snapshot',async()=>{
+ const{call}=fixture();const good=profile();assert.equal((await call('/publish','POST',good,true)).status,200);
+ for(const mutate of [p=>p.packages=[],p=>delete p.sessions[0].map_file,p=>p.sessions[0].id=123,p=>p.sessions[0].secret='private',p=>p.packages[0].files[0].sha256='bad']){
+  const p=structuredClone(good);mutate(p);assert.equal((await call('/publish','POST',p,true)).status,400);
+ }
+ assert.deepEqual(await(await call('/profile')).json(),good);
+});
+test('new URL invalidates stale online map status until a new heartbeat',async()=>{
+ const{call}=fixture(),p=profile();p.sessions[0].server_url='https://old.trycloudflare.com';
+ await call('/publish','POST',p,true);
+ await call('/heartbeat','POST',{sessions:[{session_id:'map-a',state:'online',address:p.sessions[0].server_url,players:1},{session_id:'map-b',state:'offline',players:0}]},true);
+ p.sessions[0].server_url='https://new.trycloudflare.com';await call('/publish','POST',p,true);
+ assert.equal((await(await call('/sessions/map-a')).json()).session.state,'offline');
+});
+test('malformed heartbeats and oversized wakes are rejected',async()=>{
+ const{call}=fixture();await call('/publish','POST',profile(),true);
+ for(const bad of [{error:{}},{address:42},{address:'https://example.com'}]){
+  assert.equal((await call('/heartbeat','POST',{sessions:[{session_id:'map-a',state:'offline',players:0,...bad},{session_id:'map-b',state:'offline',players:0}]},true)).status,400);
+ }
+ assert.equal((await call('/wake','POST',{session_id:'map-a',weather:'x'.repeat(5000)})).status,400);
+});
+test('directory storage failures are retriable, not invalid client input',async()=>{
+ const{call,room}=fixture();room.storage.get=async()=>{throw Error('storage unavailable');};
+ assert.equal((await call('/sessions/map-a')).status,503);
 });

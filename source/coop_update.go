@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+	"sync"
 )
 
 type coopDistributionPart struct {
@@ -36,7 +38,7 @@ const coopMaxExpandedBytes = 1024 << 20
 // Only the authenticated cumulative P18 bundle includes four generations
 // of sidecars plus the Windows graphics runtime. Keep older limits unchanged.
 func (spec coopDistribution) budgets() (int64, uint64, int) {
-	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/") {
+	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/" || spec.Prefix == "Bridge-2.2.3.5/") {
 		return 640 << 20, 1536 << 20, 40
 	}
 	return coopMaxArchiveBytes, coopMaxExpandedBytes, 32
@@ -94,14 +96,17 @@ func existingCoopBundle(dir string, spec coopDistribution) bool {
 }
 
 func readCoopDistribution(data []byte, spec coopDistribution) (map[string][]byte, error) {
-	maxArchive, maxExpanded, _ := spec.budgets()
+	maxArchive, _, _ := spec.budgets()
 	if spec.Size > maxArchive || int64(len(data)) != spec.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != spec.SHA256 {
 		return nil, fmt.Errorf("a transferência do Cooperativo não passou na verificação SHA-256")
 	}
-	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, err
-	}
+	return readVerifiedCoopArchive(bytes.NewReader(data), spec)
+}
+
+func readVerifiedCoopArchive(data io.ReaderAt, spec coopDistribution) (map[string][]byte,error) {
+	_, maxExpanded, _ := spec.budgets()
+	archive, err := zip.NewReader(data, spec.Size)
+	if err != nil { return nil, err }
 	if len(archive.File) != len(spec.Files) {
 		return nil, fmt.Errorf("pacote do Cooperativo incompleto")
 	}
@@ -141,105 +146,86 @@ func readCoopDistribution(data []byte, spec coopDistribution) (map[string][]byte
 // Parts stay under Workers' per-asset limit and the 2.1 Setup still receives a
 // small signed EXE. Every part and the complete ZIP are pinned in that EXE.
 func downloadCoopDistribution(ctx context.Context, client *http.Client, origin string, spec coopDistribution, cache string, progress func(int64, int64)) ([]byte, error) {
-	base, err := updateOrigin(origin)
-	if err != nil {
-		return nil, err
-	}
-	maxArchive, _, maxParts := spec.budgets()
-	if !coopDigestValid(spec.SHA256) || spec.Size < 1 || spec.Size > maxArchive || len(spec.Parts) == 0 || len(spec.Parts) > maxParts {
-		return nil, fmt.Errorf("distribuição do Cooperativo inválida")
-	}
-	var expectedSize int64
-	for _, part := range spec.Parts {
-		if !coopDigestValid(part.SHA256) || part.Size < 1 || part.Size > 20<<20 {
-			return nil, fmt.Errorf("parte do Cooperativo inválida")
-		}
-		expectedSize += part.Size
-	}
-	if expectedSize != spec.Size {
-		return nil, fmt.Errorf("tamanho do Cooperativo inválido")
-	}
-	if err := os.MkdirAll(cache, 0700); err != nil {
-		return nil, err
-	}
 	var archive bytes.Buffer
-	archive.Grow(int(spec.Size))
-	for _, part := range spec.Parts {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		path := filepath.Join(cache, part.SHA256+".bin")
-		if old, err := os.ReadFile(path); err == nil && int64(len(old)) == part.Size && fmt.Sprintf("%x", sha256.Sum256(old)) == part.SHA256 {
-			archive.Write(old)
-			if progress != nil {
-				progress(int64(archive.Len()), spec.Size)
-			}
-			continue
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String()+"/packages/"+part.SHA256+".bin", nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", "OpenOmsi-BBS-Updater/"+bridgeVersion)
-		response, err := client.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("não foi possível baixar o Cooperativo: %w", err)
-		}
-		if response.StatusCode != http.StatusOK || response.ContentLength >= 0 && response.ContentLength != part.Size {
-			response.Body.Close()
-			return nil, fmt.Errorf("download do Cooperativo retornou tamanho ou status inesperado")
-		}
-		var content bytes.Buffer
-		buffer := make([]byte, 64<<10)
-		for {
-			n, readErr := response.Body.Read(buffer)
-			if n > 0 {
-				if int64(content.Len()+n) > part.Size {
-					response.Body.Close()
-					return nil, fmt.Errorf("download do Cooperativo excedeu o tamanho esperado")
-				}
-				content.Write(buffer[:n])
-				if progress != nil {
-					progress(int64(archive.Len()+content.Len()), spec.Size)
-				}
-			}
-			if readErr == io.EOF {
-				break
-			}
-			if readErr != nil {
-				response.Body.Close()
-				return nil, readErr
-			}
-		}
-		response.Body.Close()
-		if int64(content.Len()) != part.Size || fmt.Sprintf("%x", sha256.Sum256(content.Bytes())) != part.SHA256 {
-			return nil, fmt.Errorf("parte do Cooperativo não passou na verificação SHA-256")
-		}
-		tmp, err := os.CreateTemp(cache, ".coop-*.tmp")
-		if err != nil {
-			return nil, err
-		}
-		_, writeErr := tmp.Write(content.Bytes())
-		if writeErr == nil {
-			writeErr = tmp.Sync()
-		}
-		closeErr := tmp.Close()
-		if writeErr != nil || closeErr != nil {
-			os.Remove(tmp.Name())
-			return nil, fmt.Errorf("não foi possível salvar o Cooperativo")
-		}
-		// A stale cache item is replaced only after the new bytes were verified.
-		os.Remove(path)
-		if err := os.Rename(tmp.Name(), path); err != nil {
-			os.Remove(tmp.Name())
-			return nil, err
-		}
-		archive.Write(content.Bytes())
+	if err := downloadCoopDistributionTo(ctx,client,origin,spec,cache,&archive,1,progress); err != nil {return nil,err}
+	return archive.Bytes(),nil
+}
+
+func downloadCoopPart(ctx context.Context, client *http.Client, origin string, part coopDistributionPart, cache string) ([]byte,error) {
+	path := filepath.Join(cache,part.SHA256+".bin")
+	if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size()==part.Size {
+		if old,e := os.ReadFile(path); e==nil && int64(len(old))==part.Size && fmt.Sprintf("%x",sha256.Sum256(old))==part.SHA256 {return old,nil}
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())) != spec.SHA256 {
-		return nil, fmt.Errorf("ZIP do Cooperativo corrompido")
+	req,err:=http.NewRequestWithContext(ctx,http.MethodGet,origin+"/packages/"+part.SHA256+".bin",nil)
+	if err!=nil{return nil,err}
+	req.Header.Set("User-Agent","OpenOmsi-BBS-Updater/"+bridgeVersion)
+	response,err:=client.Do(req)
+	if err!=nil{return nil,err}
+	defer response.Body.Close()
+	if response.StatusCode!=http.StatusOK || (response.ContentLength>=0 && response.ContentLength!=part.Size){return nil,fmt.Errorf("download do Cooperativo retornou tamanho ou status inesperado")}
+	content,err:=io.ReadAll(io.LimitReader(response.Body,part.Size+1))
+	if err!=nil{return nil,err}
+	if int64(len(content))!=part.Size||fmt.Sprintf("%x",sha256.Sum256(content))!=part.SHA256{return nil,fmt.Errorf("parte do Cooperativo não passou na verificação SHA-256")}
+	if err=writeSetupAtomic(path,content);err!=nil{return nil,err}
+	return content,nil
+}
+
+func downloadCoopDistributionTo(ctx context.Context, client *http.Client, origin string, spec coopDistribution, cache string, out io.Writer, parallel int, progress func(int64,int64)) error {
+	base,err:=updateOrigin(origin)
+	if err!=nil{return err}
+	maxArchive,_,maxParts:=spec.budgets()
+	if !coopDigestValid(spec.SHA256)||spec.Size<1||spec.Size>maxArchive||len(spec.Parts)==0||len(spec.Parts)>maxParts{return fmt.Errorf("distribuição do Cooperativo inválida")}
+	var expected int64
+	for _,part:=range spec.Parts {
+		if !coopDigestValid(part.SHA256)||part.Size<1||part.Size>20<<20{return fmt.Errorf("parte do Cooperativo inválida")}
+		expected+=part.Size
 	}
-	return archive.Bytes(), nil
+	if expected!=spec.Size{return fmt.Errorf("tamanho do Cooperativo inválido")}
+	if err:=os.MkdirAll(cache,0700);err!=nil{return err}
+	hash:=sha256.New()
+	var done int64
+	// A small batch bounds peak RAM; write verified parts in manifest order.
+	for start:=0;start<len(spec.Parts);start+=parallel {
+		if err:=ctx.Err();err!=nil{return err}
+		end:=start+parallel
+		if end>len(spec.Parts){end=len(spec.Parts)}
+		results:=make([][]byte,end-start)
+		errs:=make([]error,end-start)
+		var wg sync.WaitGroup
+		// Duplicate digests are downloaded only once per batch.
+		first:=map[string]int{}
+		for i,part:=range spec.Parts[start:end]{
+			if _,ok:=first[part.SHA256];ok{continue}
+			first[part.SHA256]=i
+			wg.Add(1)
+			go func(i int,part coopDistributionPart){defer wg.Done();results[i],errs[i]=downloadCoopPart(ctx,client,base.String(),part,cache)}(i,part)
+		}
+		wg.Wait()
+		for _,part:=range spec.Parts[start:end] {
+			i:=first[part.SHA256]
+			if errs[i]!=nil{return errs[i]}
+			if int64(len(results[i]))!=part.Size{return fmt.Errorf("tamanho da parte divergente")}
+			n,e:=io.MultiWriter(out,hash).Write(results[i]);if e!=nil{return e}
+			done+=int64(n)
+			if progress!=nil{progress(done,spec.Size)}
+		}
+	}
+	if done!=spec.Size||fmt.Sprintf("%x",hash.Sum(nil))!=spec.SHA256{return fmt.Errorf("ZIP do Cooperativo corrompido")}
+	return nil
+}
+
+// Keep the currently signed parts and recent resumable downloads; only remove
+// older content-addressed cache files, never arbitrary files or directories.
+func pruneCoopCache(cache string,spec coopDistribution){
+	keep:=map[string]bool{}
+	for _,part:=range spec.Parts{keep[part.SHA256+".bin"]=true}
+	entries,_:=os.ReadDir(cache)
+	for _,entry:=range entries{
+		name:=entry.Name()
+		if keep[name]||!strings.HasSuffix(name,".bin")||!coopDigestValid(strings.TrimSuffix(name,".bin")){continue}
+		info,e:=entry.Info()
+		if e==nil&&info.Mode().IsRegular()&&time.Since(info.ModTime())>30*24*time.Hour{_ = os.Remove(filepath.Join(cache,name))}
+	}
 }
 
 func loadBundledCoopUpdate(ctx context.Context, dir string, progress func(int64, int64)) (map[string][]byte, error) {
@@ -252,11 +238,17 @@ func loadBundledCoopUpdate(ctx context.Context, dir string, progress func(int64,
 	}
 	client := bridgeUpdateClient()
 	client.Timeout = 0 // The cancellable operation sets the overall deadline.
-	data, err := downloadCoopDistribution(ctx, client, bundledCoopOrigin, bundledCoopDistribution, filepath.Join(cache, "OpenOmsi-BBS", "Coop-0.3.41"), progress)
-	if err != nil {
-		return nil, err
-	}
-	return readCoopDistribution(data, bundledCoopDistribution)
+	cache=filepath.Join(cache,"OpenOmsi-BBS","Coop-0.3.41")
+	if err=os.MkdirAll(cache,0700);err!=nil{return nil,err}
+	archive,err:=os.CreateTemp(cache,".coop-archive-*.zip")
+	if err!=nil{return nil,err}
+	defer os.Remove(archive.Name())
+	defer archive.Close()
+	if err=downloadCoopDistributionTo(ctx,client,bundledCoopOrigin,bundledCoopDistribution,cache,archive,3,progress);err!=nil{return nil,err}
+	if err=archive.Sync();err!=nil{return nil,err}
+	files,err:=readVerifiedCoopArchive(archive,bundledCoopDistribution)
+	if err==nil{pruneCoopCache(cache,bundledCoopDistribution)}
+	return files,err
 }
 
 // Backups contain only the compiled allowlist of managed Coop files. A stock
@@ -333,84 +325,63 @@ func createCoopBackup(dir, target string, spec coopDistribution) (err error) {
 func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 	spec = coopBackupSpec(spec)
 	z, err := zip.OpenReader(backup)
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	defer z.Close()
-	if len(spec.Files) == 0 || len(z.File) != len(spec.Files) {
-		return fmt.Errorf("backup incompleto")
+	if len(spec.Files)==0||len(z.File)!=len(spec.Files){return fmt.Errorf("backup incompleto")}
+	stage,err:=os.MkdirTemp(dir,".coop-restore-")
+	if err!=nil{return err}
+	keep:=false
+	defer func(){if !keep{_ = os.RemoveAll(stage)}}()
+	payload:=map[string]string{}
+	for i,entry:=range z.File {
+		digest,ok:=spec.Files[entry.Name]
+		if !ok||payload[entry.Name]!=""||entry.UncompressedSize64>512<<20||entry.FileInfo().IsDir()||entry.Mode()&os.ModeSymlink!=0{return fmt.Errorf("arquivo inesperado no backup: %s",entry.Name)}
+		src,e:=entry.Open();if e!=nil{return e}
+		name:=filepath.Join(stage,fmt.Sprintf("new-%d",i))
+		f,e:=os.OpenFile(name,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+		if e!=nil{src.Close();return e}
+		h:=sha256.New()
+		n,e:=io.Copy(io.MultiWriter(f,h),io.LimitReader(src,int64(entry.UncompressedSize64)+1))
+		closeSrc:=src.Close()
+		closeDst:=f.Close()
+		if e!=nil||closeSrc!=nil||closeDst!=nil||n!=int64(entry.UncompressedSize64){return fmt.Errorf("backup ilegível: %s",entry.Name)}
+		actual:=fmt.Sprintf("%x",h.Sum(nil))
+		if actual!=digest&&!approvedPassengerVoiceV2Digest(entry.Name,actual){return fmt.Errorf("backup alterado: %s",entry.Name)}
+		payload[entry.Name]=name
 	}
-	payload := map[string][]byte{}
-	for _, entry := range z.File {
-		digest, ok := spec.Files[entry.Name]
-		if !ok || payload[entry.Name] != nil || entry.UncompressedSize64 > 512*1024*1024 {
-			return fmt.Errorf("arquivo inesperado no backup: %s", entry.Name)
+	previous:=map[string]string{}
+	for name:=range payload {
+		p:=filepath.Join(dir,filepath.FromSlash(name))
+		for parent:=filepath.Dir(p);parent!=filepath.Clean(dir);parent=filepath.Dir(parent){
+			st,e:=os.Lstat(parent)
+			if os.IsNotExist(e){continue}
+			if e!=nil{return e}
+			if !st.IsDir()||st.Mode()&os.ModeSymlink!=0{return fmt.Errorf("pasta de restauração inválida: %s",parent)}
 		}
-		src, e := entry.Open()
-		if e != nil {
-			return e
-		}
-		b, e := io.ReadAll(io.LimitReader(src, 512*1024*1024+1))
-		src.Close()
-		if e != nil {
-			return e
-		}
-		actual := fmt.Sprintf("%x", sha256.Sum256(b))
-		if actual != digest && !approvedPassengerVoiceV2Digest(entry.Name, actual) {
-			return fmt.Errorf("backup alterado: %s", entry.Name)
-		}
-		payload[entry.Name] = b
+		st,e:=os.Lstat(p)
+		if os.IsNotExist(e){continue}
+		if e!=nil{return e}
+		if !st.Mode().IsRegular(){return fmt.Errorf("arquivo de restauração inválido: %s",name)}
+		old:=filepath.Join(stage,fmt.Sprintf("old-%d",len(previous)))
+		if e=copyUpdateRollback(p,old);e!=nil{return e}
+		previous[name]=old
 	}
-	// Check all parents and save every previous file before changing anything.
-	previous := map[string][]byte{}
-	for name := range payload {
-		p := filepath.Join(dir, filepath.FromSlash(name))
-		for parent := filepath.Dir(p); parent != filepath.Clean(dir); parent = filepath.Dir(parent) {
-			st, e := os.Lstat(parent)
-			if os.IsNotExist(e) {
-				continue
-			}
-			if e != nil {
-				return e
-			}
-			if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("pasta de restauração inválida: %s", parent)
-			}
-		}
-		if st, e := os.Lstat(p); e == nil && !st.Mode().IsRegular() {
-			return fmt.Errorf("arquivo de restauração inválido: %s", name)
-		}
-		b, e := os.ReadFile(p)
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		previous[name] = b
-	}
-	written := []string{}
-	defer func() {
-		if err != nil {
-			for _, name := range written {
-				p := filepath.Join(dir, filepath.FromSlash(name))
-				var e error
-				if previous[name] == nil {
-					e = os.Remove(p)
-				} else {
-					e = writeSetupAtomic(p, previous[name])
-				}
-				if e != nil {
-					err = fmt.Errorf("%w; não foi possível recuperar %s: %v", err, name, e)
-				}
-			}
+	var written []string
+	defer func(){
+		if err==nil{return}
+		for i:=len(written)-1;i>=0;i--{
+			name:=written[i];p:=filepath.Join(dir,filepath.FromSlash(name))
+			var e error
+			if previous[name]==""{e=os.Remove(p);if os.IsNotExist(e){e=nil}}else{e=restoreUpdateRollback(previous[name],p)}
+			if e!=nil{keep=true;err=fmt.Errorf("%w; não foi possível recuperar %s: %v; backup em %s",err,name,e,stage)}
 		}
 	}()
-	for name, b := range payload {
-		if err = writeSetupAtomic(filepath.Join(dir, filepath.FromSlash(name)), b); err != nil {
-			return err
-		}
-		written = append(written, name)
+	for name,from:=range payload{
+		p:=filepath.Join(dir,filepath.FromSlash(name))
+		if err=os.MkdirAll(filepath.Dir(p),0755);err!=nil{return err}
+		if err=restoreUpdateRollback(from,p);err!=nil{return err}
+		written=append(written,name)
 	}
-	if !existingCoopBundle(dir, spec) {
-		return fmt.Errorf("a restauração não passou na verificação final")
-	}
+	if !existingCoopBundle(dir,spec){return fmt.Errorf("a restauração não passou na verificação final")}
 	return nil
 }

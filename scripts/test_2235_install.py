@@ -1,0 +1,158 @@
+"""One real updater invocation over a running old Setup, in an isolated Windows fixture."""
+import argparse
+import ctypes
+from ctypes import wintypes
+import hashlib
+import zipfile
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from build_runtime_2203 import embedded_payload
+
+def windows():
+    user=ctypes.WinDLL('user32',use_last_error=True)
+    callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+    user.EnumWindows.argtypes=[callback,wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+    user.GetClassNameW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+    user.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    found=[]
+    @callback
+    def visit(hwnd,_):
+        cls=ctypes.create_unicode_buffer(128);pid=wintypes.DWORD()
+        user.GetClassNameW(hwnd,cls,len(cls));user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+        if cls.value=='OpenOmsiBBSSetup':found.append((hwnd,pid.value))
+        return True
+    user.EnumWindows(visit,0)
+    return user,found
+
+def wait_until(predicate,seconds,message):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        value=predicate()
+        if value:return value
+        time.sleep(0.05)
+    raise AssertionError(message)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('--baseline',type=Path,required=True);a=p.parse_args()
+    out=a.candidate.resolve();spec=json.loads((out/'coop-spec.json').read_text())
+    previous=embedded_payload((a.baseline/'Atualizar-Bridge.exe').read_bytes())
+    expected_setup=hashlib.sha256((out/'runtime/Setup.exe').read_bytes()).hexdigest()
+    old=None;updater=None;target=None
+    with tempfile.TemporaryDirectory(prefix='bridge-one-click-',dir=out.parent) as temporary:
+        folder=Path(temporary);target=folder/'Bridge with spaces'
+        # Reconstruct the real previously released runtime from its pinned
+        # archive rather than modifying a copy of the new runtime.
+        old_spec=json.loads((a.baseline/'coop-spec.json').read_text())
+        archive=folder/'baseline.zip'
+        with archive.open('wb') as dst:
+            for part in old_spec['parts']:
+                chunk=(a.baseline/'coop-assets'/(part['sha256']+'.bin')).read_bytes()
+                assert len(chunk)==part['size'] and hashlib.sha256(chunk).hexdigest()==part['sha256']
+                dst.write(chunk)
+        digest=hashlib.sha256()
+        with archive.open('rb') as src:
+            for chunk in iter(lambda:src.read(1<<20),b''):digest.update(chunk)
+        assert digest.hexdigest()==old_spec['sha256']
+        target.mkdir()
+        with zipfile.ZipFile(archive) as bundle:
+            assert set(bundle.namelist())=={old_spec['prefix']+name for name in old_spec['files']}
+            for name,expected in old_spec['files'].items():
+                path=(target/name).resolve()
+                assert path.is_relative_to(target)
+                path.parent.mkdir(parents=True,exist_ok=True)
+                with bundle.open(old_spec['prefix']+name) as src,path.open('wb') as dst:shutil.copyfileobj(src,dst,1<<20)
+                assert hashlib.sha256(path.read_bytes()).hexdigest()==expected
+        archive.unlink()
+        for name,contents in previous.items():
+            path=target/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(contents)
+        setup=target/'Setup.exe'
+        changed_bytes=sum((target/name).stat().st_size for name,digest in spec['files'].items()
+                          if (target/name).is_file() and old_spec['files'].get(name)!=digest)
+        assert changed_bytes>0 and sum(p.stat().st_size for p in target.rglob('*') if p.is_file())>200<<20
+        # Assert the shipped installer is actually x64, not just the unit tests.
+        import struct
+        pe=(out/'Atualizar-Bridge.exe').read_bytes()
+        pe_offset=struct.unpack_from('<I',pe,0x3c)[0]
+        assert struct.unpack_from('<H',pe,pe_offset+4)[0]==0x8664,'installer must be x64'
+        del pe
+        note=target/'company-user-setting.txt';note.write_text('preserve company preferences\n')
+        cache=folder/'cache';roaming=folder/'roaming';cache.mkdir();roaming.mkdir()
+        parts=cache/'OpenOmsi-BBS/Coop-0.3.41';parts.mkdir(parents=True)
+        for part in (out/'coop-assets').glob('*.bin'):shutil.copy2(part,parts/part.name)
+        ready=cache/'OpenOmsi-BBS/Updates'/('.bridge-handoff-'+uuid.uuid4().hex+'.signal')
+        ready.parent.mkdir(parents=True)
+        env=dict(os.environ,LOCALAPPDATA=str(cache),APPDATA=str(roaming))
+        p18_migration = 'app/hosts-p18/HostAgent.exe' in spec['files']
+        assert p18_migration
+        if p18_migration:
+            private = cache/'OpenOmsi-BBS'; private.mkdir(exist_ok=True)
+            p17 = private/'HostAgent-P17.local.json'
+            original_p17 = json.dumps(dict(server=str(target/'app/server-dinamico-p17/openomsi.exe'),use_custom_server=True,company=dict(protocol=17,openomsi_version='0.3.52',future_company='keep'),maps={'ci-map':dict(voice=False,voice_radio=False,voice_range=135,public_server=False,require_hardware_id=False,admin_password='ci-private-admin')},host_key='ci-key',room_id='ci-room',control_key='ci-control',control_port=27199,future_private='keep')).encode()
+            p17.write_bytes(original_p17)
+
+        try:
+            old=subprocess.Popen([str(setup)],cwd=target,env=env)
+            wait_until(lambda:any(pid==old.pid for _,pid in windows()[1]),30,'old Setup window did not open')
+            updater=subprocess.Popen([str(out/'Atualizar-Bridge.exe'),'--target-dir',str(target),'--wait-setup',str(old.pid),'--reopen','--handoff-ready',str(ready)],cwd=out,env=env)
+            wait_until(ready.exists,30,'actual updater never acknowledged startup')
+            assert ready.read_text().strip()=='READY',ready.read_text()
+            assert old.poll() is None,'updater closed Setup before acknowledgement was accepted'
+            # Exercise the Windows CRLF form explicitly rather than relying on
+            # this Python interpreter's platform-specific newline conversion.
+            Path(str(ready)+'.accepted').write_bytes(b'ACCEPTED\r\n')
+            code=updater.wait(timeout=180)
+            install_log=(target/'app/setup-v1.1.3.log').read_text(errors='replace')
+            assert code==0,f'first updater invocation failed: exit={code}\n{install_log[-6000:]}'
+            assert 'automatic-update-install: <nil>' in install_log,f'updater exited without installing:\n{install_log[-6000:]}'
+            old.wait(timeout=20)
+            assert hashlib.sha256(setup.read_bytes()).hexdigest()==expected_setup,'old Setup was not replaced'
+            for name,digest in spec['files'].items():
+                actual=hashlib.sha256((target/name).read_bytes()).hexdigest()
+                assert actual==digest,f'one-click update did not install exact managed file: {name}'
+            assert note.read_text()=='preserve company preferences\n','unmanaged preferences changed'
+            if p18_migration:
+                assert p17.read_bytes()==original_p17, 'P17 settings changed during the actual updater'
+                migrated=json.loads((private/'HostAgent-P18.local.json').read_bytes())
+                previous=json.loads(original_p17)
+                for field in ('maps','host_key','room_id','control_key','control_port','future_private'):
+                    assert migrated[field]==previous[field], 'P18 migration lost '+field
+                marker = json.loads((target/'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json').read_bytes())
+                assert migrated['company']==dict(protocol=18,openomsi_version=marker['openomsi_version'],future_company='keep')
+                assert os.path.samefile(migrated['server'],target/'app/server-dinamico-p18/openomsi.exe')
+
+            wait_until(lambda:bool(windows()[1]),30,'updated Setup was not reopened visibly')
+            log=(target/'app/setup-v1.1.3.log').read_text(errors='replace')
+            assert 'automatic-update-install: <nil>' in log or 'automatic-update automatic-update-install: <nil>' in log,log[-6000:]
+            (out/'one-click-install-test.json').write_text(json.dumps({
+                'status':'passed','actual_executable':'Atualizar-Bridge.exe',
+                'invocations':1,'running_old_setup_replaced':True,
+                'startup_acceptance_required':True,'coop_extraction_exercised':True,
+                'windows_crlf_acceptance_tested':True,
+                'full_previous_runtime_replaced_bytes':changed_bytes,
+                'real_previous_release_fixture':True,'rollback_storage':'disk','updater_architecture':'amd64',
+                'managed_files_verified':len(spec['files']),'p18_actual_updater_migration_tested':p18_migration,
+                'unmanaged_preferences_preserved':True,'setup_reopened':True,
+                'setup_sha256':expected_setup,'windows_gameplay_tested':False,
+            },indent=2)+'\n')
+            print('ONE-CLICK UPDATE PASSED: actual old Setup replaced on first invocation')
+        finally:
+            if target:
+                log=target/'app/setup-v1.1.3.log'
+                if log.exists():shutil.copy2(log,out/'one-click-install-setup.log')
+            user,opened=windows()
+            for hwnd,pid in opened:user.PostMessageW(hwnd,0x10,0,0)
+            time.sleep(0.3)
+            for proc in (updater,old):
+                if proc and proc.poll() is None:proc.terminate();proc.wait(timeout=10)
+            # Close only fixture Setup windows left by --reopen on this runner.
+            for _,pid in opened:
+                subprocess.run(['taskkill','/PID',str(pid),'/F'],capture_output=True)
+
+if __name__=='__main__':main()

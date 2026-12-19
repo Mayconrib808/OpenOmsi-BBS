@@ -616,6 +616,7 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 	publicClient := companyHostClient()
 	defer publicClient.CloseIdleConnections()
 	var tunnelAddress, exportedAddress string
+	everExported := false
 	var nextShareAttempt time.Time
 	shareFailureReported := false
 	monitor := companyHostMonitor{serverCivil: civil, sampledAt: started}
@@ -634,7 +635,13 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 		case <-ctx.Done():
 			return nil
 		case err := <-tunnelFailures:
-			return err
+			if !ready { return err }
+			// The native world remains available locally. Restart only the
+			// tunnel, and immediately stop advertising the invalid endpoint.
+			fmt.Fprintf(output, "Túnel indisponível; mantendo o servidor local: %v\n", err)
+			tunnelAddress, exportedAddress = "", ""
+			if options.onPublicReady != nil { options.onPublicReady("") }
+			tunnelFailures = nil
 		case err := <-finished:
 			childExited = true
 			if err == nil {
@@ -645,13 +652,17 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 			select {
 			case address := <-tunnelOutput.urls:
 				if address != tunnelAddress {
+					if exportedAddress != "" && exportedAddress != address {
+						exportedAddress = ""
+						if options.onPublicReady != nil { options.onPublicReady("") }
+					}
 					tunnelAddress = address
 					nextShareAttempt = time.Time{}
 					shareFailureReported = false
 				}
 			default:
 			}
-			if (!ready || (cfg.Tunnel && exportedAddress == "")) && sampled.After(deadline) {
+			if (!ready || (cfg.Tunnel && !everExported)) && sampled.After(deadline) {
 				return fmt.Errorf("o servidor não concluiu o carregamento, a sincronização e a publicação do túnel dentro de %s", startupTimeout)
 			}
 			status, err := readCompanyHostStatus(ctx, client, base)
@@ -729,6 +740,7 @@ func runCompanyHost(ctx context.Context, options companyHostOptions, output io.W
 					}
 				} else {
 					exportedAddress = tunnelAddress
+					everExported = true
 					if options.onPublicReady != nil {
 						options.onPublicReady(tunnelAddress)
 					}

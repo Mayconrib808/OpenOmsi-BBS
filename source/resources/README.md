@@ -1,6 +1,6 @@
 # Setup artwork
 
-The header is the same project image as `docs/assets/readme-banner.png`, converted to a 320 × 90, 24-bit BMP for the native Windows STATIC control.
+The Setup header is an original transit illustration commissioned for 2.2.3.5. The artwork is converted to a 354 × 112, 24-bit BMP for the native Windows STATIC control. Text remains in native controls.
 
 `setup-icon.svg` reuses the bus symbol and colors from `docs/assets/readme-banner.svg`. `setup.ico` contains 16, 24, 32, 48, 64, 128 and 256 pixel PNG images for Explorer and the window/taskbar. Original project artwork remains under the repository MIT license.
 

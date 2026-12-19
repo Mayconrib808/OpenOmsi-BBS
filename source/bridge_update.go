@@ -145,7 +145,7 @@ func previousBridgeChangelogVersion(dir string) string {
 		case "2.2.2", "2.2.2-hotfix.1", "2.2.2-hotfix.2", "2.2.2-hotfix.3", "2.2.2.1", "2.2.2.1-hotfix.1", "2.2.2.1-hotfix.2", "2.2.2.2", "2.2.2.2-hotfix.1", "2.2.2.2-test.1", "2.2.2.2-test.2", "2.2.2.3-test.1", "2.2.2.3", "2.2.2.4", "2.2.2.4-hotfix.1",
 			"2.2.2.4-hotfix.2", "2.2.2.4-hotfix.3", "2.2.2.4-hotfix.4", "2.2.2.4-hotfix.5",
 			"2.2.3", "2.2.3-hotfix.1", "2.2.3-hotfix.2", "2.2.3.1", "2.2.3.1-hotfix.1",
-			"2.2.3.1-hotfix.2", "2.2.3.2", "2.2.3.2-hotfix.1", "2.2.3.3", "2.2.3.3-hotfix.1", "2.2.3.4", "2.2.3.4-hotfix.1", "2.2.3.4-hotfix.2":
+			"2.2.3.1-hotfix.2", "2.2.3.2", "2.2.3.2-hotfix.1", "2.2.3.3", "2.2.3.3-hotfix.1", "2.2.3.4", "2.2.3.4-hotfix.1", "2.2.3.4-hotfix.2", "2.2.3.5":
 			return seen
 		}
 	}
@@ -197,6 +197,7 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 
 	files := map[string][]byte{}
 	preservedVoiceV2 := map[string]bool{}
+	obsolete := map[string]bool{}
 	for name, data := range payload {
 		// Respect the owner's approved Brazilian voice rebalance. The base
 		// 2.2.2.4 signed package still ships its original WAV files; overwriting
@@ -216,6 +217,21 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 		files["app/server/openomsi.exe"] = native
 		if steam, ok := payload["app/server-dinamico-p15/steam_api64.dll"]; ok {
 			files["app/server/steam_api64.dll"] = steam
+		}
+	}
+	// Only remove the exact previously shipped metallic clip when a new P18
+	// binary is installed. User-modified audio is never removed.
+	if len(payload["app/server-dinamico-p18/openomsi.exe"]) > 0 {
+		for _, base := range []string{bundledCoopFolder+"/programa/", "app/server-dinamico-p18/"} {
+			name := base+"bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav"
+			if _, included := payload[name]; included { continue }
+			path := filepath.Join(dir, filepath.FromSlash(name))
+			if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size() < 16<<20 {
+				if digest, e := companyFileHash(path); e == nil && digest == "1436d630ecbf2660b441510a2481a1c1cb8a93f7b0d62b43b6f2389e842611" {
+					files[name] = nil // explicitly managed deletion, included in rollback
+					obsolete[name] = true
+				}
+			}
 		}
 	}
 	files["docs/PATCH-PLAYER-SHA256.txt"] = automaticBridgeBinaryManifest(payload)
@@ -248,7 +264,10 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 	if e != nil {
 		return state, e
 	}
-	defer os.RemoveAll(backupRoot)
+	keepBackup := false
+	defer func() {
+		if !keepBackup { _ = os.RemoveAll(backupRoot) }
+	}()
 	previous := map[string]string{}
 	var order []string
 	for name := range files {
@@ -271,7 +290,12 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 		if st, e := os.Lstat(path); e == nil && !st.Mode().IsRegular() {
 			return state, fmt.Errorf("componente não é arquivo regular: %s", name)
 		}
-		equal, e := installedUpdateFileEquals(path, files[name])
+		var equal bool
+		var e error
+		if obsolete[name] {
+			_, e = os.Lstat(path)
+			if os.IsNotExist(e) { continue }
+		} else { equal, e = installedUpdateFileEquals(path, files[name]) }
 		if e != nil && !os.IsNotExist(e) {
 			return state, e
 		}
@@ -290,7 +314,15 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 		}
 		order = append(order, name)
 	}
+	// A complete plan is persisted before the first replacement. A forced
+	// shutdown leaves both the plan and original files available for recovery.
 	sort.Strings(order)
+	journal, e := json.MarshalIndent(struct {
+		Files []string `json:"files"`
+		Previous map[string]string `json:"previous"`
+	}{order, previous}, "", "  ")
+	if e != nil { return state, e }
+	if e = writeSetupAtomic(filepath.Join(backupRoot, "pending.json"), journal); e != nil { return state, e }
 	var written []string
 	defer func() {
 		if err == nil {
@@ -305,8 +337,9 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 			} else {
 				restore = restoreUpdateRollback(previous[name], path)
 			}
-			if restore != nil {
-				err = fmt.Errorf("%w; restauração de %s falhou: %v", err, name, restore)
+			if restore != nil && !(previous[name] == "" && os.IsNotExist(restore)) {
+				keepBackup = true
+				err = fmt.Errorf("%w; restauração de %s falhou: %v; backup preservado em %s", err, name, restore, backupRoot)
 			}
 		}
 	}()
@@ -314,7 +347,9 @@ func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byt
 		if len(files[name]) > 8<<20 {
 			traceAutomaticUpdate(dir, "install-write "+name)
 		}
-		if err = writeSetupAtomic(filepath.Join(dir, filepath.FromSlash(name)), files[name]); err != nil {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if obsolete[name] { err = os.Remove(path) } else { err = writeSetupAtomic(path, files[name]) }
+		if err != nil {
 			return state, err
 		}
 		written = append(written, name)

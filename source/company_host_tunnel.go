@@ -211,17 +211,18 @@ func startCompanyManagedTunnel(parent context.Context, serverDir string, port in
 				return
 			case <-finished:
 				stop()
+				fmt.Fprintln(output, "BBS tunnel disconnected")
 			}
 			if time.Since(started) > time.Minute {
 				attempts = 0
 			}
 			attempts++
+			delay := 3 * time.Second
 			if attempts >= 3 {
-				fail(fmt.Errorf("o túnel da empresa encerrou três vezes; verifique a conexão do host"))
-				return
+				delay = 30 * time.Second
 			}
 			fmt.Fprintln(output, "O túnel da empresa encerrou. Reconectando este mapa...")
-			timer := time.NewTimer(3 * time.Second)
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()

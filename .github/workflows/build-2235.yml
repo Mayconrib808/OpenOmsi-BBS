@@ -1,0 +1,152 @@
+name: Validate and assemble Bridge 2.2.3.5
+on:
+  push:
+    branches: [build/bridge-2235]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bridge-2235-candidate
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+  OMSI_NO_UPDATE: '1'
+  NATIVE_RUN: '50445990030'
+  NATIVE_COMMIT: '9fb70a1d26b04565a3de23d6963a6e1856391470'
+jobs:
+  bridge-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --test relay/test/*.test.js update-service/*.test.mjs
+          python -m pip install cryptography
+          python scripts/build_2203.py --tests-only
+      - name: Compile Windows Setup and updater code
+        run: |
+          python - <<'PY'
+          import sys,os,subprocess,tempfile,zipfile
+          from pathlib import Path
+          sys.path.insert(0,'scripts')
+          import build,build_bridge_update
+          with tempfile.TemporaryDirectory() as d:
+              env=dict(os.environ,GOOS='windows',GOARCH='386',GO386='sse2',CGO_ENABLED='0',GO111MODULE='off',GOTOOLCHAIN='local')
+              subprocess.run(['go','build','-o',d+'/Setup.exe',*build.PROGRAMS['Setup.exe']],cwd=build.SOURCE,env=env,check=True)
+              stub=build.SOURCE/'bridge_update_payload.zip'
+              assert not stub.exists()
+              try:
+                  with zipfile.ZipFile(stub,'w') as z: z.writestr('Setup.exe',b'compile-only fixture')
+                  subprocess.run(['go','build','-o',d+'/Updater.exe',*build_bridge_update.UPDATER_SOURCES],cwd=build.SOURCE,env=dict(env,GOARCH='amd64'),check=True)
+              finally:
+                  stub.unlink(missing_ok=True)
+          PY
+  native-ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Wait for exact native Windows build and regression tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 280); do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN")"
+            test "$(jq -r .head_sha <<<"$run")" = "$NATIVE_COMMIT"
+            test "$(jq -r .path <<<"$run")" = ".github/workflows/native-2235.yml"
+            if test "$(jq -r .status <<<"$run")" = "completed"; then
+              test "$(jq -r .conclusion <<<"$run")" = "success"
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+  package:
+    needs: [bridge-tests, native-ready]
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Confirm exact Hotfix 2 baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $a=gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/16806644824 | ConvertFrom-Json
+          if ($a.expired -or $a.workflow_run.id -ne 49387006107 -or $a.digest -ne 'sha256:8916a9a9deddc14056e0b2785934cdb39d27d8e3438f9b3b0a948047bc551199') { throw 'Incorrect baseline' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.2-FULL-CANDIDATE
+          run-id: 49387006107
+          github-token: ${{ github.token }}
+          path: approved
+      - uses: actions/checkout@v4
+        with:
+          ref: 9fb70a1d26b04565a3de23d6963a6e1856391470
+          path: game-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: P18-2235-Windows
+          run-id: 50445990030
+          github-token: ${{ github.token }}
+          path: native
+      - name: Bind native game to exact successful source run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $r=gh api repos/$env:GITHUB_REPOSITORY/actions/runs/$env:NATIVE_RUN | ConvertFrom-Json
+          if ($r.conclusion -ne 'success' -or $r.head_sha -ne $env:NATIVE_COMMIT) { throw 'Native build mismatch' }
+          $hash=(Get-FileHash native/openomsi.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GAME_SHA=$hash" >> $env:GITHUB_ENV
+          git -C game-source archive --format=tar.gz -o ../native/openomsi-source.tar.gz HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Native source archive failed' }
+      - name: Windows Bridge regression tests
+        run: |
+          python -m pip install cryptography
+          python scripts/build_2203.py --tests-only
+      - name: Validate P18 runtime, preserved HostAgent controls, new Setup and real previous release migration
+        run: python scripts/build_2235.py --approved approved --output output --native-run $env:NATIVE_RUN --native-commit $env:NATIVE_COMMIT --game-sha256 $env:GAME_SHA
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bridge-2.2.3.5-Windows-evidence
+          path: |
+            output/setup-previews/
+            output/one-click-install-setup.log
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+            output/build-report.json
+            output/coop-spec.json
+          if-no-files-found: warn
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.5-FULL-CANDIDATE
+          path: |
+            output/Atualizar-Bridge.exe
+            output/build-report.json
+            output/coop-spec.json
+            output/coop-assets/*
+            output/native-p18-controls.json
+            output/one-click-install-test.json
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error

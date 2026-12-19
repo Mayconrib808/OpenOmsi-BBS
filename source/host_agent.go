@@ -75,9 +75,9 @@ func (a *hostAgent) demand(ctx context.Context, id string, requested int64, dir 
 		a.mu.Unlock()
 		return
 	}
-	m.lastDemand = requested
 	if m.cancel != nil {
-		m.idleSince = time.Now()
+		m.lastDemand = requested
+		// Repeated invitations must not keep a running empty map alive.
 		a.mu.Unlock()
 		return
 	}
@@ -85,6 +85,7 @@ func (a *hostAgent) demand(ctx context.Context, id string, requested int64, dir 
 		a.mu.Unlock()
 		return
 	}
+	m.lastDemand = requested
 	childCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	m.state = companyDirectoryState{SessionID: id, State: "starting"}
@@ -140,8 +141,12 @@ func (a *hostAgent) demand(ctx context.Context, id string, requested int64, dir 
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			m.state.Address = address
-			m.state.State = "online"
-			m.idleSince = time.Now()
+			if address == "" {
+				m.state.State = "starting"
+			} else {
+				m.state.State = "online"
+				if m.idleSince.IsZero() { m.idleSince = time.Now() }
+			}
 			a.dirty = true
 		}
 		if err == nil {
@@ -159,6 +164,8 @@ func (a *hostAgent) demand(ctx context.Context, id string, requested int64, dir 
 		if err != nil {
 			m.state.State = "error"
 			m.state.Error = err.Error()
+			// Leave the original (still time-limited) request eligible for retry.
+			m.lastDemand = 0
 			m.retryAfter = time.Now().Add(30 * time.Second)
 			fmt.Fprintf(a.output, "HostAgent session %s error: %v\n", id, err)
 		}
@@ -254,9 +261,8 @@ func runHostAgent(ctx context.Context, config hostAgentConfig, dir string, outpu
 				a.mu.Unlock()
 			}
 		}
-		if cycleErr == nil {
-			cycleErr = companyDirectoryHTTP(ctx, client, "POST", config.Company.DirectoryURL+"/heartbeat", config.HostKey, map[string]any{"sessions": a.snapshot().Sessions}, nil)
-		}
+		heartbeatErr := companyDirectoryHTTP(ctx, client, "POST", config.Company.DirectoryURL+"/heartbeat", config.HostKey, map[string]any{"sessions": a.snapshot().Sessions}, nil)
+		if cycleErr == nil { cycleErr = heartbeatErr }
 		var requests struct {
 			Requests []struct {
 				SessionID   string `json:"session_id"`
@@ -264,9 +270,8 @@ func runHostAgent(ctx context.Context, config hostAgentConfig, dir string, outpu
 				Weather     string `json:"weather"`
 			} `json:"requests"`
 		}
-		if cycleErr == nil {
-			cycleErr = companyDirectoryHTTP(ctx, client, "GET", config.Company.DirectoryURL+"/requests", config.HostKey, nil, &requests)
-		}
+		requestErr := companyDirectoryHTTP(ctx, client, "GET", config.Company.DirectoryURL+"/requests", config.HostKey, nil, &requests)
+		if cycleErr == nil { cycleErr = requestErr }
 		a.mu.Lock()
 		if cycleErr != nil {
 			a.directoryError = companyDirectoryErrorText(cycleErr, config.Language)
@@ -274,7 +279,7 @@ func runHostAgent(ctx context.Context, config hostAgentConfig, dir string, outpu
 			a.directoryError = ""
 		}
 		a.mu.Unlock()
-		if cycleErr == nil {
+		if requestErr == nil {
 			for _, r := range requests.Requests {
 				a.demand(ctx, r.SessionID, r.RequestedAt, dir, r.Weather)
 			}

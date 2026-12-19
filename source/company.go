@@ -558,15 +558,8 @@ func refreshCompanyHashes(root string, original CompanyProfile) (CompanyProfile,
 			file.SHA256 = digest
 		}
 	}
-	all := updated.Sessions[0]
-	all.ID = ""
-	all.RequiredPackages = nil
-	for _, pkg := range updated.Packages {
-		all.RequiredPackages = append(all.RequiredPackages, pkg.ID)
-	}
-	if problems := checkCompanyPackagesWithOriginals(root, updated, all, nil); len(problems) != 0 {
-		return original, nil, fmt.Errorf("profile update needs the same declared file inventory: %s", problems[0].Detail)
-	}
+	// All retained files were opened, read and hashed above. Structural
+	// validation below also checks that each required map remains covered.
 	if err := validateCompanyProfile(updated); err != nil {
 		return original, nil, err
 	}
@@ -580,8 +573,10 @@ func snapshotCompanyFolder(root, folder string) ([]CompanyFile, error) {
 		return nil, fmt.Errorf("choose a game asset folder")
 	}
 	base := filepath.Join(root, filepath.FromSlash(folder))
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil { return nil, err }
 	var files []CompanyFile
-	err := filepath.WalkDir(base, func(path string, entry os.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(base, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -599,10 +594,15 @@ func snapshotCompanyFolder(root, folder string) ([]CompanyFile, error) {
 		if !validCompanyAsset(rel) || companyRuntimeArtifact(rel) {
 			return nil
 		}
-		actual, err := companyAssetPath(root, rel)
-		if err != nil {
-			return err
+		actual, err := filepath.EvalSymlinks(path)
+		if err != nil { return err }
+		within, err := filepath.Rel(resolvedRoot, actual)
+		if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(os.PathSeparator)) {
+			return fmt.Errorf("asset outside OMSI root")
 		}
+		info, err := os.Stat(actual)
+		if err != nil { return err }
+		if !info.Mode().IsRegular() { return fmt.Errorf("asset is not a regular file") }
 		digest, err := companyFileHash(actual)
 		if err != nil {
 			return err

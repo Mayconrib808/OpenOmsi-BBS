@@ -131,7 +131,7 @@ type setupGUI struct {
 	translations                                                                 []guiTranslation
 	controls                                                                     []uintptr
 	background, fieldBrush, buttonBrush, accentBrush                             uintptr
-	font, smallFont, titleFont                                                   uintptr
+	font, smallFont, titleFont, sectionFont                                                   uintptr
 	results                                                                      chan guiResult
 	cancel                                                                       context.CancelFunc
 	busy, smoke, smokeCompleted                                                  bool
@@ -221,6 +221,10 @@ func (g *setupGUI) translatedLabel(key string, x, y, width, height int) uintptr 
 	g.translations = append(g.translations, guiTranslation{h, key})
 	return h
 }
+func (g *setupGUI) heading(key string, x, y, width int) {
+	h := g.translatedLabel(key,x,y,width,26)
+	guiUser.NewProc("SendMessageW").Call(h, guiWMSetFont,g.sectionFont,1)
+}
 func (g *setupGUI) translatedButton(key string, x, y, width, height, id int) uintptr {
 	h := g.button(g.text(key), x, y, width, height, id)
 	g.translations = append(g.translations, guiTranslation{h, key})
@@ -274,80 +278,82 @@ func (g *setupGUI) populate() {
 	g.applyLanguage()
 }
 func (g *setupGUI) createControls() {
-	// Both the header and Explorer/window icon are embedded in Setup.exe, so
-	// branding remains available before configuration or when the ZIP is moved.
-	header := g.control("STATIC", "", 34, 16, 320, 90, 0x000E, 0)
-	guiUser.NewProc("SendMessageW").Call(header, 0x0172, 0, g.banner)
-	title := g.label("v"+bridgeVersion, 380, 22, 260, 30)
+	// The banner is only artwork; branding and localized information stay
+	// native text so they remain sharp, readable and accessible.
+	title := g.label("OpenOmsi + BBS", 34, 22, 360, 37)
 	guiUser.NewProc("SendMessageW").Call(title, guiWMSetFont, g.titleFont, 1)
-	g.translatedLabel("intro", 382, 61, 260, 46)
-	g.translatedLabel("language", 668, 22, 256, 25)
-	g.language = g.control("COMBOBOX", "", 668, 51, 256, 240, guiWSTabStop|0x0003|0x00200000, guiIDLanguage)
+	version := g.label("v"+bridgeVersion, 35, 65, 286, 23)
+	guiUser.NewProc("SendMessageW").Call(version, guiWMSetFont, g.sectionFont, 1)
+	g.translatedLabel("intro", 35, 94, 320, 44)
+	g.translatedLabel("language", 386, 58, 172, 23)
+	g.language = g.control("COMBOBOX", "", 386, 85, 172, 240, guiWSTabStop|0x0003|0x00200000, guiIDLanguage)
 	g.controls = append(g.controls, g.language)
+	header := g.control("STATIC", "", 570, 24, 354, 112, 0x000E, 0)
+	guiUser.NewProc("SendMessageW").Call(header, 0x0172, 0, g.banner)
 	for _, name := range setupLanguageNames {
 		guiUser.NewProc("SendMessageW").Call(g.language, 0x0143, 0, uintptr(unsafe.Pointer(winPtr(name))))
 	}
-	g.translatedLabel("games", 34, 118, 860, 26)
-	g.translatedLabel("root", 34, 149, 740, 25)
-	g.root = g.edit(g.config.Root, 34, 176, 705, 201)
-	g.translatedButton("folder", 754, 176, 170, 34, guiIDRoot)
-	g.translatedLabel("executable", 34, 220, 740, 25)
-	g.executable = g.edit(g.config.OpenOMSI, 34, 247, 460, 202)
-	g.translatedButton("file", 510, 247, 170, 34, guiIDOpenOMSI)
-	g.translatedButton("bundled_coop", 694, 247, 230, 34, guiIDBundledCoop)
-	g.translatedLabel("company", 34, 303, 445, 26)
-	g.multiplayer = g.control("BUTTON", g.text("enable"), 510, 301, 414, 30, guiWSTabStop|guiBMAutoCheck, guiIDMultiplayer)
+	g.heading("games", 34, 153, 860)
+	g.translatedLabel("root", 34, 187, 740, 25)
+	g.root = g.edit(g.config.Root, 34, 213, 705, 201)
+	g.translatedButton("folder", 754, 213, 170, 34, guiIDRoot)
+	g.translatedLabel("executable", 34, 260, 740, 25)
+	g.executable = g.edit(g.config.OpenOMSI, 34, 286, 460, 202)
+	g.translatedButton("file", 510, 286, 170, 34, guiIDOpenOMSI)
+	g.translatedButton("bundled_coop", 694, 286, 230, 34, guiIDBundledCoop)
+	g.heading("company", 34, 342, 445)
+	g.multiplayer = g.control("BUTTON", g.text("enable"), 510, 340, 414, 30, guiWSTabStop|guiBMAutoCheck, guiIDMultiplayer)
 	g.translations = append(g.translations, guiTranslation{g.multiplayer, "enable"})
 	g.controls = append(g.controls, g.multiplayer)
 	syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(g.multiplayer, uintptr(unsafe.Pointer(winPtr(""))), uintptr(unsafe.Pointer(winPtr(""))))
-	g.translatedLabel("profile", 34, 334, 740, 25)
-	g.profile = g.edit(setupFormProfileSource(g.config), 34, 361, 705, 203)
-	g.profileButton = g.translatedButton("file", 754, 361, 170, 34, guiIDProfile)
-	g.translatedLabel("player", 34, 403, 880, 25)
-	g.player = g.edit(g.config.PlayerName, 34, 430, 420, 204)
+	g.translatedLabel("profile", 34, 376, 740, 25)
+	g.profile = g.edit(setupFormProfileSource(g.config), 34, 402, 705, 203)
+	g.profileButton = g.translatedButton("file", 754, 402, 170, 34, guiIDProfile)
+	g.translatedLabel("player", 34, 446, 880, 25)
+	g.player = g.edit(g.config.PlayerName, 34, 472, 420, 204)
 	guiUser.NewProc("SendMessageW").Call(g.player, 0x00C5, 32, 0)
-	g.guide = g.label("", 34, 468, 420, 42)
+	g.guide = g.label("", 34, 510, 420, 42)
 	guiUser.NewProc("SendMessageW").Call(g.guide, guiWMSetFont, g.smallFont, 1)
-	g.autoStart = g.control("BUTTON", g.text("autostart"), 480, 464, 444, 26, guiWSTabStop|guiBMAutoCheck, guiIDAutoStart)
+	g.autoStart = g.control("BUTTON", g.text("autostart"), 480, 505, 444, 26, guiWSTabStop|guiBMAutoCheck, guiIDAutoStart)
 	g.translations = append(g.translations, guiTranslation{g.autoStart, "autostart"})
 	g.controls = append(g.controls, g.autoStart)
 	syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(g.autoStart, uintptr(unsafe.Pointer(winPtr(""))), uintptr(unsafe.Pointer(winPtr(""))))
-	hint := g.translatedLabel("autostart_hint", 480, 492, 444, 18)
+	hint := g.translatedLabel("autostart_hint", 480, 532, 444, 18)
 	guiUser.NewProc("SendMessageW").Call(hint, guiWMSetFont, g.smallFont, 1)
-	g.translatedButton("save", 34, 514, 260, 46, guiIDSave)
-	g.translatedButton("deactivate", 310, 514, 194, 46, guiIDDeactivate)
-	g.translatedButton("status", 520, 514, 194, 46, guiIDStatus)
-	g.cancelButton = g.translatedButton("cancel", 730, 514, 194, 46, guiIDCancel)
+	g.translatedButton("save", 34, 562, 260, 46, guiIDSave)
+	g.translatedButton("deactivate", 310, 562, 194, 46, guiIDDeactivate)
+	g.translatedButton("status", 520, 562, 194, 46, guiIDStatus)
+	g.cancelButton = g.translatedButton("cancel", 730, 562, 194, 46, guiIDCancel)
 	guiUser.NewProc("EnableWindow").Call(g.cancelButton, 0)
-	g.status = g.label(g.text("ready"), 34, 578, 666, 34)
+	g.status = g.label(g.text("ready"), 34, 620, 666, 34)
 	guiUser.NewProc("SendMessageW").Call(g.status, guiWMSetFont, g.smallFont, 1)
-	g.automaticUpdates = g.control("BUTTON", g.text("updates_automatic"), 480, 430, 444, 32, guiWSTabStop|guiBMAutoCheck, guiIDAutoUpdates)
+	g.automaticUpdates = g.control("BUTTON", g.text("updates_automatic"), 480, 472, 444, 32, guiWSTabStop|guiBMAutoCheck, guiIDAutoUpdates)
 	g.translations = append(g.translations, guiTranslation{g.automaticUpdates, "updates_automatic"})
 	g.controls = append(g.controls, g.automaticUpdates)
 	syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(g.automaticUpdates, uintptr(unsafe.Pointer(winPtr(""))), uintptr(unsafe.Pointer(winPtr(""))))
 	if g.autoCheckUpdates {
 		guiUser.NewProc("SendMessageW").Call(g.automaticUpdates, guiBMSetCheck, 1, 0)
 	}
-	g.updateButton = g.translatedButton("updates_check", 716, 578, 208, 36, guiIDUpdates)
-	g.backupButton = g.translatedButton("coop_backup", 34, 617, 250, 30, guiIDBackup)
-	g.restoreButton = g.translatedButton("coop_restore", 300, 617, 250, 30, guiIDRestore)
-	g.updateStatus = g.label(g.text("updates_checking"), 716, 617, 208, 30)
+	g.updateButton = g.translatedButton("updates_check", 716, 620, 208, 36, guiIDUpdates)
+	g.backupButton = g.translatedButton("coop_backup", 34, 658, 250, 30, guiIDBackup)
+	g.restoreButton = g.translatedButton("coop_restore", 300, 658, 250, 30, guiIDRestore)
+	g.updateStatus = g.label(g.text("updates_checking"), 716, 658, 208, 30)
 	guiUser.NewProc("SendMessageW").Call(g.updateStatus, guiWMSetFont, g.smallFont, 1)
-	g.serverLamp = g.control("STATIC", "", 34, 651, 24, 28, 0x000D, guiIDServerLamp)
-	g.serverLabel = g.label("", 66, 654, 500, 32)
-	g.serverButton = g.translatedButton("server_check", 584, 650, 340, 36, guiIDServerStatus)
+	g.serverLamp = g.control("STATIC", "", 34, 697, 24, 28, 0x000D, guiIDServerLamp)
+	g.serverLabel = g.label("", 66, 700, 500, 32)
+	g.serverButton = g.translatedButton("server_check", 584, 696, 340, 36, guiIDServerStatus)
 	for i := range g.serverMapLabels {
-		y := 696 + i*28
+		y := 742 + i*28
 		g.serverMapLabels[i] = g.label("", 34, y+2, 640, 24)
-		g.serverCopyButtons[i] = g.control("BUTTON", g.text("server_copy"), 690, y, 150, 25, guiWSTabStop, guiIDServerCopyFirst+i)
+		g.serverCopyButtons[i] = g.button(g.text("server_copy"), 690, y, 150, 25, guiIDServerCopyFirst+i)
 	}
-	g.serverPrevious = g.control("BUTTON", "‹", 860, 696, 64, 25, guiWSTabStop, guiIDServerPrevious)
-	g.serverNext = g.control("BUTTON", "›", 860, 724, 64, 25, guiWSTabStop, guiIDServerNext)
-	g.serverPageLabel = g.label("", 860, 754, 64, 24)
-	g.translatedButton("logs", 34, 792, 194, 36, guiIDLogs)
-	g.translatedButton("tutorial", 244, 792, 194, 36, guiIDTutorial)
-	g.translatedButton("host", 454, 792, 224, 36, guiIDHost)
-	g.translatedButton("admin", 694, 792, 230, 36, guiIDCompany)
+	g.serverPrevious = g.button("‹", 860, 742, 64, 25, guiIDServerPrevious)
+	g.serverNext = g.button("›", 860, 770, 64, 25, guiIDServerNext)
+	g.serverPageLabel = g.label("", 860, 800, 64, 24)
+	g.translatedButton("logs", 34, 842, 194, 36, guiIDLogs)
+	g.translatedButton("tutorial", 244, 842, 194, 36, guiIDTutorial)
+	g.translatedButton("host", 454, 842, 224, 36, guiIDHost)
+	g.translatedButton("admin", 694, 842, 230, 36, guiIDCompany)
 	g.populate()
 }
 func (g *setupGUI) busyState(busy bool) {
@@ -714,10 +720,10 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 		g.finishUpdateCheck()
 		return 0
 	case guiWMColorEdit, guiWMColorStatic, guiWMColorButton:
-		guiGDI.NewProc("SetTextColor").Call(wparam, guiRGB(236, 243, 251))
-		color, brush := guiRGB(14, 25, 41), g.background
+		guiGDI.NewProc("SetTextColor").Call(wparam, guiRGB(237, 240, 243))
+		color, brush := guiRGB(22, 25, 30), g.background
 		if message == guiWMColorEdit {
-			color, brush = guiRGB(32, 48, 67), g.fieldBrush
+			color, brush = guiRGB(35, 40, 48), g.fieldBrush
 		}
 		guiGDI.NewProc("SetBkColor").Call(wparam, color)
 		return brush
@@ -727,14 +733,22 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 			g.drawServerLamp(item)
 			return 1
 		}
-		brush, foreground := g.buttonBrush, guiRGB(236, 243, 251)
+		brush, foreground := g.buttonBrush, guiRGB(237, 240, 243)
 		if item.ID == guiIDSave {
-			brush, foreground = g.accentBrush, guiRGB(16, 26, 41)
+			brush, foreground = g.accentBrush, guiRGB(25, 27, 30)
 		}
 		if item.State&0x0004 != 0 {
-			foreground = guiRGB(128, 142, 157)
+			brush = g.fieldBrush
+			foreground = guiRGB(136, 143, 151)
 		}
-		guiUser.NewProc("FillRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)), brush)
+		guiUser.NewProc("FillRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)), g.background)
+		// Owner-drawn buttons with quiet corners and an inset focus ring.
+		pen, _, _ := guiGDI.NewProc("GetStockObject").Call(8) // NULL_PEN
+		oldPen, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC,pen)
+		oldBrush, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC,brush)
+		guiGDI.NewProc("RoundRect").Call(item.DC,uintptr(item.Rect.Left),uintptr(item.Rect.Top),uintptr(item.Rect.Right),uintptr(item.Rect.Bottom),8,8)
+		guiGDI.NewProc("SelectObject").Call(item.DC,oldBrush)
+		guiGDI.NewProc("SelectObject").Call(item.DC,oldPen)
 		guiGDI.NewProc("SetTextColor").Call(item.DC, foreground)
 		guiGDI.NewProc("SetBkMode").Call(item.DC, 1)
 		guiGDI.NewProc("SelectObject").Call(item.DC, g.font)
@@ -789,13 +803,13 @@ func runSetupGUI(dir string, smoke bool) error {
 	}
 	activeSetupGUI = g
 	defer func() { activeSetupGUI = nil }()
-	g.background, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(14, 25, 41))
-	g.fieldBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(32, 48, 67))
-	g.buttonBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(39, 57, 77))
-	g.accentBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(255, 210, 60))
-	g.font, g.smallFont, g.titleFont = guiFont(18, 400), guiFont(16, 400), guiFont(24, 700)
+	g.background, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(22, 25, 30))
+	g.fieldBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(35, 40, 48))
+	g.buttonBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(46, 51, 60))
+	g.accentBrush, _, _ = guiGDI.NewProc("CreateSolidBrush").Call(guiRGB(239, 179, 99))
+	g.font, g.smallFont, g.titleFont, g.sectionFont = guiFont(18, 400), guiFont(16, 400), guiFont(31, 700), guiFont(20, 600)
 	defer func() {
-		for _, object := range []uintptr{g.background, g.fieldBrush, g.buttonBrush, g.accentBrush, g.font, g.smallFont, g.titleFont} {
+		for _, object := range []uintptr{g.background, g.fieldBrush, g.buttonBrush, g.accentBrush, g.font, g.smallFont, g.titleFont, g.sectionFont} {
 			if object != 0 {
 				guiGDI.NewProc("DeleteObject").Call(object)
 			}
@@ -820,7 +834,7 @@ func runSetupGUI(dir string, smoke bool) error {
 	}
 	defer guiUser.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(class.Name)), instance)
 	style := uintptr(0x00C00000 | 0x00080000 | 0x00020000 | 0x02000000)
-	rect := guiRect{Right: 960, Bottom: 846}
+	rect := guiRect{Right: 960, Bottom: 894}
 	guiUser.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), style, 0, 0)
 	width, height := int(rect.Right-rect.Left), int(rect.Bottom-rect.Top)
 	screenWidth, _, _ := guiUser.NewProc("GetSystemMetrics").Call(0)
@@ -844,6 +858,10 @@ func runSetupGUI(dir string, smoke bool) error {
 	g.window, _, err = guiUser.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(winPtr("OpenOmsi - BBS "+bridgeVersion))), style, uintptr(x), uintptr(y), uintptr(width), uintptr(height), 0, 0, instance, 0)
 	if g.window == 0 {
 		return fmt.Errorf("Não foi possível abrir a janela: %v", err)
+	}
+	if proc := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute"); proc.Find() == nil {
+		dark := uint32(1)
+		proc.Call(g.window,20,uintptr(unsafe.Pointer(&dark)),4)
 	}
 	g.autoCheckUpdates = readSetupAutomaticUpdates(g.dir)
 	g.createControls()

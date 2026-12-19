@@ -125,7 +125,16 @@ func checkUpdateHostClosed(dir string) error {
 	for err == nil {
 		name := syscall.UTF16ToString(entry.ExeFile[:])
 		actual := processExecutableForUpdate(entry.ProcessID)
-		if strings.EqualFold(name, "openomsi.exe") {
+		if strings.EqualFold(name, "openomsi.exe") || strings.HasPrefix(strings.ToLower(name), "openomsi_bbs_dedicated_") {
+			if strings.HasPrefix(strings.ToLower(name), "openomsi_bbs_dedicated_") {
+				// The dedicated process has an isolated filename; do not ignore
+				// a leftover child even after its HostAgent has closed.
+				for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18"} {
+					if sameExecutableForUpdate(actual, filepath.Join(dir, "app", folder, name)) {
+						return fmt.Errorf("feche o servidor dedicado desta instalação antes de atualizar")
+					}
+				}
+			}
 			for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18"} {
 				if sameExecutableForUpdate(actual, filepath.Join(dir, "app", folder, "openomsi.exe")) {
 					return fmt.Errorf("feche o servidor dinâmico desta instalação antes de atualizar")

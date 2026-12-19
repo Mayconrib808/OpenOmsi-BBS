@@ -1,3 +1,13 @@
+# 2.2.3.5 — candidato de manutenção
+
+- Setup redesenhado, com imagem nova, tipografia e controles mais consistentes.
+- Download do cooperativo por lotes de partes verificadas e arquivo temporário em disco.
+- Restauração com backup em disco; preservação de cópias quando a recuperação falhar.
+- Correções no diretório, inicialização sob demanda, reconexão de mapas e monitor de viagens.
+- Correções na seleção de carros, acessibilidade e variantes de voz.
+- Compatibilidade preservada com OpenOmsi 0.3.60.1 / P18.
+- Publicação condicionada aos testes Windows, evidência de jogabilidade cooperativa e assinatura oficial.
+
 # 2.2.3.4 Hotfix 2
 
 ## OpenOMSI 0.3.60.1

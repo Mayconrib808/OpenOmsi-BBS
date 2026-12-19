@@ -667,3 +667,26 @@ func TestPrivateHostSaveKeepsOpaquePreferencesAndHonorsFalseAndDeletion(t *testi
 		t.Fatal(string(raw))
 	}
 }
+
+func TestHostDemandDuringCooldownIsNotConsumed(t *testing.T) {
+	c := hostConfigFixture(t)
+	id := c.Company.Sessions[0].ID
+	m := &hostAgentMap{lastDemand: 1, retryAfter: time.Now().Add(time.Minute)}
+	a := &hostAgent{config: c, maps: map[string]*hostAgentMap{id: m}}
+	a.demand(context.Background(), id, 2, t.TempDir())
+	if m.lastDemand != 1 || m.cancel != nil {
+		t.Fatal("demand consumed during retry cooldown")
+	}
+}
+
+func TestHostRepeatedDemandDoesNotExtendIdleDeadline(t *testing.T) {
+	c := hostConfigFixture(t)
+	id := c.Company.Sessions[0].ID
+	idle := time.Now().Add(-time.Minute)
+	m := &hostAgentMap{lastDemand: 1, idleSince: idle, cancel: func() {}}
+	a := &hostAgent{config: c, maps: map[string]*hostAgentMap{id: m}}
+	a.demand(context.Background(), id, 2, t.TempDir())
+	if m.lastDemand != 2 || !m.idleSince.Equal(idle) {
+		t.Fatal("demand changed idle deadline")
+	}
+}
