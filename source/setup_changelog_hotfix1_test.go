@@ -12,23 +12,24 @@ func Test2235ChangelogIncludesOnlyUnseenReleases(t *testing.T) {
 		from  string
 		count int
 	}{
+		{"2.2.3.5.1", 1},
 		{"2.2.3.5", 1},
 		{"2.2.3.5\r\n", 1},
-		{"2.2.3.4-hotfix.2", 1},
-		{"2.2.3.4-hotfix.2\r\n", 1},
-		{"2.2.3.4-hotfix.1", 2},
-		{"2.2.3.4", 3},
-		{"2.2.3.3", 4},
-		{"2.2.3.3-hotfix.1", 4},
-		{"2.2.3.2-hotfix.1", 5},
-		{"2.2.3.2", 6},
-		{"2.2.3.1-hotfix.2", 7},
-		{"2.2.3-hotfix.2", 8},
-		{"2.2.3-hotfix.1", 9},
-		{"2.2.3", 10},
-		{"2.2.2.4-hotfix.5", 11},
-		{"2.2.2.4-hotfix.4", 12},
-		{"2.2.2.4-hotfix.3", 13},
+		{"2.2.3.4-hotfix.2", 2},
+		{"2.2.3.4-hotfix.2\r\n", 2},
+		{"2.2.3.4-hotfix.1", 3},
+		{"2.2.3.4", 4},
+		{"2.2.3.3", 5},
+		{"2.2.3.3-hotfix.1", 5},
+		{"2.2.3.2-hotfix.1", 6},
+		{"2.2.3.2", 7},
+		{"2.2.3.1-hotfix.2", 8},
+		{"2.2.3-hotfix.2", 9},
+		{"2.2.3-hotfix.1", 10},
+		{"2.2.3", 11},
+		{"2.2.2.4-hotfix.5", 12},
+		{"2.2.2.4-hotfix.4", 13},
+		{"2.2.2.4-hotfix.3", 14},
 	}
 	for _, c := range cases {
 		sections := selectLogSections(c.from)
@@ -36,7 +37,7 @@ func Test2235ChangelogIncludesOnlyUnseenReleases(t *testing.T) {
 			t.Fatalf("upgrading from %s: got %d chapters, want %d", c.from, len(sections), c.count)
 		}
 		for _, lang := range []string{"pt", "en", "de"} {
-			if !strings.Contains(logL(lang, sections[0].label), "2.2.3.5") {
+			if !strings.Contains(logL(lang, sections[0].label), "2.2.3.5.1") {
 				t.Fatalf("%s is missing the dedicated 2.2.3.5 chapter", lang)
 			}
 		}

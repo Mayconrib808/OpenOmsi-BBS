@@ -130,7 +130,7 @@ func verifySignedCumulativeActivation(dir string) (int, error) {
 	digests := make([]string, 0, 8)
 	digests = append(digests, pins...)
 	protocol := 17
-	if bundledCoopDistribution.Prefix == "Bridge-2.2.3.4/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.1/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.2/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.5/" {
+	if bundledCoopDistribution.Prefix == "Bridge-2.2.3.4/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.1/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.2/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.5/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.5.1/" {
 		protocol = 18
 	}
 	coopNames := []string{
@@ -375,7 +375,7 @@ func packageOptionalDocumentation(rel string) bool {
 func signedCumulativePrefix(prefix string) bool {
 	switch prefix {
 	case "Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
-		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-2.2.3.4/", "Bridge-2.2.3.4-hotfix.1/", "Bridge-2.2.3.4-hotfix.2/", "Bridge-2.2.3.5/":
+		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-2.2.3.4/", "Bridge-2.2.3.4-hotfix.1/", "Bridge-2.2.3.4-hotfix.2/", "Bridge-2.2.3.5/", "Bridge-2.2.3.5.1/":
 		return true
 	default:
 		return false

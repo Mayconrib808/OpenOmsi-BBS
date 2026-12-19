@@ -1,3 +1,13 @@
+# 2.2.3.5.1 — candidato (não publicado)
+
+## OpenOMSI
+- Atualização das tabelas e da demanda de passageiros nos pontos após qualquer alteração manual de horário, sem alterar o avanço normal do relógio. Preserva os passageiros que estão dentro de um ônibus.
+- Regulagem independente da resposta e zona morta dos pedais do acelerador, freio e embreagem. Mantém a configuração original por padrão.
+
+## Bridge
+- Atualização candidata do jogo, servidor P18 e launcher, preservando os executáveis de HostAgent e CompanyHost da 2.2.3.5.
+- Publicação depende dos testes de compilação, instalação e jogabilidade.
+
 # 2.2.3.5 — candidato de manutenção
 
 - Setup redesenhado, com imagem nova, tipografia e controles mais consistentes.

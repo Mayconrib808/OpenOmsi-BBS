@@ -1257,6 +1257,22 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+    from = strings.TrimSpace(from)
+    newest := logSection{
+        label: logT("2.2.3.5.1", "2.2.3.5.1", "2.2.3.5.1"),
+        accent: logAccent(112, 219, 164),
+        entries: []logEntry{
+            {logT("Tabela de horários", "Timetable", "Fahrplan"), logT("Alterar o horário manualmente atualiza as tabelas e os passageiros nos pontos, mesmo em pequenos saltos.", "Manual clock changes refresh timetables and waiting passengers, even for small jumps.", "Manuelle Zeitänderungen aktualisieren Fahrpläne und wartende Fahrgäste auch bei kleinen Zeitsprüngen.")},
+            {logT("Pedais", "Pedals", "Pedale"), logT("Ajustes separados de força e zona morta para acelerador, freio e embreagem.", "Independent strength and dead-zone settings for throttle, brake and clutch.", "Getrennte Einstellungen für Stärke und Totzone von Gas, Bremse und Kupplung.")},
+        },
+    }
+    if from == changelogSeenVersion || from == "2.2.3.5" {
+        return []logSection{newest}
+    }
+    return append([]logSection{newest}, select2235LogSections(from)...)
+}
+
+func select2235LogSections(from string) []logSection {
 	from = strings.TrimSpace(from)
 	newest := logSection{
 		label:  logT("2.2.3.5", "2.2.3.5", "2.2.3.5"),
@@ -1268,7 +1284,7 @@ func selectLogSections(from string) []logSection {
 			{logT("Trânsito e acessibilidade", "Traffic and accessibility", "Verkehr und Barrierefreiheit"), logT("Correções na seleção de veículos, detecção de acessibilidade e reprodução de falas.", "Fixes for vehicle selection, accessibility detection and speech.", "Korrekturen bei Fahrzeugauswahl, Barrierefreiheit und Sprachausgabe.")},
 		},
 	}
-	if from == changelogSeenVersion || from == "2.2.3.4-hotfix.2" {
+	if from == "2.2.3.5" || from == "2.2.3.4-hotfix.2" {
 		return []logSection{newest}
 	}
 	return append([]logSection{newest}, select2234HF2LogSections(from)...)
