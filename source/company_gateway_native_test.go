@@ -53,8 +53,12 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 			t.Fatal("invalid expected runtime protocol", value)
 		}
 	}
-	if _, err := checkOpenOMSICompatibility(exe, true, false); err != nil {
+	compatibility, err := checkOpenOMSICompatibility(exe, true, false)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("OPENOMSI_GATEWAY_TEST_MANAGED_PORTS") == "1" && !compatibility.ManagedPorts {
+		t.Fatal("candidate must own and publish its backend ports")
 	}
 	root := t.TempDir()
 	for _, folder := range []string{"maps/Test", "maps/Grundorf", "maps/Berlin-Spandau", "Vehicles/Test", "Vehicles/MAN_SD200", "Vehicles/MAN_SD202", "Vehicles/MAN_NL_NG", "Sceneryobjects", "Splines", "Texture", "Fonts", "Humans", "Weather", "Inputs"} {
@@ -134,6 +138,12 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 	case <-ctx.Done():
 		data, _ := os.ReadFile(logPath)
 		t.Fatal("official host did not become ready", string(data))
+	}
+	if compatibility.ManagedPorts {
+		data, err := os.ReadFile(logPath)
+		if err != nil || !strings.Contains(string(data), "Portas internas confirmadas pelo servidor nativo.") {
+			t.Fatal("native backend ports were not accepted by the actual supervisor", err)
+		}
 	}
 	resp, err := http.Get(session.ServerURL + "/status")
 	if err != nil {

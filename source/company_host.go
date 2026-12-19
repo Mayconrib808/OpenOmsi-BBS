@@ -424,7 +424,7 @@ func companyHostEnvironment(parent []string, contentDir string, transfers bool) 
 	var result []string
 	for _, entry := range parent {
 		key, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(key, "OMSI_CONTENT") && !strings.EqualFold(key, "OMSI_CONTENT_ZIP") && !strings.EqualFold(key, "OMSI_NO_LAN_MODS") {
+		if !strings.EqualFold(key, "OMSI_CONTENT") && !strings.EqualFold(key, "OMSI_CONTENT_ZIP") && !strings.EqualFold(key, "OMSI_NO_LAN_MODS") && !strings.EqualFold(key, "BBS_MANAGED_PORTS_FILE") {
 			result = append(result, entry)
 		}
 	}
@@ -611,7 +611,7 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 	if err != nil {
 		return err
 	}
-	gateway, err := newCompanyGateway(ctx, cfg, session, models, catalog, mask)
+	gateway, err := newCompanyGatewayMode(ctx, cfg, session, models, catalog, mask, compatibility.ManagedPorts)
 	if err != nil {
 		return err
 	}
@@ -640,6 +640,10 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 	defer os.RemoveAll(contentDir)
 	parentEnvironment := os.Environ()
 	childEnvironment := companyHostEnvironment(parentEnvironment, contentDir, transfers)
+	portRecord := filepath.Join(contentDir, "managed-ports.txt")
+	if compatibility.ManagedPorts {
+		childEnvironment = append(childEnvironment, "BBS_MANAGED_PORTS_FILE="+portRecord)
+	}
 	if options.MaxPeople != 0 {
 		profile, err := prepareCompanyHostPopulation(parentEnvironment, options.Config, options.MaxPeople)
 		if err != nil {
@@ -655,6 +659,11 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 			return err
 		}
 		fmt.Fprintf(output, "Dedicated server isolated from BBS game shutdown: %s\n", serverExecutable)
+	}
+	if compatibility.ManagedPorts {
+		if _, managed := identifyP18Executable(serverExecutable); !managed {
+			return fmt.Errorf("dedicated server executable does not match the managed-port build")
+		}
 	}
 	child := exec.Command(serverExecutable, "--root", options.Root, "--server", privateConfig)
 	child.Dir = filepath.Dir(options.Server)
@@ -761,6 +770,17 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 			}
 			if (!ready || (cfg.Tunnel && !everExported)) && sampled.After(deadline) {
 				return fmt.Errorf("o servidor não concluiu o carregamento, a sincronização e a publicação do túnel dentro de %s", startupTimeout)
+			}
+			if compatibility.ManagedPorts && !gateway.backendBound.Load() {
+				bound, err := gateway.acceptManagedBackend(portRecord, child.Process.Pid)
+				if err != nil {
+					return err
+				}
+				if !bound {
+					continue
+				}
+				base = gateway.backendWeb
+				fmt.Fprintln(output, "Portas internas confirmadas pelo servidor nativo.")
 			}
 			status, err := readCompanyHostStatus(ctx, client, base)
 			if err != nil {

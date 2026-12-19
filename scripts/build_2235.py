@@ -9,8 +9,8 @@ SEQUENCE = 2026121901
 BASE_SHA = '7bbb75f5cbda36fb43fd21f6a98478dc7ab3e3d0c87d01cbbad1cef14e3f6bec'
 BASE_COOP = '29ebf6ab50f2365d3e0a00cf72f9f21615c53a16f9679c74a4f767e807a4cd32'
 OLD_GAME = 'c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb'
-CANDIDATE_GAME = '5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717'
-CANDIDATE_GAME_SIZE = 116971008
+CANDIDATE_GAME = '17f6402a745099393a870f7dc8fb401820b3f352dd1c3f8e5f6d16b27138d138'
+CANDIDATE_GAME_SIZE = 116976640
 
 
 def main():
@@ -109,6 +109,7 @@ def main():
     env_native = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0', GOTOOLCHAIN='local',
                       BRIDGE_VERIFY_P18=str(server), OPENOMSI_GATEWAY_TEST_SERVER=str(server),
                       OPENOMSI_GATEWAY_TEST_PROTOCOL='18', OPENOMSI_GATEWAY_TEST_VERSION=NATIVE,
+                      OPENOMSI_GATEWAY_TEST_MANAGED_PORTS='1',
                       OPENOMSI_GATEWAY_TEST_PYTHON=sys.executable)
     sources = [*build.TEST_COMMON, 'process_teststub_test.go', 'company_host_process_windows.go',
                'openomsi_probe_windows.go', *build.TEST_FILES]
@@ -240,7 +241,7 @@ def main():
                   previous_coop_sha256=BASE_COOP, updater_sha256=sha(installer), installer_size=len(installer),
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
                   coop_archive_sha256=new_spec['sha256'], p18_host_hashes=host_hashes,
-                  p18_runtime_verified=True, p18_digest_verified=True, p18_bus_transfers_tested=True,
+                  p18_runtime_verified=True, p18_digest_verified=True, p18_bus_transfers_tested=True, p18_managed_ports_tested=True,
                   desktop_launcher_unchanged=True, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
                   updater_measurements={name: {key: value for key, value in report.items() if key.startswith('updater_')}
                                         for name, report in [('migration', migrated), ('preservation', preserved)]})

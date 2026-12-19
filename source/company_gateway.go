@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type companyGateway struct {
 	releaseOnce                 sync.Once
 	closeOnce                   sync.Once
 	ready                       atomic.Bool
+	managedPorts                bool
+	backendBound                atomic.Bool
 	filesEnabled                atomic.Bool
 	adminClockAllowed           atomic.Bool
 	protocol                    atomic.Int32
@@ -76,8 +79,12 @@ type companyGateway struct {
 }
 
 func newCompanyGateway(ctx context.Context, cfg companyHostConfig, session CompanySession, fleet []string, catalog map[string]string, mask string) (*companyGateway, error) {
+	return newCompanyGatewayMode(ctx, cfg, session, fleet, catalog, mask, false)
+}
+
+func newCompanyGatewayMode(ctx context.Context, cfg companyHostConfig, session CompanySession, fleet []string, catalog map[string]string, mask string, managedPorts bool) (*companyGateway, error) {
 	child, cancel := context.WithCancel(ctx)
-	g := &companyGateway{ctx: child, cancel: cancel, peers: map[string]*companyGatewayPeer{}, buses: map[uint32]*companyGatewayBus{}, fileStreams: map[*companyGatewayWS]net.Conn{}, catalog: catalog, mask: mask, fleet: fleet, session: session, client: companyHostClient(), limit: 256}
+	g := &companyGateway{managedPorts: managedPorts, ctx: child, cancel: cancel, peers: map[string]*companyGatewayPeer{}, buses: map[uint32]*companyGatewayBus{}, fileStreams: map[*companyGatewayWS]net.Conn{}, catalog: catalog, mask: mask, fleet: fleet, session: session, client: companyHostClient(), limit: 256}
 	var err error
 	g.udp, err = net.ListenUDP("udp4", &net.UDPAddr{Port: cfg.Port})
 	if err != nil {
@@ -89,42 +96,18 @@ func newCompanyGateway(ctx context.Context, cfg companyHostConfig, session Compa
 		g.Close()
 		return nil, fmt.Errorf("porta HTTP %d indisponível: %w", cfg.WebPort, err)
 	}
-	// The official simulator serves gameplay over UDP and native file streams
-	// over TCP on the same backend port. Windows may reserve a UDP-selected
-	// ephemeral port for TCP (notably on GitHub Actions runners). Reserve TCP
-	// first, then the matching UDP port; retry if the pair is unavailable.
-	for attempt := 0; attempt < 32; attempt++ {
-		files, listenErr := net.Listen("tcp4", "127.0.0.1:0")
-		if listenErr != nil {
-			err = listenErr
-			continue
-		}
-		port := files.Addr().(*net.TCPAddr).Port
-		udp, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if listenErr != nil {
-			_ = files.Close()
-			err = listenErr
-			continue
-		}
-		g.reserveFiles, g.reserveUDP = files, udp
-		g.backendPort = port
-		g.backendUDP = udp.LocalAddr().(*net.UDPAddr)
-		break
-	}
-	if g.reserveUDP == nil {
-		// On some Windows runners the automatic TCP ephemeral range is wholly
-		// excluded from UDP, so repeated :0 attempts cannot produce a shared
-		// TCP+UDP port. Try unprivileged loopback ports below the usual dynamic
-		// range as a fallback; always reserve BOTH sockets before accepting one.
-		const minPort, portSpan = 30000, 12000
-		seed := int(time.Now().UnixNano() % portSpan)
-		for attempt := 0; attempt < 48; attempt++ {
-			port := minPort + (seed+attempt*331)%portSpan
-			files, listenErr := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if !managedPorts {
+		// The official simulator serves gameplay over UDP and native file streams
+		// over TCP on the same backend port. Windows may reserve a UDP-selected
+		// ephemeral port for TCP (notably on GitHub Actions runners). Reserve TCP
+		// first, then the matching UDP port; retry if the pair is unavailable.
+		for attempt := 0; attempt < 32; attempt++ {
+			files, listenErr := net.Listen("tcp4", "127.0.0.1:0")
 			if listenErr != nil {
 				err = listenErr
 				continue
 			}
+			port := files.Addr().(*net.TCPAddr).Port
 			udp, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 			if listenErr != nil {
 				_ = files.Close()
@@ -136,24 +119,94 @@ func newCompanyGateway(ctx context.Context, cfg companyHostConfig, session Compa
 			g.backendUDP = udp.LocalAddr().(*net.UDPAddr)
 			break
 		}
+		if g.reserveUDP == nil {
+			// On some Windows runners the automatic TCP ephemeral range is wholly
+			// excluded from UDP, so repeated :0 attempts cannot produce a shared
+			// TCP+UDP port. Try unprivileged loopback ports below the usual dynamic
+			// range as a fallback; always reserve BOTH sockets before accepting one.
+			const minPort, portSpan = 30000, 12000
+			seed := int(time.Now().UnixNano() % portSpan)
+			for attempt := 0; attempt < 48; attempt++ {
+				port := minPort + (seed+attempt*331)%portSpan
+				files, listenErr := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+				if listenErr != nil {
+					err = listenErr
+					continue
+				}
+				udp, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+				if listenErr != nil {
+					_ = files.Close()
+					err = listenErr
+					continue
+				}
+				g.reserveFiles, g.reserveUDP = files, udp
+				g.backendPort = port
+				g.backendUDP = udp.LocalAddr().(*net.UDPAddr)
+				break
+			}
+		}
+		if g.reserveUDP == nil {
+			g.Close()
+			return nil, fmt.Errorf("nenhuma porta TCP/UDP compartilhada disponível após 32 tentativas dinâmicas e 48 alternativas: %w", err)
+		}
+		g.reserveWeb, err = net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			g.Close()
+			return nil, err
+		}
+		g.backendWebPort = g.reserveWeb.Addr().(*net.TCPAddr).Port
+		g.backendWeb = "http://127.0.0.1:" + strconv.Itoa(g.backendWebPort)
 	}
-	if g.reserveUDP == nil {
-		g.Close()
-		return nil, fmt.Errorf("nenhuma porta TCP/UDP compartilhada disponível após 32 tentativas dinâmicas e 48 alternativas: %w", err)
-	}
-	g.reserveWeb, err = net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		g.Close()
-		return nil, err
-	}
-	g.backendWebPort = g.reserveWeb.Addr().(*net.TCPAddr).Port
-	g.backendWeb = "http://127.0.0.1:" + strconv.Itoa(g.backendWebPort)
 	g.port, g.webPort = g.udp.LocalAddr().(*net.UDPAddr).Port, g.web.Addr().(*net.TCPAddr).Port
 	g.http = &http.Server{Handler: http.HandlerFunc(g.serveHTTP), ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	g.wg.Add(2)
 	go func() { defer g.wg.Done(); _ = g.http.Serve(g.web) }()
 	go func() { defer g.wg.Done(); g.readUDP() }()
 	return g, nil
+}
+
+// The child's record is local, per-launch and published only after both
+// transports have bound. Never probe or forward to an unannounced port.
+func (g *companyGateway) acceptManagedBackend(path string, pid int) (bool, error) {
+	if !g.managedPorts || g.backendBound.Load() {
+		return true, nil
+	}
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 128 {
+		return false, fmt.Errorf("invalid managed server port record")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 129))
+	if err != nil {
+		return false, err
+	}
+	fields := strings.Fields(string(data))
+	if len(data) > 128 || len(fields) != 3 {
+		return false, fmt.Errorf("invalid managed server port record")
+	}
+	process, e1 := strconv.Atoi(fields[0])
+	udp, e2 := strconv.Atoi(fields[1])
+	web, e3 := strconv.Atoi(fields[2])
+	if e1 != nil || e2 != nil || e3 != nil || process != pid ||
+		udp < 1 || udp > 65535 || web < 1 || web > 65535 ||
+		udp == web || udp == g.port || udp == g.webPort || web == g.webPort {
+		return false, fmt.Errorf("invalid managed server process or ports")
+	}
+	g.backendPort, g.backendWebPort = udp, web
+	g.backendUDP = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: udp}
+	g.backendWeb = "http://127.0.0.1:" + strconv.Itoa(web)
+	g.backendBound.Store(true)
+	return true, nil
 }
 
 func (g *companyGateway) releaseBackend() {
@@ -173,6 +226,9 @@ func (g *companyGateway) releaseBackend() {
 // Probe only after the native child has exited, never while serving players.
 // The public ports and user configuration do not change on a retry.
 func (g *companyGateway) backendPortsOccupied() bool {
+	if g.managedPorts {
+		return false // This child binds its own sockets.
+	}
 	for _, port := range []int{g.backendPort, g.backendWebPort} {
 		listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
 		if err != nil {
@@ -486,6 +542,10 @@ func (g *companyGateway) adaptStatus(status companyHostStatus) (companyHostStatu
 func (g *companyGateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || r.URL.RawQuery != "" {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if g.managedPorts && !g.backendBound.Load() {
+		http.Error(w, "server loading", http.StatusServiceUnavailable)
 		return
 	}
 	if r.URL.Path == "/ws" {

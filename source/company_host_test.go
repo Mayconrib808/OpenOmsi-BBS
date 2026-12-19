@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -375,11 +376,11 @@ func TestCompanyHostMidnightCorrectionUsesSignedWorldSeconds(t *testing.T) {
 }
 
 func TestCompanyHostEnvironmentIsolatesVerifiedContent(t *testing.T) {
-	parent := []string{"PATH=untouched", "omsi_content=old", "OMSI_CONTENT_ZIP=foreign.zip", "OMSI_NO_LAN_MODS=0", "OTHER=value"}
+	parent := []string{"PATH=untouched", "omsi_content=old", "OMSI_CONTENT_ZIP=foreign.zip", "OMSI_NO_LAN_MODS=0", "bbs_managed_ports_file=foreign.txt", "OTHER=value"}
 	before := append([]string(nil), parent...)
 	env := companyHostEnvironment(parent, "private-empty", false)
 	text := strings.Join(env, "\n")
-	if !strings.Contains(text, "OMSI_CONTENT=private-empty") || !strings.Contains(text, "OMSI_NO_LAN_MODS=1") || strings.Contains(text, "foreign.zip") || strings.Contains(text, "omsi_content=old") {
+	if !strings.Contains(text, "OMSI_CONTENT=private-empty") || !strings.Contains(text, "OMSI_NO_LAN_MODS=1") || strings.Contains(text, "foreign.zip") || strings.Contains(text, "omsi_content=old") || strings.Contains(text, "foreign.txt") {
 		t.Fatalf("unsafe server content environment: %q", text)
 	}
 	if strings.Join(parent, "\n") != strings.Join(before, "\n") || !strings.Contains(text, "OTHER=value") {
@@ -530,5 +531,84 @@ func TestCompanyGatewayDetectsPrivatePortOccupationAfterHandoff(t *testing.T) {
 	f := newGatewayFixture(t)
 	if !f.g.backendPortsOccupied() {
 		t.Fatal("private listener collision not detected")
+	}
+}
+
+func TestManagedCompanyBackendWaitsForOwnedPorts(t *testing.T) {
+	g, err := newCompanyGatewayMode(context.Background(), companyHostConfig{}, hostTestSession(), nil, nil, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if g.reserveUDP != nil || g.reserveFiles != nil || g.reserveWeb != nil || g.backendPort != 0 || g.backendWeb != "" {
+		t.Fatal("managed mode reserved a backend to hand off")
+	}
+	path := filepath.Join(t.TempDir(), "managed-ports.txt")
+	if ok, err := g.acceptManagedBackend(path, os.Getpid()); ok || err != nil {
+		t.Fatal("missing record accepted", ok, err)
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", g.webPort)
+	resp, err := http.Get(base + "/icon.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatal("unannounced backend was reachable", resp.StatusCode)
+	}
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "actual backend icon")
+	}))
+	defer native.Close()
+	web := native.Listener.Addr().(*net.TCPAddr).Port
+	var udp *net.UDPConn
+	for {
+		udp, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := udp.LocalAddr().(*net.UDPAddr).Port
+		if port != web && port != g.webPort {
+			break
+		}
+		udp.Close()
+	}
+	defer udp.Close()
+	port := udp.LocalAddr().(*net.UDPAddr).Port
+	for _, invalid := range []string{
+		fmt.Sprintf("%d %d %d", os.Getpid()+1, port, web),
+		fmt.Sprintf("%d %d %d", os.Getpid(), g.port, web),
+		fmt.Sprintf("%d %d %d", os.Getpid(), port, g.webPort),
+		fmt.Sprintf("%d 0 %d", os.Getpid(), web),
+		strings.Repeat("x", 129),
+	} {
+		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := g.acceptManagedBackend(path, os.Getpid()); ok || err == nil || g.backendBound.Load() {
+			t.Fatal("accepted invalid native record", ok, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("%d %d %d\n", os.Getpid(), port, web)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := g.acceptManagedBackend(path, os.Getpid()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	resp, err = http.Get(base + "/icon.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(data) != "actual backend icon" {
+		t.Fatal(resp.StatusCode, string(data), err)
+	}
+	// A subsequent record cannot silently redirect an active session.
+	if err := os.WriteFile(path, []byte("1 2 3"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := g.acceptManagedBackend(path, os.Getpid()); !ok || err != nil || g.backendPort != port || g.backendWebPort != web {
+		t.Fatal("backend changed after acceptance", ok, err)
 	}
 }

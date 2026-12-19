@@ -27,7 +27,8 @@ func validOpenOMSIVersion(version string) bool {
 }
 
 type openOMSICompatibility struct {
-	Version string
+	Version      string
+	ManagedPorts bool
 }
 
 // 0.3.38 completed the native content-addressed bus viewer. Older servers keep
@@ -241,29 +242,46 @@ const p18GameVersion = "0.3.60.1-coop.18-candidate"
 const p18GameSHA256 = "c7a7b803bc035d59e2dcbeb0d39dcdb37bdc4282c05d35a0c8aa16d4d609f9fb"
 const p18GameSize = 116971008
 
-// Exact candidate bytes from native Windows run 50457197554. The package
+// Exact candidate bytes from native Windows run 50512961577. The package
 // builder verifies the same length and digest before testing or assembling.
-const p18CandidateSHA256 = "5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717"
-const p18CandidateSize = 116971008
+const p18CandidateSHA256 = "17f6402a745099393a870f7dc8fb401820b3f352dd1c3f8e5f6d16b27138d138"
+const p18CandidateSize = 116976640
+
+const p18PreviousCandidateSHA256 = "5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717"
+const p18PreviousCandidateSize = 116971008
 
 func verifiedP18Executable(path string) bool {
+	verified, _ := identifyP18Executable(path)
+	return verified
+}
+
+// Only an exact executable that implements the managed-port record may
+// select that startup path. Previous and custom builds keep their protocol.
+func identifyP18Executable(path string) (verified, managedPorts bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize {
-		return false
+	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize && st.Size() != p18PreviousCandidateSize {
+		return false, false
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, st.Size()+1))
 	if err != nil || n != st.Size() {
-		return false
+		return false, false
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
-	return (n == p18GameSize && digest == p18GameSHA256) ||
-		(n == p18CandidateSize && digest == p18CandidateSHA256)
+	switch {
+	case n == p18CandidateSize && digest == p18CandidateSHA256:
+		return true, true
+	case n == p18GameSize && digest == p18GameSHA256,
+		n == p18PreviousCandidateSize && digest == p18PreviousCandidateSHA256:
+		return true, false
+	default:
+		return false, false
+	}
 }
 
 func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) (openOMSICompatibility, error) {
@@ -275,8 +293,8 @@ func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) 
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 512<<20 {
 		return result, fmt.Errorf("openOMSI executable is missing, invalid or too large: %s", executable)
 	}
-	if (st.Size() == p18GameSize || st.Size() == p18CandidateSize) && verifiedP18Executable(executable) {
-		return openOMSICompatibility{Version: p18GameVersion}, nil
+	if verified, managedPorts := identifyP18Executable(executable); verified {
+		return openOMSICompatibility{Version: p18GameVersion, ManagedPorts: managedPorts}, nil
 	}
 	help, err := runOpenOMSICLIProbe(executable, "--help")
 	if err != nil {

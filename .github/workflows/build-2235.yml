@@ -12,8 +12,8 @@ concurrency:
 env:
   PYTHONUTF8: '1'
   OMSI_NO_UPDATE: '1'
-  NATIVE_RUN: '50457197554'
-  NATIVE_COMMIT: '0f578ee7f4ed198e6655f9513621bbd4fc76bf17'
+  NATIVE_RUN: '50512961577'
+  NATIVE_COMMIT: '4a687f2ae411f14e3efbfb3f5b289ea29df1cb3b'
 jobs:
   bridge-tests:
     runs-on: ubuntu-latest
@@ -105,13 +105,13 @@ jobs:
           path: approved
       - uses: actions/checkout@v4
         with:
-          ref: 0f578ee7f4ed198e6655f9513621bbd4fc76bf17
+          ref: 4a687f2ae411f14e3efbfb3f5b289ea29df1cb3b
           path: game-source
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: P18-2235-Windows
-          run-id: 50457197554
+          run-id: 50512961577
           github-token: ${{ github.token }}
           path: native
       - name: Bind native game to exact successful source run

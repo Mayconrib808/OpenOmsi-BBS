@@ -469,6 +469,7 @@ func (m *liveTripMonitor) log(s string) {
 	defer f.Close()
 	_, _ = fmt.Fprintf(f, "%s [Next trip] %s\r\n", time.Now().Format(time.RFC3339), s)
 }
+
 // Receipts survive adapter restarts. They are scoped to the selected BCS
 // log and driver and contain no names, counters or route data. An explicit
 // fresh launch still starts its selected shift; the receipt only suppresses
