@@ -1,0 +1,46 @@
+name: Windows launcher for Bridge 2.2.3.5.1
+on:
+  push:
+    branches: [build/launcher-22351]
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri -> target
+          key: 22351-desktop-launcher
+      - name: Test controller settings and pedal preview
+        run: |
+          node --test launcher/ui/js/pages/pedal-response.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p omsi-launcher-core --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build desktop launcher
+        run: |
+          cargo build --locked --release --manifest-path launcher/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item launcher/src-tauri/target/release/openomsi-launcher-app.exe candidate/
+          Get-FileHash candidate/openomsi-launcher-app.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P18-22351-Launcher
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 90
