@@ -79,13 +79,16 @@ impl Traffic {
                     .join(", ")
             );
         }
-        let RandomTypes {
-            types,
-            groups,
-            group_curves,
-            group_uvg,
-            uvg_defaults,
-        } = random_types(root, world);
+        let (
+            RandomTypes {
+                types,
+                groups,
+                group_curves,
+                group_uvg,
+                uvg_defaults,
+            },
+            content_report,
+        ) = random_types(root, world);
         // No buses in the random road traffic: the depot groups of `ailists.cfg` are the
         // fleet the *timetable* drives, and OMSI puts a bus on a street only because a trip
         // of the map's TTData runs there. Mixing the depot fleet into the random pool put
@@ -209,7 +212,9 @@ impl Traffic {
         sim.reaction_factor = settings.ai_reaction;
         sim.honk_factor = settings.ai_honk_factor;
         sim.extended = extended;
-        Ok(Traffic::with_sim(sim, root))
+        let mut traffic = Traffic::with_sim(sim, root);
+        traffic.content_report = content_report;
+        Ok(traffic)
     }
 
     /// Take in what the tiles loaded since the last call handed over (`inbox`): their lanes
@@ -298,8 +303,8 @@ pub(super) fn take_from_tiles(
 }
 
 /// Load the AI car types of the map's `ailists.cfg` that make its random traffic.
-fn random_types(root: &Path, world: &World) -> RandomTypes {
-    let mut failed_models = 0usize;
+fn random_types(root: &Path, world: &World) -> (RandomTypes, TrafficContentReport) {
+    let mut report = TrafficContentReport::default();
     let mut types = Vec::new();
     let mut groups: Vec<omsi_map::ailists::UnschedGroup> = Vec::new();
     let mut group_uvg: Vec<Option<usize>> = Vec::new();
@@ -312,6 +317,7 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
                 let path = world.map_dir.join("unsched_trafficdens.txt");
                 if omsi_cfg::vfs::is_file(&path) {
                     log::warn!("Cannot read traffic density {}: {err:#}", path.display());
+                    report.record_config_failure("unsched_trafficdens.txt");
                 }
             })
             .ok()
@@ -336,6 +342,7 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
                     let path = world.map_dir.join("unsched_vehgroups.txt");
                     if omsi_cfg::vfs::is_file(&path) {
                         log::warn!("Cannot read traffic groups {}: {err:#}", path.display());
+                        report.record_config_failure("unsched_vehgroups.txt");
                     }
                 })
                 .ok()
@@ -447,26 +454,31 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
                         }
                     }
                     Err(e) => {
-                        failed_models += 1;
+                        report.record_model_failure(&v.file);
                         log::warn!("AI vehicle {}: {e:#}", v.file);
                     }
                 }
             }
         }
     }
-    if failed_models > 0 && types.is_empty() {
+    report.loaded = types.len();
+    if report.failed > 0 && types.is_empty() {
         log::warn!(
-            "No random traffic models loaded ({failed_models} failed). Check {} and the vehicle paths above.",
+            "No random traffic models loaded ({} failed). Check {} and the vehicle paths above.",
+            report.failed,
             world.map_dir.join("ailists.cfg").display()
         );
     }
-    RandomTypes {
-        types,
-        groups,
-        group_curves,
-        group_uvg,
-        uvg_defaults,
-    }
+    (
+        RandomTypes {
+            types,
+            groups,
+            group_curves,
+            group_uvg,
+            uvg_defaults,
+        },
+        report,
+    )
 }
 
 /// `OMSI_DEBUG_LANES`: the chosen lanes as the network has them.

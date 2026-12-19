@@ -15,6 +15,13 @@ impl Default for SendSchedule {
         cursor:0,active:false,clear:Default::default()}}
 }
 impl SendSchedule {
+    /// A new LAN session must not inherit a queue of clears for old peer IDs.
+    pub fn reset(&mut self) {
+        if self.active || !self.clear.is_empty() {
+            *self = Self::default();
+        }
+    }
+
     /// The caller need not allocate/sort peer lists on frames with no work.
     pub fn needs_peers(&self,now:Instant,active:bool)->bool {
         active != self.active || ((active || !self.clear.is_empty())
@@ -216,6 +223,23 @@ impl PeopleSim {
         }
         assert!(schedule.recipient(now+Duration::from_secs(100),&peers,false).is_none());
     }
+    #[test]
+    fn full_room_has_bounded_observer_delay_and_session_reset_clears_queue() {
+        let peers: Vec<u32> = (1..=64).collect();
+        let now = Instant::now();
+        let mut schedule = SendSchedule::default();
+        for (index, peer) in peers.iter().enumerate() {
+            let tick = now + Duration::from_millis(index as u64 * 125);
+            assert_eq!(schedule.recipient(tick, &peers, true), Some(*peer));
+        }
+        let clear_at = now + Duration::from_secs(8);
+        assert_eq!(schedule.recipient(clear_at, &peers, false), Some(1));
+        assert!(schedule.needs_peers(clear_at + Duration::from_millis(125), false));
+        schedule.reset();
+        assert!(!schedule.needs_peers(clear_at + Duration::from_secs(1), false));
+        assert_eq!(schedule.recipient(clear_at + Duration::from_secs(2), &[91], true), Some(91));
+    }
+
     #[test]fn bundled_torino_profile_passes_the_runtime_validator(){
         let json=std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../accessibility-profiles/torino2007.json")).unwrap();
         let p:Profile=serde_json::from_str(&json).unwrap();p.validate().unwrap();assert_eq!(p.door_var,"door_2");

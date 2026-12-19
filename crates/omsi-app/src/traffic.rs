@@ -57,6 +57,101 @@ impl ScriptEnvironment {
     }
 }
 
+/// Validation of the unscheduled traffic content. Optional files which do not
+/// exist are normal; only unreadable present files and failed vehicle loads
+/// are reported. Keep a bounded list for the player, with full detail in logs.
+#[derive(Default)]
+pub(crate) struct TrafficContentReport {
+    loaded: usize,
+    failed: usize,
+    config_errors: usize,
+    examples: Vec<String>,
+}
+
+impl TrafficContentReport {
+    fn record_model_failure(&mut self, file: &str) {
+        self.failed += 1;
+        self.record_example(file);
+    }
+
+    fn record_config_failure(&mut self, file: &str) {
+        self.config_errors += 1;
+        self.record_example(file);
+    }
+
+    fn record_example(&mut self, file: &str) {
+        if self.examples.len() < 64 && !self.examples.iter().any(|old| old == file) {
+            self.examples.push(file.to_owned());
+        }
+    }
+
+    fn has_errors(&self) -> bool {
+        self.failed != 0 || self.config_errors != 0
+    }
+
+    /// A single non-modal notification; traffic which did load remains usable.
+    pub(crate) fn notice(&self, map_dir: &Path) -> Option<String> {
+        if !self.has_errors() {
+            return None;
+        }
+        let mut message = format!(
+            "{}: {} / {}. {}: {}.",
+            crate::coop::text("Modelos de tráfego carregados", "Traffic models loaded", "Geladene Verkehrsmodelle"),
+            self.loaded,
+            self.loaded + self.failed,
+            crate::coop::text("Erros de configuração", "Configuration errors", "Konfigurationsfehler"),
+            self.config_errors,
+        );
+        let details = format!(
+            "Map: {}\nLoaded: {}\nFailed models: {}\nUnreadable traffic configuration files: {}\n\nAffected files (up to 64):\n{}\nSee the game log for the complete error details.\n",
+            map_dir.display(),
+            self.loaded,
+            self.failed,
+            self.config_errors,
+            self.examples.join("\n"),
+        );
+        let saved = crate::lan::data_dir()
+            .map(|dir| dir.join("traffic_content.txt"))
+            .filter(|path| std::fs::write(path, details).is_ok());
+        if let Some(path) = saved {
+            message.push_str(&format!(" {}", path.display()));
+        } else {
+            message.push(' ');
+            message.push_str(crate::coop::text(
+                "Veja os arquivos com erro no log do jogo.",
+                "See the affected files in the game log.",
+                "Betroffene Dateien stehen im Spielprotokoll.",
+            ));
+        }
+        Some(message)
+    }
+}
+
+#[cfg(test)]
+mod content_report_tests {
+    use super::*;
+
+    #[test]
+    fn failures_are_reported_without_unbounded_or_duplicate_examples() {
+        let mut report = TrafficContentReport::default();
+        assert!(!report.has_errors());
+        report.loaded = 2;
+        report.record_config_failure("unsched_vehgroups.txt");
+        for _ in 0..4 {
+            report.record_model_failure("Vehicles/missing/car.ovh");
+        }
+        for n in 0..100 {
+            report.record_model_failure(&format!("Vehicles/{n}.ovh"));
+        }
+        assert!(report.has_errors());
+        assert_eq!(report.loaded, 2);
+        assert_eq!(report.failed, 104);
+        assert_eq!(report.config_errors, 1);
+        assert_eq!(report.examples.len(), 64);
+        assert_eq!(report.examples.iter().filter(|file| file.as_str() == "Vehicles/missing/car.ovh").count(), 1);
+    }
+}
+
 /// The traffic simulation with what the game makes of it: the cars' sounds (played by the
 /// view sync, `crate::view_sync::traffic_audio`). Everything of
 /// the simulation reads through it (`Deref` to `TrafficSim`). The cars' pictures are the
@@ -64,6 +159,7 @@ impl ScriptEnvironment {
 /// car on the road or take it off write down what the pictures have to follow (`events`),
 /// replayed by `view_sync::apply_traffic`.
 pub struct Traffic {
+    pub(crate) content_report: TrafficContentReport,
     pub optional_features: omsi_cfg::optional_features::OptionalFeatures,
     pub illegal_parking_frequency: f32,
     /// Throttled feature diagnostics: never per vehicle or frame.
@@ -133,6 +229,7 @@ impl Traffic {
     fn with_sim(sim: TrafficSim, root: &Path) -> Traffic {
         Traffic {
             sim,
+            content_report: Default::default(),
             greetings: Default::default(),
             optional_features: Default::default(),
             illegal_parking_frequency: 0.8,

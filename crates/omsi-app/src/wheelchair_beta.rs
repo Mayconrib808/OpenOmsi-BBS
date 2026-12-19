@@ -63,17 +63,46 @@ impl App {
 
 static LAST_SEND:std::sync::OnceLock<std::sync::Mutex<wheelchair::network::SendSchedule>>=std::sync::OnceLock::new();
 impl App {
-    fn tick_wheelchair_network(&mut self){
-        let Some(h)=self.session.humans.as_ref().filter(|h|h.wheelchairs.enabled)else{return;};
-        let Some(lan)=self.net.lan.as_ref()else{return;};
-        let active=h.wheelchairs.journey.is_some()&&h.wheelchairs.person.is_some();
-        let Ok(mut schedule)=LAST_SEND.get_or_init(||std::sync::Mutex::new(Default::default())).lock()else{return;};
-        let now=std::time::Instant::now();
-        if !schedule.needs_peers(now,active){return;}
-        let mut peers:Vec<_>=lan.peers().filter(|p|p.has_pose).map(|p|p.pose.id).collect();
+    fn tick_wheelchair_network(&mut self) {
+        let Some(lan) = self.net.lan.as_ref() else {
+            if let Some(schedule) = LAST_SEND.get() {
+                if let Ok(mut schedule) = schedule.lock() {
+                    schedule.reset();
+                }
+            }
+            return;
+        };
+        let humans = self.session.humans.as_ref().filter(|h| h.wheelchairs.enabled);
+        let active = humans.is_some_and(|h| {
+            h.wheelchairs.journey.is_some() && h.wheelchairs.person.is_some()
+        });
+        let Ok(mut schedule) = LAST_SEND
+            .get_or_init(|| std::sync::Mutex::new(Default::default()))
+            .lock()
+        else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        if !schedule.needs_peers(now, active) {
+            return;
+        }
+        let mut peers: Vec<_> = lan.peers().filter(|p| p.has_pose).map(|p| p.pose.id).collect();
         peers.sort_unstable();
-        let to=schedule.recipient(now,&peers,active);drop(schedule);
-        if let Some(to)=to {let text=h.wheelchair_wire();if let Some(lan)=self.net.lan.as_mut(){lan.command(to,&text);}}
+        let recipient = schedule.recipient(now, &peers, active);
+        drop(schedule);
+
+        // A removed player/human session must still send the existing clear
+        // message to each observer. Do not keep stale wheelchair equipment on
+        // the other clients until their expiry timer runs out.
+        if let Some(to) = recipient {
+            let text = match humans.filter(|_| active) {
+                Some(h) => h.wheelchair_wire(),
+                None => format!("{}-", wheelchair::network::PREFIX),
+            };
+            if let Some(lan) = self.net.lan.as_mut() {
+                lan.command(to, &text);
+            }
+        }
     }
     pub(crate) fn receive_wheelchair_beta(&mut self,from:u32,text:&str)->bool{
         if !text.starts_with(wheelchair::network::PREFIX){return false;}

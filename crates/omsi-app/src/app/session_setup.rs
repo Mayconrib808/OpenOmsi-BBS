@@ -217,7 +217,10 @@ impl SessionSetup {
                     self.reset_traffic_view = true;
                     self.traffic = Some(t);
                 }
-                Err(e) => log::error!("traffic: {e:#}"),
+                Err(e) => {
+                    log::error!("traffic: {e:#}");
+                    self.traffic = None;
+                }
             }
             crate::perf_report::log_load_memory("the first tiles and the traffic", renderer, scene);
             if !advance(4) {
@@ -315,6 +318,24 @@ impl SessionSetup {
                 n.add_lanes(
                     omsi_sim::world_data::TrafficArrivals::gather(w.traffic_inbox.take()).lanes,
                 );
+            }
+        }
+        // Local random traffic is optional. Do not warn a player who disabled
+        // it, and do not confuse a guest's local list with the host's fleet.
+        if args.traffic > 0 && args.lan_join.is_none() {
+            let warning = match self.traffic.as_ref() {
+                Some(traffic) => traffic.content_report.notice(&w.map_dir),
+                None => Some(crate::coop::text(
+                    "Não foi possível carregar o tráfego do mapa. Veja o log do jogo.",
+                    "Map traffic could not be loaded. See the game log.",
+                    "Der Kartenverkehr konnte nicht geladen werden. Siehe Spielprotokoll.",
+                ).to_owned()),
+            };
+            if let Some(warning) = warning {
+                self.service_msg = Some(match self.service_msg.take() {
+                    Some((message, seconds)) => (format!("{message}   |   {warning}"), seconds.max(18.0)),
+                    None => (warning, 18.0),
+                });
             }
         }
         let _ = advance(5);
