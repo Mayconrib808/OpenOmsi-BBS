@@ -94,8 +94,34 @@ const indexOf = p => ({company_id:p.company_id,protocol:p.protocol,sessions:p.se
 class BadRequest extends Error {}
 const json = (data, status=200) => new Response(JSON.stringify(data), {status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 const fail = (message,status) => json({error:message},status);
+// Cloudflare supplies this address before the request reaches the room. Do not
+// accept X-Forwarded-For or an address from the wake payload. Keep only bounded,
+// short-lived counters in memory; eviction can never bypass the room-wide cap.
+const wakeWindow = 60000;
+const wakePerClient = 30;
+const wakePerRoom = 600;
+const wakeClients = 2048;
+class WakeLimiter {
+  constructor() { this.window = -1; this.total = 0; this.clients = new Map(); }
+  accept(request, now) {
+    const window = Math.floor(now / wakeWindow);
+    if (this.window !== window) {
+      this.window = window;
+      this.total = 0;
+      this.clients.clear();
+    }
+    const address = request.headers.get('CF-Connecting-IP') || '';
+    const client = /^[0-9a-f:.]{1,64}$/i.test(address) ? address.toLowerCase() : 'unknown';
+    const count = this.clients.get(client) || 0;
+    if (this.total >= wakePerRoom || count >= wakePerClient ||
+        (!this.clients.has(client) && this.clients.size >= wakeClients)) return false;
+    this.total++;
+    this.clients.set(client, count + 1);
+    return true;
+  }
+}
 export class RoomProtocol {
-  constructor(storage,hostKey,now=()=>Date.now()) { this.storage=storage;this.hostKey=hostKey;this.now=now; }
+  constructor(storage,hostKey,now=()=>Date.now()) { this.storage=storage;this.hostKey=hostKey;this.now=now;this.wakeLimiter=new WakeLimiter(); }
   async readProfile(tx) {
     if(!tx) return this.storage.transaction(t=>this.readProfile(t));
     const count=await tx.get('profile_count');
@@ -207,14 +233,25 @@ export class RoomProtocol {
         return accepted?json({ok:true}):fail('profile changed',409);
       }
       if(action==='wake' && request.method==='POST') {
+        if(!this.wakeLimiter.accept(request,this.now())) {
+          return new Response(JSON.stringify({error:'too many wake requests'}),{
+            status:429,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Retry-After':'60'}
+          });
+        }
         const b=await this.body(request,4096);if(!fields(b,['session_id','weather'])||!id(b.session_id)||!ids.has(b.session_id))return fail('map is not registered',404);
         if(b.weather!==undefined&&!validWeather(b.weather))return fail('invalid weather snapshot',400);
         const reply=await this.publicState(b.session_id);
         if(reply.host_online && ['offline','error','starting','stopping'].includes(reply.session.state)){
           // Per-session entries collapse simultaneous clients into one demand.
           await this.storage.transaction(async tx=>{
+            const current = await this.readIndex(tx);
+            if (JSON.stringify(current) !== JSON.stringify(profile)) return;
+            const heartbeat = await tx.get('heartbeat');
+            if (!heartbeat || heartbeat.offline || this.now()-heartbeat.time>45000) return;
+            const state = heartbeat.sessions.find(s=>s.session_id===b.session_id)?.state || 'offline';
+            if (!['offline','error','starting','stopping'].includes(state)) return;
             const previous=await tx.get(`weather_${b.session_id}`);
-            const offline=['offline','error'].includes(reply.session.state);
+            const offline=['offline','error'].includes(state);
             // The first launch request chooses the empty world's weather.
             // Further players can wake it but cannot change a running sky.
             if(offline && (!previous||this.now()-previous.at>=120000))

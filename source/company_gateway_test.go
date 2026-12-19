@@ -701,3 +701,42 @@ func TestCompanyGatewayProtocol7StatusAndLegacyIsolation(t *testing.T) {
 		t.Fatal("wire protocol changed in running map", resp.StatusCode)
 	}
 }
+
+func TestGatewayPendingConnectionsAreBoundedPerAddress(t *testing.T) {
+	f := newGatewayFixture(t)
+	for i := 0; i < gatewayPendingPerIP; i++ {
+		if p := f.g.newPeer(fmt.Sprint("pending-", i), nil, "192.0.2.1"); p == nil {
+			t.Fatal("connection rejected before limit", i)
+		}
+	}
+	if f.g.newPeer("excess", nil, "192.0.2.1") != nil {
+		t.Fatal("pending per-address quota bypassed")
+	}
+	other := f.g.newPeer("other", nil, "192.0.2.2")
+	if other == nil { t.Fatal("unrelated client blocked") }
+	if !other.expiredPending(time.Now().Add(gatewayPendingLifetime)) {
+		t.Fatal("pending peer has no absolute expiry")
+	}
+	f.g.mu.Lock()
+	f.g.peers["pending-0"].id = 1
+	f.g.mu.Unlock()
+	if f.g.newPeer("replacement", nil, "192.0.2.1") == nil {
+		t.Fatal("authenticated peer still consumes pending quota")
+	}
+}
+
+func TestGatewayStreamQuotaAndProxyIdentity(t *testing.T) {
+	g := &companyGateway{}
+	for i := 0; i < 16; i++ {
+		if !g.reserveStream("192.0.2.1") { t.Fatal("premature refusal") }
+	}
+	if g.reserveStream("192.0.2.1") || !g.reserveStream("192.0.2.2") { t.Fatal("wrong stream quota") }
+	g.releaseStream("192.0.2.1")
+	if !g.reserveStream("192.0.2.1") { t.Fatal("stream slot not released") }
+	r := httptest.NewRequest("GET", "/ws", nil)
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("CF-Connecting-IP", "192.0.2.2")
+	if gatewayClientIP(r) != "192.0.2.1" { t.Fatal("direct client spoofed proxy address") }
+	r.RemoteAddr = "127.0.0.1:1234"
+	if gatewayClientIP(r) != "192.0.2.2" { t.Fatal("loopback tunnel address ignored") }
+}

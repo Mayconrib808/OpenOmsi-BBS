@@ -26,6 +26,13 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
+      - name: Export gofmt patch for revised Go sources
+        run: |
+          gofmt -w source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go
+          echo FORMAT_PATCH_BEGIN
+          git diff --binary -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go | gzip -c | base64 -w 76
+          echo FORMAT_PATCH_END
+          git restore -- source/bridge_update.go source/bridge_update_main.go source/bridge_update_test.go source/company_gateway.go source/company_gateway_ws.go source/company_gateway_test.go source/coop_update.go source/coop_update_test.go source/dynamic_host_update.go source/host_p17_update.go source/setup_windows.go source/setup_updates_windows.go
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

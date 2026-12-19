@@ -611,3 +611,43 @@ func TestUpdateRollbackCopiesLargeOldFileToDiskAndRestores(t *testing.T) {
 		t.Fatal(same, err)
 	}
 }
+
+func TestInterruptedUpdateRecoversOldFilesAndRemovesNewFiles(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "Setup.exe")
+	if err := os.WriteFile(oldPath, []byte("MZ old"), 0600); err != nil { t.Fatal(err) }
+	changes := map[string]updateChange{
+		"Setup.exe": {data: updateData{bytes: []byte("MZ new")}},
+		"PeDePeAdapter/openomsi.exe": {data: updateData{bytes: []byte("MZ adapter")}},
+	}
+	tx, err := beginUpdateTransaction(dir, changes)
+	if err != nil { t.Fatal(err) }
+	if err := tx.apply(); err != nil { t.Fatal(err) }
+	// No defer/rollback: model abrupt termination of the updater.
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err != nil { t.Fatal(err) }
+	if b, _ := os.ReadFile(oldPath); string(b) != "MZ old" { t.Fatal("old runtime not restored") }
+	if _, err := os.Stat(filepath.Join(dir, "PeDePeAdapter", "openomsi.exe")); !os.IsNotExist(err) { t.Fatal("new file not removed", err) }
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err != nil { t.Fatal("recovery not idempotent", err) }
+}
+func TestInterruptedUpdateRefusesChangedOriginalAndKeepsJournal(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Setup.exe")
+	if err := os.WriteFile(path, []byte("MZ old"), 0600); err != nil { t.Fatal(err) }
+	tx, err := beginUpdateTransaction(dir, map[string]updateChange{"Setup.exe": {data: updateData{bytes: []byte("MZ new")}}})
+	if err != nil { t.Fatal(err) }
+	if err := tx.apply(); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(path, []byte("unrelated user change"), 0600); err != nil { t.Fatal(err) }
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err == nil { t.Fatal("recovery overwrote unrelated file") }
+	if b, _ := os.ReadFile(path); string(b) != "unrelated user change" { t.Fatal("unrelated data overwritten") }
+	if !fileExists(filepath.Join(tx.root, "pending.json")) { t.Fatal("recovery journal lost") }
+}
+func TestCommittedUpdateIsNeverRevertedDuringRecovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Setup.exe")
+	tx, err := beginUpdateTransaction(dir, map[string]updateChange{"Setup.exe": {data: updateData{bytes: []byte("MZ new")}}})
+	if err != nil { t.Fatal(err) }
+	if err := tx.apply(); err != nil { t.Fatal(err) }
+	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("ok\n")); err != nil { t.Fatal(err) }
+	if err := recoverPendingBridgeUpdates(dir, coopDistribution{}); err != nil { t.Fatal(err) }
+	if b, _ := os.ReadFile(path); string(b) != "MZ new" { t.Fatal("committed update was reverted") }
+}

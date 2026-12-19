@@ -198,6 +198,17 @@ func main() {
 	if err == nil {
 		err = checkBridgeSetupClosedForUpdate(dir)
 	}
+	var release func()
+	if err == nil {
+		release, err = acquireBridgeUpdateLock(dir)
+	}
+	if release != nil {
+		defer func() { if release != nil { release() } }()
+	}
+	if err == nil {
+		err = recoverPendingBridgeUpdates(dir, bundledCoopDistribution)
+		logAutomaticUpdate(dir, "automatic-update-recover", err)
+	}
 	var payload map[string][]byte
 	if err == nil {
 		payload, err = readAutomaticBridgePayload(automaticBridgePayload)
@@ -206,13 +217,15 @@ func main() {
 	var state bcsNextTripPreparation
 	if err == nil {
 		_, err = withCoopUpdateProgress(c.Language, func(ctx context.Context, progress func(int64, int64)) (map[string][]byte, error) {
-			coop, e := loadBundledCoopUpdate(ctx, dir, progress)
+			coop, cleanup, e := loadBundledCoopUpdate(ctx, dir, progress)
 			logAutomaticUpdate(dir, "automatic-update-coop-download", e)
 			if e != nil {
 				return nil, e
 			}
+			defer cleanup()
+			staged := memoryUpdatePayload(payload)
 			for name, data := range coop {
-				payload[name] = data
+				staged[name] = data
 			}
 			coop = nil
 			if e = ctx.Err(); e != nil {
@@ -232,7 +245,7 @@ func main() {
 			}
 			progress(-1, 0) // keep the same visible window throughout installation
 			logAutomaticUpdate(dir, "automatic-update-install-start", nil)
-			state, e = installAutomaticBridgeUpdate(dir, c, payload, checkBCSClosedForUpdate)
+			state, e = installStagedBridgeUpdate(dir, c, staged, checkBCSClosedForUpdate)
 			logAutomaticUpdate(dir, "automatic-update-install", e)
 			return nil, e
 		})
@@ -243,6 +256,10 @@ func main() {
 			fmt.Fprintf(f, "%s automatic-next-trip-update BCS=%s changed=%t result=%v\r\n", time.Now().Format(time.RFC3339), state.Path, state.Changed, err)
 			f.Close()
 		}
+	}
+	if release != nil {
+		release()
+		release = nil
 	}
 	// Most Steam libraries are writable by their owner. Ask Windows for UAC
 	// only when filesystem permissions actually require it; no registry writes

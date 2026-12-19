@@ -376,3 +376,37 @@ func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestCoopArchiveStagesMembersAndInstallsWithoutExpandedBuffers(t *testing.T) {
+	data, spec := coopFixture(t)
+	old := bundledCoopDistribution
+	bundledCoopDistribution = spec
+	t.Cleanup(func() { bundledCoopDistribution = old })
+	dir := t.TempDir()
+	staged, err := stageCoopArchive(context.Background(), bytes.NewReader(data), spec, t.TempDir())
+	if err != nil { t.Fatal(err) }
+	for name, file := range staged {
+		if file.path == "" || file.bytes != nil || file.digest() != spec.Files[name] { t.Fatal("member not disk backed", name) }
+	}
+	staged["Setup.exe"] = updateData{bytes: []byte("MZ setup")}
+	staged["PeDePeAdapter/openomsi.exe"] = updateData{bytes: []byte("MZ adapter")}
+	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err != nil { t.Fatal(err) }
+	if !existingCoopBundle(dir, spec) { t.Fatal("disk-backed runtime not installed") }
+}
+func TestTamperedStagedCoopMemberIsNotInstalled(t *testing.T) {
+	data, spec := coopFixture(t)
+	old := bundledCoopDistribution
+	bundledCoopDistribution = spec
+	t.Cleanup(func() { bundledCoopDistribution = old })
+	staged, err := stageCoopArchive(context.Background(), bytes.NewReader(data), spec, t.TempDir())
+	if err != nil { t.Fatal(err) }
+	name := bundledCoopFolder+"/programa/openomsi.exe"
+	if err := os.WriteFile(staged[name].path, []byte("MZ tampered"), 0600); err != nil { t.Fatal(err) }
+	staged["Setup.exe"] = updateData{bytes: []byte("MZ setup")}
+	staged["PeDePeAdapter/openomsi.exe"] = updateData{bytes: []byte("MZ adapter")}
+	dir := t.TempDir()
+	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err == nil { t.Fatal("tampered staging accepted") }
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
+		t.Fatal("tampered staged file reached install target", err)
+	}
+}

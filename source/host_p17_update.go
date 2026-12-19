@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +10,10 @@ import (
 
 // Each protocol has its own settings and company profile. Prior programs and
 // preferences are never rewritten, including when an update is applied again.
-func activateHostSidecar(dir string, payload map[string][]byte, targetProtocol int) (err error) {
+func activateHostSidecar(dir string, payload map[string][]byte, targetProtocol int) error {
+	return activateStagedHostSidecar(dir, memoryUpdatePayload(payload), targetProtocol)
+}
+func activateStagedHostSidecar(dir string, payload map[string]updateData, targetProtocol int) (err error) {
 	version := "0.3.52"
 	suffixes := []string{"-P16.local.json", ".local.json"}
 	previous := []string{"app/server/openomsi.exe", managedDynamicServer, managedDynamicP15Server, "app/server-dinamico-p16/openomsi.exe"}
@@ -31,11 +33,12 @@ func activateHostSidecar(dir string, payload map[string][]byte, targetProtocol i
 		Protocol     int    `json:"protocol"`
 		NativeSHA256 string `json:"native_sha256"`
 	}
-	if json.Unmarshal(payload[folder+"BBS-DYNAMIC-SERVER.json"], &marker) != nil || marker.Protocol != targetProtocol || marker.NativeSHA256 != fmt.Sprintf("%x", sha256.Sum256(payload[server])) || !bytes.HasPrefix(payload[server], []byte("MZ")) {
+	metadata, err := payload[folder+"BBS-DYNAMIC-SERVER.json"].read(1<<20)
+	if err != nil || json.Unmarshal(metadata, &marker) != nil || marker.Protocol != targetProtocol || marker.NativeSHA256 != payload[server].digest() || !payload[server].hasMZ() {
 		return fmt.Errorf(label + " server metadata does not match authenticated runtime")
 	}
 	for _, name := range []string{"HostAgent.exe", "CompanyHost.exe"} {
-		if !bytes.HasPrefix(payload[fmt.Sprintf("app/hosts-p%d/%s", targetProtocol, name)], []byte("MZ")) {
+		if !payload[fmt.Sprintf("app/hosts-p%d/%s", targetProtocol, name)].hasMZ() {
 			return fmt.Errorf(label+" host companion missing: %s", name)
 		}
 	}

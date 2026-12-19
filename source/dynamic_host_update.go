@@ -168,6 +168,32 @@ func migrateDynamicHostSettings(data []byte, dir string, standalone bool, availa
 
 // Invoked only after authenticated payload files were written and verified.
 // Both settings files are planned first and rolled back together on any error.
+// P18/P17 metadata is verified directly against staged file digests. Older
+// migration paths still use their original, tested byte-slice API and only
+// need the native executables/markers, not the rest of the Coop archive.
+func activateStagedDynamicHost(dir string, payload map[string]updateData) error {
+	for _, protocol := range []int{18, 17} {
+		if payload[fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol)].length() > 0 {
+			return activateStagedHostSidecar(dir, payload, protocol)
+		}
+	}
+	legacy := make(map[string][]byte)
+	for name, data := range payload {
+		if name == bundledCoopFolder+"/programa/openomsi.exe" ||
+			strings.HasPrefix(name, "app/server-dinamico-p14/") ||
+			strings.HasPrefix(name, "app/server-dinamico-p15/") ||
+			strings.HasPrefix(name, "app/server-dinamico-p16/") ||
+			strings.HasPrefix(name, "app/hosts-p16/") {
+			if !strings.HasSuffix(name, "/openomsi.exe") && !strings.HasSuffix(name, "/BBS-DYNAMIC-SERVER.json") &&
+				!strings.HasSuffix(name, "/HostAgent.exe") && !strings.HasSuffix(name, "/CompanyHost.exe") { continue }
+			b, err := data.read(coopMaxMemberBytes)
+			if err != nil { return err }
+			legacy[name] = b
+		}
+	}
+	return activateUpdatedDynamicHost(dir, legacy)
+}
+
 func activateUpdatedDynamicHost(dir string, payload map[string][]byte) (err error) {
 	if _, ok := payload["app/server-dinamico-p18/openomsi.exe"]; ok {
 		return activateHostSidecar(dir, payload, 18)

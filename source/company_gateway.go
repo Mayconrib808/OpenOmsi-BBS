@@ -23,6 +23,8 @@ type companyGatewayPeer struct {
 	key      string
 	upstream *net.UDPConn
 	remote   *net.UDPAddr
+	clientIP string
+	createdAt time.Time
 	// id and bus belong to g.mu; connection lifetime belongs to mu/closed.
 	id            uint32
 	bus           string
@@ -69,6 +71,8 @@ type companyGateway struct {
 	limit                       int
 	adminPassword               string
 	fileStreams                 map[*companyGatewayWS]net.Conn
+	streamClients map[string]int
+	streamCount int
 }
 
 func newCompanyGateway(ctx context.Context, cfg companyHostConfig, session CompanySession, fleet []string, catalog map[string]string, mask string) (*companyGateway, error) {
@@ -199,7 +203,41 @@ func (g *companyGateway) Close() {
 	})
 }
 
-func (g *companyGateway) newPeer(key string, remote *net.UDPAddr) *companyGatewayPeer {
+const gatewayPendingPerIP = 12
+const gatewayPendingLifetime = 20 * time.Second
+
+// Cloudflared is a local reverse proxy. Only loopback transports may carry
+// its Cloudflare-provided client address. Direct requests cannot spoof it.
+func gatewayClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil { return "unknown" }
+	ip := net.ParseIP(host)
+	if ip == nil { return "unknown" }
+	if ip.IsLoopback() {
+		if forwarded := net.ParseIP(r.Header.Get("CF-Connecting-IP")); forwarded != nil { return forwarded.String() }
+	}
+	return ip.String()
+}
+
+func (g *companyGateway) reserveStream(ip string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.streamCount >= companyGatewayStreamSlots || g.streamClients[ip] >= 16 { return false }
+	if g.streamClients == nil { g.streamClients = make(map[string]int) }
+	g.streamClients[ip]++
+	g.streamCount++
+	return true
+}
+
+func (g *companyGateway) releaseStream(ip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.streamClients[ip]--
+	g.streamCount--
+	if g.streamClients[ip] == 0 { delete(g.streamClients, ip) }
+}
+
+func (g *companyGateway) newPeer(key string, remote *net.UDPAddr, source ...string) *companyGatewayPeer {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed || !g.ready.Load() {
@@ -208,9 +246,14 @@ func (g *companyGateway) newPeer(key string, remote *net.UDPAddr) *companyGatewa
 	if p := g.peers[key]; p != nil {
 		return p
 	}
-	if len(g.peers) >= g.limit {
-		return nil
+	if len(g.peers) >= g.limit { return nil }
+	ip := "unknown"
+	if remote != nil { ip = remote.IP.String() } else if len(source) > 0 { ip = source[0] }
+	pending := 0
+	for _, peer := range g.peers {
+		if peer.clientIP == ip && peer.id == 0 { pending++ }
 	}
+	if pending >= gatewayPendingPerIP { return nil }
 	for id, record := range g.buses {
 		if at := record.owner.closedAt.Load(); at != 0 && time.Since(time.Unix(0, at)) > 150*time.Second {
 			delete(g.buses, id)
@@ -223,7 +266,7 @@ func (g *companyGateway) newPeer(key string, remote *net.UDPAddr) *companyGatewa
 	if err != nil {
 		return nil
 	}
-	p := &companyGatewayPeer{g: g, key: key, upstream: upstream, remote: remote}
+	p := &companyGatewayPeer{g: g, key: key, upstream: upstream, remote: remote, clientIP: ip, createdAt: time.Now()}
 	p.lastAt.Store(time.Now().UnixNano())
 	g.peers[key] = p
 	g.wg.Add(1)
@@ -249,8 +292,14 @@ func (p *companyGatewayPeer) close() {
 	})
 }
 
+func (p *companyGatewayPeer) expiredPending(now time.Time) bool {
+	p.g.mu.Lock()
+	defer p.g.mu.Unlock()
+	return p.id == 0 && now.Sub(p.createdAt) >= gatewayPendingLifetime
+}
+
 func (p *companyGatewayPeer) send(packet []byte) error {
-	if p.closed.Load() {
+	if p.closed.Load() || p.expiredPending(time.Now()) {
 		return net.ErrClosed
 	}
 	p.lastAt.Store(time.Now().UnixNano())
@@ -291,6 +340,7 @@ func (p *companyGatewayPeer) sendClient(packet []byte) error {
 func (p *companyGatewayPeer) readNative() {
 	buf := make([]byte, companyGatewayPacketLimit+1)
 	for {
+		if p.expiredPending(time.Now()) { return }
 		_ = p.upstream.SetReadDeadline(time.Now().Add(time.Second))
 		n, err := p.upstream.Read(buf)
 		if err != nil {
@@ -398,6 +448,12 @@ func (g *companyGateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/tcp" {
+		ip := gatewayClientIP(r)
+		if !g.reserveStream(ip) {
+			http.Error(w, "too many connections", http.StatusTooManyRequests)
+			return
+		}
+		defer g.releaseStream(ip)
 		if g.filesEnabled.Load() {
 			g.serveFiles(w, r)
 		} else {

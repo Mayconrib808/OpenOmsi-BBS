@@ -241,3 +241,19 @@ func gamesRunning() (bool, error) {
 	}
 	return false, nil
 }
+
+// Open the same file with no sharing for both Setup and the standalone
+// updater. Windows releases the handle even if the owner is terminated.
+// Leave the empty file in place to avoid a remove/recreate race.
+func acquireBridgeUpdateLock(dir string) (func(), error) {
+	path := filepath.Join(dir, ".bridge-update.lock")
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() { return nil, fmt.Errorf("invalid update lock: %s", path) }
+	} else if !os.IsNotExist(err) { return nil, err }
+	h, err := syscall.CreateFile(winPtr(path), syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil,
+		syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL|0x00200000, 0)
+	if err != nil {
+		return nil, fmt.Errorf("não foi possível obter o bloqueio exclusivo da instalação: %w", err)
+	}
+	return func() { _ = syscall.CloseHandle(h) }, nil
+}

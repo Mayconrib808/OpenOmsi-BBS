@@ -135,3 +135,17 @@ test('directory storage failures are retriable, not invalid client input',async(
  const{call,room}=fixture();room.storage.get=async()=>{throw Error('storage unavailable');};
  assert.equal((await call('/sessions/map-a')).status,503);
 });
+
+test('wake ingress is limited per trusted client, with a bounded room-wide budget', async()=>{
+ const {room,call,setNow}=fixture();
+ await call('/publish','POST',profile(),true);
+ await call('/heartbeat','POST',{sessions:[{session_id:'map-a',state:'offline',players:0},{session_id:'map-b',state:'disabled',players:0}]},true);
+ const wake=ip=>room.fetch(new Request(base+'/wake',{method:'POST',headers:{'CF-Connecting-IP':ip},body:JSON.stringify({session_id:'map-a'})}));
+ for(let i=0;i<30;i++)assert.equal((await wake('192.0.2.1')).status,200);
+ const limited=await wake('192.0.2.1');assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'60');
+ assert.equal((await wake('192.0.2.2')).status,200);
+ for(let i=0;i<569;i++)assert.equal((await wake('2001:db8::'+(i+1).toString(16))).status,200);
+ assert.equal((await wake('192.0.2.3')).status,429);
+ setNow(120000);await call('/heartbeat','POST',{sessions:[{session_id:'map-a',state:'offline',players:0},{session_id:'map-b',state:'disabled',players:0}]},true);
+ assert.equal((await wake('192.0.2.1')).status,200);
+});

@@ -236,6 +236,10 @@ func (g *setupGUI) coopBackupCommand(restore bool) {
 				return guiResult{err: err}
 			}
 		}
+		release, err := acquireBridgeUpdateLock(g.dir)
+		if err != nil { return guiResult{err: err} }
+		defer release()
+		if err = recoverPendingBridgeUpdates(g.dir, bundledCoopDistribution); err != nil { return guiResult{err: err} }
 		cache, err := os.UserCacheDir()
 		if err != nil {
 			return guiResult{err: err}

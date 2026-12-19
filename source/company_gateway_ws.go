@@ -139,7 +139,7 @@ func (g *companyGateway) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Each connection has its own loopback UDP address, like upstream WsGateway.
-	p := g.newPeer(fmt.Sprintf("ws:%d", g.nextPeer.Add(1)), nil)
+	p := g.newPeer(fmt.Sprintf("ws:%d", g.nextPeer.Add(1)), nil, gatewayClientIP(r))
 	if p == nil {
 		http.Error(w, "server loading or full", http.StatusServiceUnavailable)
 		return
