@@ -15,7 +15,19 @@ impl App {
             &&(!h.wheelchairs.bay_occupied||h.wheelchairs.journey.as_ref().is_some_and(|j|j.stage!=Stage::Waiting)) {
             // Once assistance has started, the controller has already granted
             // the chair priority. A standing rider must not prevent seat folding.
-            if let Some(f)=&profile.fold {if player.vehicle.var(&f.variable).is_some_and(|x|(x-f.folded_value).abs()>0.02){player.vehicle.trigger(&f.trigger);}}
+            if let Some(f)=&profile.fold {
+                if player.vehicle.var(&f.variable).is_some_and(|x|(x-f.folded_value).abs()>0.02) {
+                    // Native scripts can animate over several frames. Do not spam
+                    // toggle triggers while a seat is still folding.
+                    static LAST_FOLD:std::sync::OnceLock<std::sync::Mutex<std::time::Instant>>=std::sync::OnceLock::new();
+                    if let Ok(mut last)=LAST_FOLD.get_or_init(||std::sync::Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(2))).lock() {
+                        if last.elapsed()>=std::time::Duration::from_secs(2) {
+                            player.vehicle.trigger(&f.trigger);
+                            *last=std::time::Instant::now();
+                        }
+                    }
+                }
+            }
         }
         let native=matches!(profile.equipment,wheelchair::Equipment::NativeRamp|wheelchair::Equipment::NativeLift);
         let action=h.wheelchairs.journey.as_ref().map(|j|match j.stage {
@@ -54,11 +66,13 @@ impl App {
     fn tick_wheelchair_network(&mut self){
         let Some(h)=self.session.humans.as_ref().filter(|h|h.wheelchairs.enabled)else{return;};
         let Some(lan)=self.net.lan.as_ref()else{return;};
-        let mut peers:Vec<_>=lan.peers().filter(|p|p.has_pose).map(|p|p.pose.id).collect();
-        peers.sort_unstable();
         let active=h.wheelchairs.journey.is_some()&&h.wheelchairs.person.is_some();
         let Ok(mut schedule)=LAST_SEND.get_or_init(||std::sync::Mutex::new(Default::default())).lock()else{return;};
-        let to=schedule.recipient(std::time::Instant::now(),&peers,active);drop(schedule);
+        let now=std::time::Instant::now();
+        if !schedule.needs_peers(now,active){return;}
+        let mut peers:Vec<_>=lan.peers().filter(|p|p.has_pose).map(|p|p.pose.id).collect();
+        peers.sort_unstable();
+        let to=schedule.recipient(now,&peers,active);drop(schedule);
         if let Some(to)=to {let text=h.wheelchair_wire();if let Some(lan)=self.net.lan.as_mut(){lan.command(to,&text);}}
     }
     pub(crate) fn receive_wheelchair_beta(&mut self,from:u32,text:&str)->bool{

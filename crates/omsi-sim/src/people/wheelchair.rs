@@ -909,12 +909,12 @@ impl PeopleSim {
                 );
                 Some(profile)
             }
-            Ok(Some(_)) => {
-                self.wheelchairs.status =
-                    "Perfil incompatível: porta ou variável não encontrada no ônibus".into();
-                None
-            }
-            Ok(None) => {
+            result => {
+                match result {
+                    Ok(Some(_)) => log::warn!("WHEELCHAIR profile incompatible; attempting automatic discovery"),
+                    Err(e) => log::warn!("WHEELCHAIR profile rejected: {e}; attempting automatic discovery"),
+                    _ => {}
+                }
                 let detected=discovery::detect(v,cabin);
                 log::info!("WHEELCHAIR DETECTION {}",serde_json::to_string(&detected).unwrap_or_default());
                 self.wheelchairs.profiles=detected.profiles;
@@ -922,11 +922,6 @@ impl PeopleSim {
                 if let Some(profile)=detected.profile {
                     self.wheelchairs.status=format!("Acessibilidade automática: {}",profile.name);Some(profile)
                 }else{self.wheelchairs.status="Acessibilidade: porta, área ou manobra ainda precisam de calibração".into();None}
-            }
-            Err(e) => {
-                log::warn!("WHEELCHAIR profile rejected: {e}");
-                self.wheelchairs.status = format!("Perfil rejeitado: {e}");
-                None
             }
         };
         if self.wheelchairs.profiles.is_empty() {

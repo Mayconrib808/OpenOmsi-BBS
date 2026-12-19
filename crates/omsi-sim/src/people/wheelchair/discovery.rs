@@ -225,6 +225,12 @@ fn fingerprint(v: &VehicleInstance, c: &Cabin) -> u64 {
                 x.to_bits().hash(&mut h);
             }
         }
+        // Two meshes can share bounds and names but have different floors,
+        // steps or clearance. Hash actual geometry, not only the bounding box.
+        m.data.indices.hash(&mut h);
+        for p in m.data.positions.iter() {
+            for x in p.to_array() { x.to_bits().hash(&mut h); }
+        }
         for a in &d.animations {
             a.variable.hash(&mut h);
             a.factor.to_bits().hash(&mut h);
@@ -244,9 +250,12 @@ fn fingerprint(v: &VehicleInstance, c: &Cabin) -> u64 {
             x.to_bits().hash(&mut h);
         }
     }
+    c.links.hash(&mut h);
     for d in c.entries.iter().chain(&c.exits) {
-        for x in d.inside.to_array() {
-            x.to_bits().hash(&mut h);
+        d.point.hash(&mut h);
+        d.part.hash(&mut h);
+        for p in [d.inside, d.outside, d.wait] {
+            for x in p.to_array() { x.to_bits().hash(&mut h); }
         }
     }
     for s in &c.seats {

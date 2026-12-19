@@ -1,0 +1,64 @@
+name: Windows game for Bridge 2.2.3.5
+on:
+  push:
+    branches: [build/p18-2235]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      OPENOMSI_VERSION: 0.3.60.1-coop.18-candidate
+      OPENOMSI_COOP_GAME_ONLY: '1'
+      OMSI_NO_UPDATE: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: 03601-native-p18
+      - name: Run targeted simulation regression tests
+        shell: pwsh
+        run: |
+          cargo test --locked -p omsi-sim --lib wheelchair
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p omsi-sim --lib reactions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile actual native game including full 0.3.60.1 code and P18 features
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p omsi-app
+          if ($LASTEXITCODE -ne 0) { throw '0.3.60.1/P18 Windows game build failed' }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item target/release/openomsi.exe candidate/openomsi.exe
+          # The upstream Steamworks build links steam_api64.dll at load time.
+          # The executable is tested from candidate/, not target/release/, so
+          # preserve the exact repository-provided Steam redistributable beside
+          # it; never download an unverified third-party DLL or skip the gate.
+          $steamSource = 'assets/steam_redist/steam_api64.dll'
+          if (!(Test-Path $steamSource -PathType Leaf)) {
+            throw "Required official Steam redistributable missing from checked-out source: $steamSource"
+          }
+          Copy-Item $steamSource candidate/steam_api64.dll -ErrorAction Stop
+          $steamSourceHash = (Get-FileHash $steamSource -Algorithm SHA256).Hash
+          $steamCandidateHash = (Get-FileHash candidate/steam_api64.dll -Algorithm SHA256).Hash
+          if ($steamSourceHash -ne $steamCandidateHash) { throw 'Steam DLL candidate hash differs from tracked source' }
+
+          $proc = Start-Process -FilePath (Resolve-Path candidate/openomsi.exe).Path -WorkingDirectory candidate -ArgumentList '--self-test' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Game self-test failed $($proc.ExitCode)" }
+          Write-Output ("GAME_HASH=" + (Get-FileHash candidate/openomsi.exe).Hash.ToLowerInvariant())
+          Copy-Item coop-assets/PassengerVoices/pt-BR candidate/pt-BR -Recurse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P18-2235-Windows
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 90

@@ -15,6 +15,11 @@ impl Default for SendSchedule {
         cursor:0,active:false,clear:Default::default()}}
 }
 impl SendSchedule {
+    /// The caller need not allocate/sort peer lists on frames with no work.
+    pub fn needs_peers(&self,now:Instant,active:bool)->bool {
+        active != self.active || ((active || !self.clear.is_empty())
+            && now.saturating_duration_since(self.last)>=Duration::from_millis(125))
+    }
     pub fn recipient(&mut self,now:Instant,peers:&[u32],active:bool)->Option<u32>{
         if active!=self.active {
             self.active=active;self.cursor=0;self.clear.clear();
@@ -181,6 +186,16 @@ impl PeopleSim {
         for _ in 0..100{h.receive_wheelchair(1,&text);}assert_eq!(h.wheelchairs.remotes.len(),1);
         for owner in 2..130{h.receive_wheelchair(owner,&text);}assert_eq!(h.wheelchairs.remotes.len(),64);
         h.receive_wheelchair(1,"wcb1 -");assert_eq!(h.wheelchairs.remotes.len(),63);
+    }
+    #[test]fn peer_collection_only_when_needed(){
+        let now=Instant::now();
+        let mut schedule=SendSchedule::default();
+        assert!(!schedule.needs_peers(now,false));
+        assert!(schedule.needs_peers(now,true));
+        assert_eq!(schedule.recipient(now,&[2,7],true),Some(2));
+        assert!(!schedule.needs_peers(now+Duration::from_millis(1),true));
+        assert!(schedule.needs_peers(now+Duration::from_millis(125),true));
+        assert!(schedule.needs_peers(now+Duration::from_millis(1),false));
     }
     #[test]fn command_budget_is_bounded_for_a_large_room(){
         let peers:Vec<u32>=(1..65).collect();let now=Instant::now();

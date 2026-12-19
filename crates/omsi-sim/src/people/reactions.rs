@@ -33,12 +33,18 @@ impl PeopleSim {
         let open=door.and_then(|k|if exiting{bn.exit_open.get(k)}else{bn.entry_open.get(k)}).copied().unwrap_or(false);
         let near_door=door.and_then(|k|if exiting{bn.cabin.exits.get(k)}else{bn.cabin.entries.get(k)})
             .is_some_and(|d|if exiting{(p.pos-d.inside.as_dvec3()).length()<1.6}else{(self.people[i].position-bn.world(d.outside)).length()<2.5});
-        let has_room=bn.cabin.seats.iter().enumerate().any(|(k,_)|
-            !bn.places_off.get(k).copied().unwrap_or(false)
-            && !self.seats.get(&bn.id).and_then(|taken|taken.get(k)).copied().unwrap_or(false));
-        let capacity=bn.cabin.seats.iter().enumerate().filter(|(k,_)|!bn.places_off.get(*k).copied().unwrap_or(false)).count();
-        let aboard=self.people.iter().filter(|person|matches!(person.place,Place::Bus(id,_) if id==bn.id)).take(capacity).count();
-        let has_room=has_room && aboard<capacity;
+        // Capacity only matters to a passenger actually waiting to enter.
+        // Avoid scanning all humans for alighting riders or buses already moving.
+        let has_room = entering && near_platform && near_door && !open
+            && bn.speed.abs() < 0.28 && {
+                let free = bn.cabin.seats.iter().enumerate().any(|(k,_)|
+                    !bn.places_off.get(k).copied().unwrap_or(false)
+                    && !self.seats.get(&bn.id).and_then(|taken|taken.get(k)).copied().unwrap_or(false));
+                if !free { false } else {
+                    let capacity=bn.cabin.seats.iter().enumerate().filter(|(k,_)|!bn.places_off.get(*k).copied().unwrap_or(false)).count();
+                    self.people.iter().filter(|person|matches!(person.place,Place::Bus(id,_) if id==bn.id)).take(capacity).count() < capacity
+                }
+            };
         // Remember the requested stop while approaching it. It need not have
         // stopped or opened any door to detect that this stop was passed.
         if exiting && p.reaction_stop.is_none() && !p.reaction_missed_spoken {
@@ -129,8 +135,12 @@ impl PeopleSim {
         };
         let variant=(u64::from(self.people[i].id).wrapping_mul(0x9e3779b97f4a7c15)
             ^ (self.time.max(0.0) as u64/10)) % count + 1;
-        let path=dir.join(format!("{kind}_{variant}.wav"));
-        if !omsi_cfg::vfs::is_file(&path) {return false;}
+        // Older or customized packs can lack one variant. Keep deterministic
+        // selection, and try the remaining approved variants (never ExitThanks_3).
+        let Some(path)=(0..count)
+            .map(|offset| dir.join(format!("{kind}_{}.wav", (variant-1+offset)%count+1)))
+            .find(|path| omsi_cfg::vfs::is_file(path))
+        else {return false;};
         self.last_chat=self.time;
         self.voice_lines.push(VoiceLine{position:self.people[i].position+DVec3::Z*1.6,
             speaker:self.people[i].id,path,driver_request:kind!="ExitThanks"});

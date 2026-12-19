@@ -170,8 +170,9 @@ impl Traffic {
             "traffic: {inner_lights} lit paths inside crossings (a car already in the crossing is not held there again)"
         );
         let density_curve = world.global.traffic_density_road.clone();
-        let unsched_factor = crate::settings::Settings::load().ai_unsched_factor;
-        let max_scheduled = crate::settings::Settings::load().ai_max_scheduled;
+        let settings = crate::settings::Settings::load();
+        let unsched_factor = settings.ai_unsched_factor;
+        let max_scheduled = settings.ai_max_scheduled;
         // (#2206: a group's curves by day of the week from `extended_trafficdens.txt`)
         let extended: Vec<_> = groups
             .iter()
@@ -204,7 +205,6 @@ impl Traffic {
         sim.extended_density_map_dir = world.map_dir.clone();
         sim.holiday_calendar = omsi_map::Calendar::load(&world.map_dir.join("Holidays.txt")).unwrap_or_default();
         // (#1773: off, an early timetable bus waits at every stop, as in OMSI)
-        let settings = crate::settings::Settings::load();
         sim.timed_waits_only = settings.ai_wait_timed_stops_only;
         sim.reaction_factor = settings.ai_reaction;
         sim.honk_factor = settings.ai_honk_factor;
@@ -308,6 +308,12 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
     // (by day of the week); the global.cfg curve is the fallback of maps without it
     let dens: Vec<omsi_map::ailists::UnschedGroup> =
         omsi_cfg::CfgFile::read(&world.map_dir.join("unsched_trafficdens.txt"))
+            .map_err(|err| {
+                let path = world.map_dir.join("unsched_trafficdens.txt");
+                if omsi_cfg::vfs::is_file(&path) {
+                    log::warn!("Cannot read traffic density {}: {err:#}", path.display());
+                }
+            })
             .ok()
             .map(|f| omsi_map::ailists::parse_unsched_trafficdens(&f))
             .unwrap_or_default();
@@ -326,6 +332,12 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
         let all_groups = omsi_cfg::flags::OMSI_TRAFFIC_ALL_GROUPS.is_set();
         let unscheduled: Option<Vec<(String, i32)>> =
             omsi_cfg::CfgFile::read(&world.map_dir.join("unsched_vehgroups.txt"))
+                .map_err(|err| {
+                    let path = world.map_dir.join("unsched_vehgroups.txt");
+                    if omsi_cfg::vfs::is_file(&path) {
+                        log::warn!("Cannot read traffic groups {}: {err:#}", path.display());
+                    }
+                })
                 .ok()
                 .map(|f| {
                     omsi_map::ailists::parse_unsched_vehgroups(&f)
@@ -359,10 +371,9 @@ fn random_types(root: &Path, world: &World) -> RandomTypes {
             !g.is_depot
                 && g.hof.is_none()
                 && (unscheduled.is_some() || all_groups || *i == lists.default_group)
-                && !g
-                    .vehicles
-                    .iter()
-                    .any(|v| v.file.to_ascii_lowercase().ends_with(".zug"))
+                // Mixed groups may also contain road vehicles. Filter rail entries
+                // individually below, not the whole group.
+                && !g.vehicles.is_empty()
         }) {
             let lname = g.name.trim().to_ascii_lowercase();
             let uvg = match &unscheduled {
