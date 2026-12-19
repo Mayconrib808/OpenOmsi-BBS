@@ -713,7 +713,9 @@ func TestGatewayPendingConnectionsAreBoundedPerAddress(t *testing.T) {
 		t.Fatal("pending per-address quota bypassed")
 	}
 	other := f.g.newPeer("other", nil, "192.0.2.2")
-	if other == nil { t.Fatal("unrelated client blocked") }
+	if other == nil {
+		t.Fatal("unrelated client blocked")
+	}
 	if !other.expiredPending(time.Now().Add(gatewayPendingLifetime)) {
 		t.Fatal("pending peer has no absolute expiry")
 	}
@@ -727,16 +729,26 @@ func TestGatewayPendingConnectionsAreBoundedPerAddress(t *testing.T) {
 
 func TestGatewayStreamQuotaAndProxyIdentity(t *testing.T) {
 	g := &companyGateway{}
-	for i := 0; i < 16; i++ {
-		if !g.reserveStream("192.0.2.1") { t.Fatal("premature refusal") }
+	for i := 0; i < gatewayStreamsPerIP; i++ {
+		if !g.reserveStream("192.0.2.1") {
+			t.Fatal("premature refusal")
+		}
 	}
-	if g.reserveStream("192.0.2.1") || !g.reserveStream("192.0.2.2") { t.Fatal("wrong stream quota") }
+	if g.reserveStream("192.0.2.1") || !g.reserveStream("192.0.2.2") {
+		t.Fatal("wrong stream quota")
+	}
 	g.releaseStream("192.0.2.1")
-	if !g.reserveStream("192.0.2.1") { t.Fatal("stream slot not released") }
+	if !g.reserveStream("192.0.2.1") {
+		t.Fatal("stream slot not released")
+	}
 	r := httptest.NewRequest("GET", "/ws", nil)
 	r.RemoteAddr = "192.0.2.1:1234"
 	r.Header.Set("CF-Connecting-IP", "192.0.2.2")
-	if gatewayClientIP(r) != "192.0.2.1" { t.Fatal("direct client spoofed proxy address") }
+	if gatewayClientIP(r) != "192.0.2.1" {
+		t.Fatal("direct client spoofed proxy address")
+	}
 	r.RemoteAddr = "127.0.0.1:1234"
-	if gatewayClientIP(r) != "192.0.2.2" { t.Fatal("loopback tunnel address ignored") }
+	if gatewayClientIP(r) != "192.0.2.2" {
+		t.Fatal("loopback tunnel address ignored")
+	}
 }

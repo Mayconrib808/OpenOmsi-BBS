@@ -189,7 +189,14 @@ func waitCompanyDirectorySession(ctx context.Context, client *http.Client, profi
 	}
 	wake := func() error {
 		return retryCompanyDirectoryRequest(ctx, func(attempt context.Context) error {
-			return companyDirectoryHTTP(attempt, client, http.MethodPost, profile.DirectoryURL+"/wake", "", demand, &reply)
+			err := companyDirectoryHTTP(attempt, client, http.MethodPost, profile.DirectoryURL+"/wake", "", demand, &reply)
+			var status *companyDirectoryRequestError
+			if errors.As(err, &status) && status.status == http.StatusTooManyRequests {
+				// Another player behind the same address may already have
+				// requested the map. Continue observing it instead of failing.
+				return companyDirectoryHTTP(attempt, client, http.MethodGet, profile.DirectoryURL+"/sessions/"+id, "", nil, &reply)
+			}
+			return err
 		})
 	}
 	if err := wake(); err != nil {

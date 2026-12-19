@@ -203,7 +203,11 @@ func main() {
 		release, err = acquireBridgeUpdateLock(dir)
 	}
 	if release != nil {
-		defer func() { if release != nil { release() } }()
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
 	}
 	if err == nil {
 		err = recoverPendingBridgeUpdates(dir, bundledCoopDistribution)

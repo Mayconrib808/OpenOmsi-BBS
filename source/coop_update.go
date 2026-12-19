@@ -107,20 +107,28 @@ func readVerifiedCoopArchive(data io.ReaderAt, spec coopDistribution) (map[strin
 	files := make(map[string][]byte, len(spec.Files))
 	err := visitCoopArchive(data, spec, func(name, digest string, size int64, r io.Reader) (int64, error) {
 		content, err := io.ReadAll(r)
-		if err == nil { files[name] = content }
+		if err == nil {
+			files[name] = content
+		}
 		return int64(len(content)), err
 	})
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 
 // Each member is consumed once, with a bounded reader, while its digest is
 // checked against the signed inventory. Production writes to disk, not RAM.
-func visitCoopArchive(data io.ReaderAt, spec coopDistribution, consume func(string,string,int64,io.Reader)(int64,error)) error {
+func visitCoopArchive(data io.ReaderAt, spec coopDistribution, consume func(string, string, int64, io.Reader) (int64, error)) error {
 	_, maxExpanded, _ := spec.budgets()
 	archive, err := zip.NewReader(data, spec.Size)
-	if err != nil { return err }
-	if len(archive.File) != len(spec.Files) { return fmt.Errorf("pacote do Cooperativo incompleto") }
+	if err != nil {
+		return err
+	}
+	if len(archive.File) != len(spec.Files) {
+		return fmt.Errorf("pacote do Cooperativo incompleto")
+	}
 	seen := make(map[string]bool, len(spec.Files))
 	var total uint64
 	for _, entry := range archive.File {
@@ -132,7 +140,9 @@ func visitCoopArchive(data io.ReaderAt, spec coopDistribution, consume func(stri
 			return fmt.Errorf("caminho inválido no pacote do Cooperativo")
 		}
 		name := bundledCoopFolder + "/" + rel
-		if spec.FullPaths { name = rel }
+		if spec.FullPaths {
+			name = rel
+		}
 		expected, ok := spec.Files[name]
 		key := strings.ToLower(name)
 		total += entry.UncompressedSize64
@@ -141,12 +151,16 @@ func visitCoopArchive(data io.ReaderAt, spec coopDistribution, consume func(stri
 		}
 		seen[key] = true
 		r, err := entry.Open()
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		h := sha256.New()
 		size := int64(entry.UncompressedSize64)
 		n, err := consume(name, expected, size, io.TeeReader(io.LimitReader(r, size+1), h))
 		closeErr := r.Close()
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		if closeErr != nil || n != size || fmt.Sprintf("%x", h.Sum(nil)) != expected {
 			return fmt.Errorf("arquivo do Cooperativo corrompido: %s", name)
 		}
@@ -157,23 +171,42 @@ func visitCoopArchive(data io.ReaderAt, spec coopDistribution, consume func(stri
 func stageCoopArchive(ctx context.Context, data io.ReaderAt, spec coopDistribution, stage string) (map[string]updateData, error) {
 	files := make(map[string]updateData, len(spec.Files))
 	err := visitCoopArchive(data, spec, func(name, digest string, size int64, r io.Reader) (int64, error) {
-		if err := ctx.Err(); err != nil { return 0, err }
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		f, err := os.CreateTemp(stage, "member-")
-		if err != nil { return 0, err }
-		n, err := io.Copy(f, &coopContextReader{ctx: ctx, reader:r})
-		if err == nil { err = f.Sync() }
+		if err != nil {
+			return 0, err
+		}
+		n, err := io.Copy(f, &coopContextReader{ctx: ctx, reader: r})
+		if err == nil {
+			err = f.Sync()
+		}
 		closeErr := f.Close()
-		if err != nil { return n, err }
-		if closeErr != nil { return n, closeErr }
-		files[name] = updateData{path: f.Name(), size:size, sha:digest}
+		if err != nil {
+			return n, err
+		}
+		if closeErr != nil {
+			return n, closeErr
+		}
+		files[name] = updateData{path: f.Name(), size: size, sha: digest}
 		return n, nil
 	})
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	return files, nil
 }
-type coopContextReader struct { ctx context.Context; reader io.Reader }
-func (r *coopContextReader) Read(p []byte) (int,error) {
-	if err := r.ctx.Err(); err != nil { return 0, err }
+
+type coopContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *coopContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
 	return r.reader.Read(p)
 }
 
@@ -315,27 +348,45 @@ func pruneCoopCache(cache string, spec coopDistribution) {
 }
 
 func loadBundledCoopUpdate(ctx context.Context, dir string, progress func(int64, int64)) (map[string]updateData, func(), error) {
-	if existingCoopBundle(dir, bundledCoopDistribution) { return nil, func(){}, nil }
+	if existingCoopBundle(dir, bundledCoopDistribution) {
+		return nil, func() {}, nil
+	}
 	cache, err := os.UserCacheDir()
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	client := bridgeUpdateClient()
 	client.Timeout = 0
 	cache = filepath.Join(cache, "OpenOmsi-BBS", "Coop-0.3.41")
-	if err = os.MkdirAll(cache, 0700); err != nil { return nil, nil, err }
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		return nil, nil, err
+	}
 	stage, err := os.MkdirTemp(cache, ".coop-stage-")
-	if err != nil { return nil, nil, err }
-	cleanup := func(){ _ = os.RemoveAll(stage) }
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(stage) }
 	success := false
-	defer func(){ if !success { cleanup() } }()
+	defer func() {
+		if !success {
+			cleanup()
+		}
+	}()
 	archive, err := os.CreateTemp(stage, "archive-")
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	defer archive.Close()
 	if err = downloadCoopDistributionTo(ctx, client, bundledCoopOrigin, bundledCoopDistribution, cache, archive, 3, progress); err != nil {
 		return nil, nil, err
 	}
-	if err = archive.Sync(); err != nil { return nil, nil, err }
+	if err = archive.Sync(); err != nil {
+		return nil, nil, err
+	}
 	files, err := stageCoopArchive(ctx, archive, bundledCoopDistribution, stage)
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	archive.Close()
 	_ = os.Remove(archive.Name())
 	pruneCoopCache(cache, bundledCoopDistribution)
@@ -461,13 +512,19 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 	changes := make(map[string]updateChange, len(payload))
 	for name, path := range payload {
 		st, err := os.Stat(path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		digest, err := companyFileHash(path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		changes[name] = updateChange{data: updateData{path: path, size: st.Size(), sha: digest}}
 	}
 	tx, err := beginUpdateTransaction(dir, changes)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if err != nil {
 			if e := tx.rollback(); e != nil {
@@ -475,7 +532,9 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 			}
 		}
 	}()
-	if err = tx.apply(); err != nil { return err }
+	if err = tx.apply(); err != nil {
+		return err
+	}
 
 	if !existingCoopBundle(dir, spec) {
 		return fmt.Errorf("a restauração não passou na verificação final")

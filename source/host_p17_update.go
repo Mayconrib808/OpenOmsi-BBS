@@ -33,7 +33,7 @@ func activateStagedHostSidecar(dir string, payload map[string]updateData, target
 		Protocol     int    `json:"protocol"`
 		NativeSHA256 string `json:"native_sha256"`
 	}
-	metadata, err := payload[folder+"BBS-DYNAMIC-SERVER.json"].read(1<<20)
+	metadata, err := payload[folder+"BBS-DYNAMIC-SERVER.json"].read(1 << 20)
 	if err != nil || json.Unmarshal(metadata, &marker) != nil || marker.Protocol != targetProtocol || marker.NativeSHA256 != payload[server].digest() || !payload[server].hasMZ() {
 		return fmt.Errorf(label + " server metadata does not match authenticated runtime")
 	}

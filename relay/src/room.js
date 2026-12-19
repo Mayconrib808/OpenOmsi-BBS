@@ -98,9 +98,10 @@ const fail = (message,status) => json({error:message},status);
 // accept X-Forwarded-For or an address from the wake payload. Keep only bounded,
 // short-lived counters in memory; eviction can never bypass the room-wide cap.
 const wakeWindow = 60000;
-const wakePerClient = 30;
-const wakePerRoom = 600;
-const wakeClients = 2048;
+// Allow a full 64-player lobby behind one address, including wake retries.
+const wakePerClient = 256;
+const wakePerRoom = 4096;
+const wakeClients = 4096;
 class WakeLimiter {
   constructor() { this.window = -1; this.total = 0; this.clients = new Map(); }
   accept(request, now) {

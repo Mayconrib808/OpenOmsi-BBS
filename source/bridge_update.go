@@ -177,7 +177,9 @@ func traceAutomaticUpdate(dir, stage string) {
 
 func memoryUpdatePayload(payload map[string][]byte) map[string]updateData {
 	out := make(map[string]updateData, len(payload))
-	for name, data := range payload { out[name] = updateData{bytes: data} }
+	for name, data := range payload {
+		out[name] = updateData{bytes: data}
+	}
 	return out
 }
 func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byte, checkClosed func(string) error) (bcsNextTripPreparation, error) {
@@ -338,81 +340,118 @@ func installStagedBridgeUpdate(dir string, c Config, payload map[string]updateDa
 // expanded cooperative bundle in memory.
 type updateData struct {
 	bytes []byte
-	path string
-	size int64
-	sha string
+	path  string
+	size  int64
+	sha   string
 }
+
 func (d updateData) length() int64 {
-	if d.path != "" { return d.size }
+	if d.path != "" {
+		return d.size
+	}
 	return int64(len(d.bytes))
 }
 func (d updateData) digest() string {
-	if d.path != "" { return d.sha }
+	if d.path != "" {
+		return d.sha
+	}
 	return fmt.Sprintf("%x", sha256.Sum256(d.bytes))
 }
 func (d updateData) open() (io.ReadCloser, error) {
-	if d.path != "" { return os.Open(d.path) }
+	if d.path != "" {
+		return os.Open(d.path)
+	}
 	return io.NopCloser(bytes.NewReader(d.bytes)), nil
 }
 func (d updateData) write(path string) error {
-	if d.path == "" { return writeSetupAtomic(path, d.bytes) }
+	if d.path == "" {
+		return writeSetupAtomic(path, d.bytes)
+	}
 	// Verify while copying to a sibling temporary file, before the atomic
 	// replacement. A corrupted staging file never reaches the live pathname.
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil { return err }
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".bridge-stage-*.tmp")
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer os.Remove(f.Name())
 	r, err := d.open()
-	if err != nil { f.Close(); return err }
+	if err != nil {
+		f.Close()
+		return err
+	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, d.size+1))
 	r.Close()
-	if err == nil { err = f.Sync() }
+	if err == nil {
+		err = f.Sync()
+	}
 	closeErr := f.Close()
-	if err != nil { return err }
-	if closeErr != nil { return closeErr }
-	if n != d.size || fmt.Sprintf("%x",h.Sum(nil)) != d.sha { return fmt.Errorf("staged update component changed") }
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n != d.size || fmt.Sprintf("%x", h.Sum(nil)) != d.sha {
+		return fmt.Errorf("staged update component changed")
+	}
 	return replaceSetupAtomicFile(f.Name(), path)
 }
 func (d updateData) matches(path string) (bool, error) {
 	st, err := os.Lstat(path)
-	if err != nil { return false, err }
-	if !st.Mode().IsRegular() { return false, fmt.Errorf("not a regular file: %s", path) }
-	if st.Size() != d.length() { return false, nil }
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() {
+		return false, fmt.Errorf("not a regular file: %s", path)
+	}
+	if st.Size() != d.length() {
+		return false, nil
+	}
 	hash, err := companyFileHash(path)
 	return hash == d.digest(), err
 }
 func (d updateData) hasMZ() bool {
 	r, err := d.open()
-	if err != nil { return false }
+	if err != nil {
+		return false
+	}
 	defer r.Close()
 	var header [2]byte
 	_, err = io.ReadFull(r, header[:])
 	return err == nil && string(header[:]) == "MZ"
 }
 func (d updateData) read(max int64) ([]byte, error) {
-	if d.length() > max { return nil, fmt.Errorf("component too large") }
+	if d.length() > max {
+		return nil, fmt.Errorf("component too large")
+	}
 	r, err := d.open()
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer r.Close()
 	return io.ReadAll(io.LimitReader(r, max+1))
 }
 
 type updateChange struct {
-	data updateData
+	data   updateData
 	remove bool
 }
 type updateJournalEntry struct {
-	Path string `json:"path"`
+	Path   string `json:"path"`
 	Before string `json:"before,omitempty"`
-	After string `json:"after,omitempty"`
+	After  string `json:"after,omitempty"`
 }
 type updateTransaction struct {
 	dir, root string
-	entries []updateJournalEntry
-	changes map[string]updateChange
+	entries   []updateJournalEntry
+	changes   map[string]updateChange
 	committed bool
 }
+
 const updateRollbackPrefix = ".bridge-rollback-"
 
 // Journal entries are never absolute paths. Neither the installation nor
@@ -426,41 +465,71 @@ func checkedUpdatePath(root, name string) (string, error) {
 	path := filepath.Join(root, filepath.FromSlash(name))
 	for parent := filepath.Dir(path); parent != filepath.Clean(root); parent = filepath.Dir(parent) {
 		st, err := os.Lstat(parent)
-		if os.IsNotExist(err) { continue }
-		if err != nil { return "", err }
-		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 { return "", fmt.Errorf("linked update directory: %s", parent) }
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("linked update directory: %s", parent)
+		}
 	}
 	st, err := os.Lstat(path)
-	if err == nil && !st.Mode().IsRegular() { return "", fmt.Errorf("not a regular file: %s", path) }
-	if err != nil && !os.IsNotExist(err) { return "", err }
+	if err == nil && !st.Mode().IsRegular() {
+		return "", fmt.Errorf("not a regular file: %s", path)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
 	return path, nil
 }
 func updateFileDigest(path string) (string, error) {
 	digest, err := companyFileHash(path)
-	if os.IsNotExist(err) { return "", nil }
+	if os.IsNotExist(err) {
+		return "", nil
+	}
 	return digest, err
 }
 func beginUpdateTransaction(dir string, changes map[string]updateChange) (*updateTransaction, error) {
 	root, err := os.MkdirTemp(dir, updateRollbackPrefix)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	tx := &updateTransaction{dir: dir, root: root, changes: changes}
 	ok := false
-	defer func() { if !ok { _ = os.RemoveAll(root) } }()
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(root)
+		}
+	}()
 	names := make([]string, 0, len(changes))
-	for name := range changes { names = append(names, name) }
+	for name := range changes {
+		names = append(names, name)
+	}
 	sort.Strings(names)
 	for _, name := range names {
 		path, err := checkedUpdatePath(dir, name)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		change := changes[name]
 		before, err := updateFileDigest(path)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		after := ""
-		if !change.remove { after = change.data.digest() }
-		if before == after { continue }
+		if !change.remove {
+			after = change.data.digest()
+		}
+		if before == after {
+			continue
+		}
 		if before != "" {
 			backup := filepath.Join(root, "old", filepath.FromSlash(name))
-			if err := copyUpdateRollback(path, backup); err != nil { return nil, err }
+			if err := copyUpdateRollback(path, backup); err != nil {
+				return nil, err
+			}
 			if digest, err := companyFileHash(backup); err != nil || digest != before {
 				return nil, fmt.Errorf("backup changed while copying %s", name)
 			}
@@ -468,20 +537,34 @@ func beginUpdateTransaction(dir string, changes map[string]updateChange) (*updat
 		tx.entries = append(tx.entries, updateJournalEntry{Path: name, Before: before, After: after})
 	}
 	journal, err := json.Marshal(tx.entries)
-	if err != nil { return nil, err }
-	if err := writeSetupAtomic(filepath.Join(root, "pending.json"), journal); err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
+	if err := writeSetupAtomic(filepath.Join(root, "pending.json"), journal); err != nil {
+		return nil, err
+	}
 	ok = true
 	return tx, nil
 }
 func (tx *updateTransaction) apply() error {
 	for _, entry := range tx.entries {
 		path, err := checkedUpdatePath(tx.dir, entry.Path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		current, err := updateFileDigest(path)
-		if err != nil || current != entry.Before { return fmt.Errorf("update target changed: %s", entry.Path) }
+		if err != nil || current != entry.Before {
+			return fmt.Errorf("update target changed: %s", entry.Path)
+		}
 		change := tx.changes[entry.Path]
-		if change.remove { err = os.Remove(path) } else { err = change.data.write(path) }
-		if err != nil { return err }
+		if change.remove {
+			err = os.Remove(path)
+		} else {
+			err = change.data.write(path)
+		}
+		if err != nil {
+			return err
+		}
 		if current, err = updateFileDigest(path); err != nil || current != entry.After {
 			return fmt.Errorf("update verification failed: %s", entry.Path)
 		}
@@ -489,60 +572,86 @@ func (tx *updateTransaction) apply() error {
 	return nil
 }
 func (tx *updateTransaction) commit() error {
-	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("ok\n")); err != nil { return err }
+	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("ok\n")); err != nil {
+		return err
+	}
 	tx.committed = true
 	// Rename before recursive cleanup so a crash cannot delete the journal
 	// marker while leaving an apparently pending transaction behind.
 	return finishUpdateTransaction(tx.root)
 }
 func (tx *updateTransaction) rollback() error {
-	if tx.committed { return nil }
+	if tx.committed {
+		return nil
+	}
 	// Validate every entry and original before changing any file.
 	for _, entry := range tx.entries {
 		path, err := checkedUpdatePath(tx.dir, entry.Path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		digest, err := updateFileDigest(path)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		if digest != entry.Before && digest != entry.After {
 			return fmt.Errorf("file changed after update began: %s", entry.Path)
 		}
 		if entry.Before != "" {
 			backup, err := checkedUpdatePath(tx.root, "old/"+entry.Path)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			actual, err := companyFileHash(backup)
-			if err != nil || actual != entry.Before { return fmt.Errorf("invalid rollback copy: %s", entry.Path) }
+			if err != nil || actual != entry.Before {
+				return fmt.Errorf("invalid rollback copy: %s", entry.Path)
+			}
 		}
 	}
-	for i := len(tx.entries)-1; i >= 0; i-- {
+	for i := len(tx.entries) - 1; i >= 0; i-- {
 		entry := tx.entries[i]
 		path := filepath.Join(tx.dir, filepath.FromSlash(entry.Path))
 		current, err := updateFileDigest(path)
-		if err != nil { return err }
-		if current == entry.Before { continue }
-		if entry.Before == "" { err = os.Remove(path) } else {
+		if err != nil {
+			return err
+		}
+		if current == entry.Before {
+			continue
+		}
+		if entry.Before == "" {
+			err = os.Remove(path)
+		} else {
 			err = restoreUpdateRollback(filepath.Join(tx.root, "old", filepath.FromSlash(entry.Path)), path)
 		}
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 	}
 	// Finish rollback before deleting its journal. If removal is interrupted,
 	// the same rollback is idempotent on the next run.
-	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("rolled back\n")); err != nil { return err }
+	if err := writeSetupAtomic(filepath.Join(tx.root, "committed"), []byte("rolled back\n")); err != nil {
+		return err
+	}
 	return finishUpdateTransaction(tx.root)
 }
 
 func finishUpdateTransaction(root string) error {
 	finished := filepath.Join(filepath.Dir(root), ".bridge-finished-"+strings.TrimPrefix(filepath.Base(root), updateRollbackPrefix))
-	if err := os.Rename(root, finished); err != nil { return err }
+	if err := os.Rename(root, finished); err != nil {
+		return err
+	}
 	// Cleanup is best-effort; a finished directory can never be replayed.
 	_ = os.RemoveAll(finished)
 	return nil
 }
 
 func rollbackNameAllowed(name string, spec coopDistribution) bool {
-	if bridgeUpdateBinaryAllowed(name) || spec.Files[name] != "" { return true }
+	if bridgeUpdateBinaryAllowed(name) || spec.Files[name] != "" {
+		return true
+	}
 	switch name {
 	case "app/server/openomsi.exe", "app/server/steam_api64.dll", "docs/PATCH-PLAYER-SHA256.txt", "docs/PATCH-HOST-SHA256.txt", "docs/SHA256.txt",
-		bundledCoopFolder+"/programa/bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav",
+		bundledCoopFolder + "/programa/bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav",
 		"app/server-dinamico-p18/bcs-assets/PassengerVoices/pt-BR/ExitThanks_3.wav":
 		return true
 	}
@@ -553,28 +662,48 @@ func rollbackNameAllowed(name string, spec coopDistribution) bool {
 // bundle checks. Replaying an interrupted journal is deliberately idempotent.
 func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
 	items, err := os.ReadDir(dir)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	for _, item := range items {
-		if !strings.HasPrefix(item.Name(), updateRollbackPrefix) { continue }
-		if !item.IsDir() || item.Type()&os.ModeSymlink != 0 { return fmt.Errorf("invalid rollback directory") }
+		if !strings.HasPrefix(item.Name(), updateRollbackPrefix) {
+			continue
+		}
+		if !item.IsDir() || item.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("invalid rollback directory")
+		}
 		root := filepath.Join(dir, item.Name())
 		marker, err := checkedUpdatePath(root, "committed")
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		if b, err := os.ReadFile(marker); err == nil {
-			if string(b) != "ok\n" && string(b) != "rolled back\n" { return fmt.Errorf("invalid rollback completion marker") }
-			if err := finishUpdateTransaction(root); err != nil { return err }
+			if string(b) != "ok\n" && string(b) != "rolled back\n" {
+				return fmt.Errorf("invalid rollback completion marker")
+			}
+			if err := finishUpdateTransaction(root); err != nil {
+				return err
+			}
 			continue
-		} else if !os.IsNotExist(err) { return err }
+		} else if !os.IsNotExist(err) {
+			return err
+		}
 		journal, err := checkedUpdatePath(root, "pending.json")
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		f, err := os.Open(journal)
 		if os.IsNotExist(err) {
 			// The installer was interrupted while taking backups, before any
 			// live replacement was possible.
-			if err := os.RemoveAll(root); err != nil { return err }
+			if err := os.RemoveAll(root); err != nil {
+				return err
+			}
 			continue
 		}
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		b, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
 		f.Close()
 		var entries []updateJournalEntry
@@ -590,7 +719,9 @@ func recoverPendingBridgeUpdates(dir string, spec coopDistribution) error {
 			seen[strings.ToLower(entry.Path)] = true
 		}
 		tx := &updateTransaction{dir: dir, root: root, entries: entries}
-		if err := tx.rollback(); err != nil { return fmt.Errorf("recovering %s: %w", root, err) }
+		if err := tx.rollback(); err != nil {
+			return fmt.Errorf("recovering %s: %w", root, err)
+		}
 	}
 	return nil
 }
@@ -659,7 +790,9 @@ func copyUpdateRollback(source, destination string) error {
 	return closeErr
 }
 func restoreUpdateRollback(source, destination string) error {
-	if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil { return err }
+	if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
+		return err
+	}
 	// Reuse the atomic replacement/retry policy without reading a large backup.
 	f, err := os.CreateTemp(filepath.Dir(destination), ".bridge-restore-*.tmp")
 	if err != nil {

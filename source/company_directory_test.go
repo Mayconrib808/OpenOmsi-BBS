@@ -222,3 +222,35 @@ func TestDirectoryProfileReadRecoversWithoutUsingStaleCachedTunnel(t *testing.T)
 		t.Fatal(got, err, requests)
 	}
 }
+
+func TestDirectoryLimitedWakeStillJoinsAlreadyStartedMap(t *testing.T) {
+	_, p, _, _ := companyFixture(t)
+	wakes, polls := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/wake"):
+			wakes++
+			http.Error(w, "try again later", http.StatusTooManyRequests)
+		case strings.Contains(r.URL.Path, "/sessions/"):
+			polls++
+			_ = json.NewEncoder(w).Encode(companyDirectoryReply{true, companyDirectoryState{
+				SessionID: p.Sessions[0].ID, State: "online", Address: "https://fresh-host.trycloudflare.com",
+			}})
+		case strings.HasSuffix(r.URL.Path, "/profile"):
+			updated := p
+			updated.Sessions = append([]CompanySession(nil), p.Sessions...)
+			updated.Sessions[0].ServerURL = "https://fresh-host.trycloudflare.com"
+			_ = json.NewEncoder(w).Encode(updated)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	p.DirectoryURL = server.URL + "/rooms/0123456789abcdef0123456789abcdef"
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	session, err := waitCompanyDirectorySession(ctx, server.Client(), p, p.Sessions[0].ID)
+	if err != nil || session.ServerURL != "https://fresh-host.trycloudflare.com" || wakes != 1 || polls != 1 {
+		t.Fatal(session, err, wakes, polls)
+	}
+}

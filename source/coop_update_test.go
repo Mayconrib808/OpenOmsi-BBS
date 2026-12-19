@@ -89,19 +89,34 @@ func TestCumulativeBundleInstallsManagedServerAndCoopAtExactPaths(t *testing.T) 
 }
 
 func TestCumulativeNativeMemberLargerThanOld128MiBLimit(t *testing.T) {
-    // A real ZIP member just above the obsolete limit, generated in chunks so
-    // the input fixture does not require another 129 MiB allocation.
-    var data bytes.Buffer
-    archive:=zip.NewWriter(&data)
-    member,err:=archive.Create("test/programa/openomsi.exe");if err!=nil{t.Fatal(err)}
-    block:=bytes.Repeat([]byte{'x'},1<<20);hash:=sha256.New()
-    for i:=0;i<129;i++ {if _,err=member.Write(block);err!=nil{t.Fatal(err)};hash.Write(block)}
-    if err=archive.Close();err!=nil{t.Fatal(err)}
-    name:=bundledCoopFolder+"/programa/openomsi.exe"
-    spec:=coopDistribution{Prefix:"test/",Size:int64(data.Len()),SHA256:fmt.Sprintf("%x",sha256.Sum256(data.Bytes())),Files:map[string]string{name:fmt.Sprintf("%x",hash.Sum(nil))}}
-    files,err:=readCoopDistribution(data.Bytes(),spec)
-    if err!=nil{t.Fatalf("valid native member rejected by obsolete budget: %v",err)}
-    if len(files[name])!=129<<20{t.Fatal("large member was truncated")}
+	// A real ZIP member just above the obsolete limit, generated in chunks so
+	// the input fixture does not require another 129 MiB allocation.
+	var data bytes.Buffer
+	archive := zip.NewWriter(&data)
+	member, err := archive.Create("test/programa/openomsi.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat([]byte{'x'}, 1<<20)
+	hash := sha256.New()
+	for i := 0; i < 129; i++ {
+		if _, err = member.Write(block); err != nil {
+			t.Fatal(err)
+		}
+		hash.Write(block)
+	}
+	if err = archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	name := bundledCoopFolder + "/programa/openomsi.exe"
+	spec := coopDistribution{Prefix: "test/", Size: int64(data.Len()), SHA256: fmt.Sprintf("%x", sha256.Sum256(data.Bytes())), Files: map[string]string{name: fmt.Sprintf("%x", hash.Sum(nil))}}
+	files, err := readCoopDistribution(data.Bytes(), spec)
+	if err != nil {
+		t.Fatalf("valid native member rejected by obsolete budget: %v", err)
+	}
+	if len(files[name]) != 129<<20 {
+		t.Fatal("large member was truncated")
+	}
 }
 
 func TestCoopDownloadRechecksCacheAndRejectsChangedPart(t *testing.T) {
@@ -200,32 +215,48 @@ func TestCoop2215DownloadSupportsMoreThanEightVerifiedChunks(t *testing.T) {
 // Previous binaries incorrectly rejected the ZIP before any download because
 // they capped the transfer at 256 MiB / 16 chunks.
 func TestCoop2222DownloadAllowsSeventeenAuthenticatedChunks(t *testing.T) {
- data, spec := coopFixture(t)
- spec.Parts = nil
- parts := map[string][]byte{}
- chunkSize := (len(data)+16)/17
- for start := 0; start < len(data); start += chunkSize {
-  end := start+chunkSize
-  if end > len(data) {end=len(data)}
-  chunk := data[start:end]
-  digest := fmt.Sprintf("%x",sha256.Sum256(chunk))
-  spec.Parts=append(spec.Parts,coopDistributionPart{SHA256:digest,Size:int64(len(chunk))})
-  parts["/packages/"+digest+".bin"]=chunk
- }
- if len(spec.Parts)!=17 {t.Fatalf("fixture must have 17 parts; got %d",len(spec.Parts))}
- server:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-  if p,ok:=parts[r.URL.Path];ok{_,_=w.Write(p)}else{http.NotFound(w,r)}
- }))
- defer server.Close()
- result,err:=downloadCoopDistribution(context.Background(),server.Client(),server.URL,spec,t.TempDir(),nil)
- if err!=nil||!bytes.Equal(result,data){t.Fatalf("17-part authenticated download failed: %v",err)}
- if _,err:=readCoopDistribution(result,spec);err!=nil{t.Fatalf("authenticated ZIP rejected: %v",err)}
- tooMany:=spec
- tooMany.Parts=append(append([]coopDistributionPart(nil),spec.Parts...),make([]coopDistributionPart,16)...)
- if _,err:=downloadCoopDistribution(context.Background(),server.Client(),server.URL,tooMany,t.TempDir(),nil);err==nil{t.Fatal("33-part bundle was not rejected")}
- tooLarge:=spec
- tooLarge.Size=(512<<20)+1
- if _,err:=downloadCoopDistribution(context.Background(),server.Client(),server.URL,tooLarge,t.TempDir(),nil);err==nil{t.Fatal("over-512 MiB bundle was not rejected")}
+	data, spec := coopFixture(t)
+	spec.Parts = nil
+	parts := map[string][]byte{}
+	chunkSize := (len(data) + 16) / 17
+	for start := 0; start < len(data); start += chunkSize {
+		end := start + chunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		chunk := data[start:end]
+		digest := fmt.Sprintf("%x", sha256.Sum256(chunk))
+		spec.Parts = append(spec.Parts, coopDistributionPart{SHA256: digest, Size: int64(len(chunk))})
+		parts["/packages/"+digest+".bin"] = chunk
+	}
+	if len(spec.Parts) != 17 {
+		t.Fatalf("fixture must have 17 parts; got %d", len(spec.Parts))
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := parts[r.URL.Path]; ok {
+			_, _ = w.Write(p)
+		} else {
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	result, err := downloadCoopDistribution(context.Background(), server.Client(), server.URL, spec, t.TempDir(), nil)
+	if err != nil || !bytes.Equal(result, data) {
+		t.Fatalf("17-part authenticated download failed: %v", err)
+	}
+	if _, err := readCoopDistribution(result, spec); err != nil {
+		t.Fatalf("authenticated ZIP rejected: %v", err)
+	}
+	tooMany := spec
+	tooMany.Parts = append(append([]coopDistributionPart(nil), spec.Parts...), make([]coopDistributionPart, 16)...)
+	if _, err := downloadCoopDistribution(context.Background(), server.Client(), server.URL, tooMany, t.TempDir(), nil); err == nil {
+		t.Fatal("33-part bundle was not rejected")
+	}
+	tooLarge := spec
+	tooLarge.Size = (512 << 20) + 1
+	if _, err := downloadCoopDistribution(context.Background(), server.Client(), server.URL, tooLarge, t.TempDir(), nil); err == nil {
+		t.Fatal("over-512 MiB bundle was not rejected")
+	}
 }
 
 func TestCoopArchiveRejectsMissingForeignAndCorruptFiles(t *testing.T) {
@@ -357,8 +388,8 @@ func TestCoopBackupRestoresModifiedBuildAndRefusesStockOrTampering(t *testing.T)
 func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
 	for _, test := range []struct {
 		prefix string
-		full bool
-		parts int
+		full   bool
+		parts  int
 	}{
 		{"Bridge-2.2.3.4-hotfix.1/", true, 40},
 		{"Bridge-2.2.3.4-hotfix.1/", false, 32},
@@ -372,7 +403,7 @@ func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
 		spec := coopDistribution{Prefix: test.prefix, FullPaths: test.full}
 		max, raw, parts := spec.budgets()
 		if parts != test.parts || max != int64(parts)<<24 || (raw > 1024<<20) != (parts == 40) {
-			t.Fatal("incorrect authenticated bundle limits",test)
+			t.Fatal("incorrect authenticated bundle limits", test)
 		}
 	}
 }
@@ -384,14 +415,22 @@ func TestCoopArchiveStagesMembersAndInstallsWithoutExpandedBuffers(t *testing.T)
 	t.Cleanup(func() { bundledCoopDistribution = old })
 	dir := t.TempDir()
 	staged, err := stageCoopArchive(context.Background(), bytes.NewReader(data), spec, t.TempDir())
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, file := range staged {
-		if file.path == "" || file.bytes != nil || file.digest() != spec.Files[name] { t.Fatal("member not disk backed", name) }
+		if file.path == "" || file.bytes != nil || file.digest() != spec.Files[name] {
+			t.Fatal("member not disk backed", name)
+		}
 	}
 	staged["Setup.exe"] = updateData{bytes: []byte("MZ setup")}
 	staged["PeDePeAdapter/openomsi.exe"] = updateData{bytes: []byte("MZ adapter")}
-	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err != nil { t.Fatal(err) }
-	if !existingCoopBundle(dir, spec) { t.Fatal("disk-backed runtime not installed") }
+	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !existingCoopBundle(dir, spec) {
+		t.Fatal("disk-backed runtime not installed")
+	}
 }
 func TestTamperedStagedCoopMemberIsNotInstalled(t *testing.T) {
 	data, spec := coopFixture(t)
@@ -399,13 +438,19 @@ func TestTamperedStagedCoopMemberIsNotInstalled(t *testing.T) {
 	bundledCoopDistribution = spec
 	t.Cleanup(func() { bundledCoopDistribution = old })
 	staged, err := stageCoopArchive(context.Background(), bytes.NewReader(data), spec, t.TempDir())
-	if err != nil { t.Fatal(err) }
-	name := bundledCoopFolder+"/programa/openomsi.exe"
-	if err := os.WriteFile(staged[name].path, []byte("MZ tampered"), 0600); err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := bundledCoopFolder + "/programa/openomsi.exe"
+	if err := os.WriteFile(staged[name].path, []byte("MZ tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	staged["Setup.exe"] = updateData{bytes: []byte("MZ setup")}
 	staged["PeDePeAdapter/openomsi.exe"] = updateData{bytes: []byte("MZ adapter")}
 	dir := t.TempDir()
-	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err == nil { t.Fatal("tampered staging accepted") }
+	if _, err := installStagedBridgeUpdate(dir, Config{}, staged, nil); err == nil {
+		t.Fatal("tampered staging accepted")
+	}
 	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
 		t.Fatal("tampered staged file reached install target", err)
 	}

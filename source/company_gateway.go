@@ -19,11 +19,11 @@ type companyGatewayBus struct {
 	bus   string
 }
 type companyGatewayPeer struct {
-	g        *companyGateway
-	key      string
-	upstream *net.UDPConn
-	remote   *net.UDPAddr
-	clientIP string
+	g         *companyGateway
+	key       string
+	upstream  *net.UDPConn
+	remote    *net.UDPAddr
+	clientIP  string
 	createdAt time.Time
 	// id and bus belong to g.mu; connection lifetime belongs to mu/closed.
 	id            uint32
@@ -71,8 +71,8 @@ type companyGateway struct {
 	limit                       int
 	adminPassword               string
 	fileStreams                 map[*companyGatewayWS]net.Conn
-	streamClients map[string]int
-	streamCount int
+	streamClients               map[string]int
+	streamCount                 int
 }
 
 func newCompanyGateway(ctx context.Context, cfg companyHostConfig, session CompanySession, fleet []string, catalog map[string]string, mask string) (*companyGateway, error) {
@@ -203,18 +203,27 @@ func (g *companyGateway) Close() {
 	})
 }
 
-const gatewayPendingPerIP = 12
+// A school, gaming venue or household may share a single public IP. Leave
+// room for a full native P18 lobby without changing the wire limit.
+const gatewayPendingPerIP = 64
+const gatewayStreamsPerIP = 128
 const gatewayPendingLifetime = 20 * time.Second
 
 // Cloudflared is a local reverse proxy. Only loopback transports may carry
 // its Cloudflare-provided client address. Direct requests cannot spoof it.
 func gatewayClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil { return "unknown" }
+	if err != nil {
+		return "unknown"
+	}
 	ip := net.ParseIP(host)
-	if ip == nil { return "unknown" }
+	if ip == nil {
+		return "unknown"
+	}
 	if ip.IsLoopback() {
-		if forwarded := net.ParseIP(r.Header.Get("CF-Connecting-IP")); forwarded != nil { return forwarded.String() }
+		if forwarded := net.ParseIP(r.Header.Get("CF-Connecting-IP")); forwarded != nil {
+			return forwarded.String()
+		}
 	}
 	return ip.String()
 }
@@ -222,8 +231,12 @@ func gatewayClientIP(r *http.Request) string {
 func (g *companyGateway) reserveStream(ip string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed || g.streamCount >= companyGatewayStreamSlots || g.streamClients[ip] >= 16 { return false }
-	if g.streamClients == nil { g.streamClients = make(map[string]int) }
+	if g.closed || g.streamCount >= companyGatewayStreamSlots || g.streamClients[ip] >= gatewayStreamsPerIP {
+		return false
+	}
+	if g.streamClients == nil {
+		g.streamClients = make(map[string]int)
+	}
 	g.streamClients[ip]++
 	g.streamCount++
 	return true
@@ -234,7 +247,9 @@ func (g *companyGateway) releaseStream(ip string) {
 	defer g.mu.Unlock()
 	g.streamClients[ip]--
 	g.streamCount--
-	if g.streamClients[ip] == 0 { delete(g.streamClients, ip) }
+	if g.streamClients[ip] == 0 {
+		delete(g.streamClients, ip)
+	}
 }
 
 func (g *companyGateway) newPeer(key string, remote *net.UDPAddr, source ...string) *companyGatewayPeer {
@@ -246,14 +261,24 @@ func (g *companyGateway) newPeer(key string, remote *net.UDPAddr, source ...stri
 	if p := g.peers[key]; p != nil {
 		return p
 	}
-	if len(g.peers) >= g.limit { return nil }
+	if len(g.peers) >= g.limit {
+		return nil
+	}
 	ip := "unknown"
-	if remote != nil { ip = remote.IP.String() } else if len(source) > 0 { ip = source[0] }
+	if remote != nil {
+		ip = remote.IP.String()
+	} else if len(source) > 0 {
+		ip = source[0]
+	}
 	pending := 0
 	for _, peer := range g.peers {
-		if peer.clientIP == ip && peer.id == 0 { pending++ }
+		if peer.clientIP == ip && peer.id == 0 {
+			pending++
+		}
 	}
-	if pending >= gatewayPendingPerIP { return nil }
+	if pending >= gatewayPendingPerIP {
+		return nil
+	}
 	for id, record := range g.buses {
 		if at := record.owner.closedAt.Load(); at != 0 && time.Since(time.Unix(0, at)) > 150*time.Second {
 			delete(g.buses, id)
@@ -340,7 +365,9 @@ func (p *companyGatewayPeer) sendClient(packet []byte) error {
 func (p *companyGatewayPeer) readNative() {
 	buf := make([]byte, companyGatewayPacketLimit+1)
 	for {
-		if p.expiredPending(time.Now()) { return }
+		if p.expiredPending(time.Now()) {
+			return
+		}
 		_ = p.upstream.SetReadDeadline(time.Now().Add(time.Second))
 		n, err := p.upstream.Read(buf)
 		if err != nil {

@@ -174,3 +174,22 @@ func TestP18StartupWithoutExecutingGame(t *testing.T) {
 		t.Fatal("changed bytes recognized at same path")
 	}
 }
+
+func TestP18CandidateLengthIsBoundedAndDoesNotTrustUserFiles(t *testing.T) {
+	original := p18CandidateSize
+	defer func() { p18CandidateSize = original }()
+	for _, invalid := range []string{"", "invalid", "-1", "0", "536870913"} {
+		p18CandidateSize = invalid
+		if p18CandidateLength(1) {
+			t.Fatal("accepted invalid candidate length", invalid)
+		}
+	}
+	p18CandidateSize = "5"
+	path := filepath.Join(t.TempDir(), "openomsi.exe")
+	if err := os.WriteFile(path, []byte("wrong"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !p18CandidateLength(5) || verifiedP18Executable(path) {
+		t.Fatal("file length alone must not establish native identity")
+	}
+}

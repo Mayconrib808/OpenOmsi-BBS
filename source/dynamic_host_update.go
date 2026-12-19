@@ -185,9 +185,13 @@ func activateStagedDynamicHost(dir string, payload map[string]updateData) error 
 			strings.HasPrefix(name, "app/server-dinamico-p16/") ||
 			strings.HasPrefix(name, "app/hosts-p16/") {
 			if !strings.HasSuffix(name, "/openomsi.exe") && !strings.HasSuffix(name, "/BBS-DYNAMIC-SERVER.json") &&
-				!strings.HasSuffix(name, "/HostAgent.exe") && !strings.HasSuffix(name, "/CompanyHost.exe") { continue }
+				!strings.HasSuffix(name, "/HostAgent.exe") && !strings.HasSuffix(name, "/CompanyHost.exe") {
+				continue
+			}
 			b, err := data.read(coopMaxMemberBytes)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			legacy[name] = b
 		}
 	}
