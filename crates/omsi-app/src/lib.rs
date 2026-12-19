@@ -564,7 +564,7 @@ pub(crate) fn prepare(mut args: Args, bare: bool) -> Result<Option<(Args, Option
 /// The game for `args`, ready for its window; None when there is no window to open (a
 /// picture or a model was written instead).
 #[rustfmt::skip]
-pub(crate) fn make_app(mut args: Args, server_cfg: Option<server::ServerCfg>) -> Result<Option<App>> {
+pub(crate) fn make_app(mut args: Args, mut server_cfg: Option<server::ServerCfg>) -> Result<Option<App>> {
     if let (Some(map), Some(to)) = (args.pack_map.clone(), args.pack_to.clone()) {
         omsi_lan::map_pack::run(&map, &to)?;
         return Ok(None);
@@ -658,8 +658,9 @@ pub(crate) fn make_app(mut args: Args, server_cfg: Option<server::ServerCfg>) ->
         lan::take_host_map(&mut c, l);
         args.take_lan_config(&c);
     }
-    if let (Some(cfg), Some(l)) = (server_cfg.as_ref(), lan.as_ref()) {
+    if let (Some(cfg), Some(l)) = (server_cfg.as_mut(), lan.as_ref()) {
         lan::open_public_gateway(l, server::info_of(cfg, &args.root), cfg.web_port, cfg.tunnel);
+        server::publish_managed_ports(cfg, l)?;
         server::announce_fleet(cfg, &args.root);
         lan::publish_vehicles(args.root.clone(), cfg.vehicles.clone());
         server::start_public_list(cfg);

@@ -224,6 +224,13 @@ pub(crate) fn park_buses(server: bool, args: &Args, world: &World) {
 /// host loop, see `offscreen::run_offscreen`).
 pub(crate) fn prepare(args: &mut Args, path: &Path) -> Result<ServerCfg> {
     let mut cfg = ServerCfg::load(path, crate::game_lists::TRAFFIC_MAX)?;
+    // The Bridge gateway keeps the advertised sockets. Its verified managed
+    // child chooses and owns the backend sockets itself; no probe-and-release
+    // window remains between choosing them and actually binding.
+    if managed_ports_file().is_some() {
+        cfg.port = 0;
+        cfg.web_port = 0;
+    }
     // (the map a start script picked, over server.cfg's)
     if let Some(m) = args.server_map.take().filter(|m| !m.trim().is_empty()) {
         cfg.map = m.trim().replace('\\', "/");
@@ -298,7 +305,7 @@ pub(crate) fn prepare(args: &mut Args, path: &Path) -> Result<ServerCfg> {
     }
     args.passengers = cfg.passengers;
     let _ = SERVER_PASSENGERS.set((cfg.passengers, cfg.passenger_density));
-    if cfg.public_address.is_empty() {
+    if cfg.public_address.is_empty() && managed_ports_file().is_none() {
         omsi_net::addrs::auto_direct(cfg.web_port);
     }
     let limits = cfg.ai_limits.settings_lines();
@@ -339,6 +346,49 @@ pub(crate) fn prepare(args: &mut Args, path: &Path) -> Result<ServerCfg> {
         cfg.max_players
     );
     Ok(cfg)
+}
+
+/// A per-launch path supplied only by the supervising Bridge. The record is
+/// written once the native UDP/TCP pair and the actual HTTP listener are owned.
+fn managed_ports_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("BBS_MANAGED_PORTS_FILE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+pub(crate) fn publish_managed_ports(cfg: &mut ServerCfg, session: &omsi_net::LanSession) -> Result<()> {
+    let Some(path) = managed_ports_file() else {
+        return Ok(());
+    };
+    use std::io::Write;
+    if !path.is_absolute() {
+        anyhow::bail!("managed server: port record must have an absolute path");
+    }
+    let udp = session
+        .local_addr()
+        .ok_or_else(|| anyhow::anyhow!("managed server: no UDP listener"))?
+        .port();
+    let web = omsi_lan::gateway::web_port()
+        .ok_or_else(|| anyhow::anyhow!("managed server: no HTTP listener"))?;
+    if udp == 0 || web == 0 || udp == web {
+        anyhow::bail!("managed server: invalid bound ports");
+    }
+    let temporary = path.with_extension("tmp");
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        writeln!(file, "{} {udp} {web}", std::process::id())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&temporary, &path)?;
+    cfg.port = udp;
+    cfg.web_port = web;
+    if cfg.public_address.is_empty() {
+        omsi_net::addrs::auto_direct(web);
+    }
+    Ok(())
 }
 
 /// A dedicated server's people: whether it has any (`passengers`) and its

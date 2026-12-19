@@ -71,7 +71,11 @@ pub fn start(args: &LanConfig, host: &dyn LanHost) -> Option<LanSession> {
     let session = match (&args.lan_host, &args.lan_join) {
         (Some(port), _) => {
             // 0 = the default port, or the next free one when another session runs here
-            let (p, try_next) = if *port == 0 {
+            let (p, try_next) = if *port == 0 && args.server
+                && std::env::var_os("BBS_MANAGED_PORTS_FILE").is_some()
+            {
+                (0, true)
+            } else if *port == 0 {
                 (omsi_net::DEFAULT_PORT, true)
             } else {
                 (*port, false)

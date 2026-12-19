@@ -28,6 +28,8 @@ jobs:
       - name: Run targeted simulation regression tests
         shell: pwsh
         run: |
+          cargo test --locked -p omsi-net --lib host_ports
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p omsi-sim --lib wheelchair
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p omsi-sim --lib reactions

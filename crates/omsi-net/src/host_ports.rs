@@ -103,6 +103,16 @@ fn probe_error(error: io::Error) -> io::Error {
 // TCP and UDP have separate exclusions. Repeated bind(0) can keep choosing
 // adjacent TCP ports inside one UDP exclusion, so spread retries across the
 // dynamic range instead of exhausting the retry budget in the same block.
+fn managed_candidate(offset: u16, seed: u16) -> u16 {
+    // The Windows dynamic TCP range can be entirely excluded from UDP.
+    // Spread the managed child's own retries across a lower range as well.
+    if offset == 0 {
+        0
+    } else {
+        30000 + ((u32::from(seed) + u32::from(offset) * 1327) % 12000) as u16
+    }
+}
+
 fn candidate(port: u16, offset: u16, seed: u16) -> Option<u16> {
     if port != 0 {
         return port.checked_add(offset);
@@ -124,10 +134,21 @@ impl LanSession {
         try_next: bool,
     ) -> std::io::Result<LanSession> {
         let mut last_err = None;
-        let tries = if try_next || port == 0 { PORT_RANGE } else { 1 };
+        let managed = port == 0 && std::env::var_os("BBS_MANAGED_PORTS_FILE").is_some();
+        let tries = if managed {
+            48
+        } else if try_next || port == 0 {
+            PORT_RANGE
+        } else {
+            1
+        };
         let seed = super::random_session_id() as u16;
         for offset in 0..tries {
-            let Some(candidate) = candidate(port, offset, seed) else {
+            let Some(candidate) = (if managed {
+                Some(managed_candidate(offset, seed))
+            } else {
+                candidate(port, offset, seed)
+            }) else {
                 break;
             };
             match bind(candidate) {
@@ -221,6 +242,17 @@ mod tests {
         }
         for kind in [io::ErrorKind::OutOfMemory, io::ErrorKind::Other] {
             assert_eq!(probe_error(io::Error::from(kind)).kind(), kind);
+        }
+    }
+
+    #[test]
+    fn managed_candidates_cover_the_alternate_windows_range() {
+        for seed in [0, 55230, u16::MAX] {
+            assert_eq!(managed_candidate(0, seed), 0);
+            let candidates: std::collections::BTreeSet<_> =
+                (1..48).map(|offset| managed_candidate(offset, seed)).collect();
+            assert_eq!(candidates.len(), 47);
+            assert!(candidates.iter().all(|&port| (30000..42000).contains(&port)));
         }
     }
 
