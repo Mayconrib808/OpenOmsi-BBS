@@ -1,0 +1,25 @@
+name: Check resumable package downloads
+on:
+  push:
+    branches: [publish/2.2.3.6]
+    paths: ['update-service/**', '.github/workflows/check-downloads-2236.yml']
+permissions:
+  contents: read
+jobs:
+  ranges:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: update-service
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test update-service/worker*.test.mjs
+      - name: Check actual Workers asset responses on loopback
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund wrangler@4.177.0
+          export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
+          python update-service/test_ranges.py

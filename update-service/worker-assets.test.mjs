@@ -17,3 +17,30 @@ test('no arbitrary files or publishing endpoint is exposed',async()=>{
  for(const [path,method,status] of [['/private-key.json','GET',404],['/stable.json?token=x','GET',404],[`/packages/${hash}.bin?token=x`,'GET',404],['/packages/invalid.bin','GET',404],['/stable.json','PUT',405]]) { assert.equal((await worker.fetch(new Request(`https://updates.example${path}`,{method}),env)).status,status); }
  assert.equal(reads,0);
 });
+
+test('resume immutable packages when the backing store ignores Range',async()=>{
+ for(const ext of ['bin','exe']) for(const offset of [0,2,3,5,7,8]) {
+  const req=new Request('https://updates.example/packages/'+hash+'.'+ext,{headers:{Range:'bytes='+offset+'-'}});
+  const stream=new ReadableStream({start(controller){
+   for(const chunk of ['ab','cde','fg']) controller.enqueue(new TextEncoder().encode(chunk));
+   controller.close();
+  }});
+  const result=await worker.fetch(req,{ASSETS:{fetch:async()=>new Response(stream,{headers:{'content-length':'7'}})}});
+  if(offset>=7) {
+   assert.equal(result.status,416);
+   assert.equal(result.headers.get('content-range'),'bytes */7');
+   continue;
+  }
+  assert.equal(result.status,206);
+  assert.equal(result.headers.get('content-range'),'bytes '+offset+'-6/7');
+  assert.equal(result.headers.get('content-length'),String(7-offset));
+  assert.equal(await result.text(),'abcdefg'.slice(offset));
+ }
+});
+test('preserve partial responses from the asset store without slicing twice',async()=>{
+ const request=new Request('https://updates.example/packages/'+hash+'.bin',{headers:{Range:'bytes=3-'}});
+ const result=await worker.fetch(request,{ASSETS:{fetch:async()=>new Response('defg',{status:206,headers:{'content-length':4,'content-range':'bytes 3-6/7'}})}});
+ assert.equal(result.status,206);
+ assert.equal(result.headers.get('content-range'),'bytes 3-6/7');
+ assert.equal(await result.text(),'defg');
+});

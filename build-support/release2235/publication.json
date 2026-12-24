@@ -1,0 +1,20 @@
+{
+  "version": "2.2.3.5",
+  "sequence": 2026121901,
+  "previous_version": "2.2.3.4-hotfix.2",
+  "previous_sequence": 2026121402,
+  "candidate_run_id": 50515050509,
+  "candidate_commit": "93d0cdb2c776d95ca10daa7d9fcc0eb15ed997a6",
+  "candidate_artifact_id": 17320358867,
+  "candidate_artifact_sha256": "04abff1627c470356c9534ba63ce3ddfaca4ea861d06c80bfff19d815abfb13f",
+  "evidence_artifact_id": 17321161581,
+  "evidence_artifact_sha256": "73029ee0c6ae8c7522d5038f192eae03e1016bbb5762c6b5f53aae138ec005da",
+  "source_checks_run_id": 50515050498,
+  "native_run_id": 50512961577,
+  "native_source_commit": "4a687f2ae411f14e3efbfb3f5b289ea29df1cb3b",
+  "native_game_sha256": "17f6402a745099393a870f7dc8fb401820b3f352dd1c3f8e5f6d16b27138d138",
+  "installer_sha256": "da23d230642350148d845b89246352ce31d90b95d1df19d4780002dcae4910f3",
+  "installer_size": 25260544,
+  "setup_sha256": "6d59436356d05594d0b80cacd58681a58beac775d670ad8dd8f989a9ed341100",
+  "coop_archive_sha256": "baa35f7ad5b1ba16a55f4ba9fa695cb6bfad91c7ffc035ccb54cd6609ff5aa3b"
+}

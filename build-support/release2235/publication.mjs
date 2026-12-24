@@ -1,0 +1,182 @@
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, existsSync } from 'node:fs';
+import { createHash, createPublicKey, verify } from 'node:crypto';
+
+const origin = 'https://openomsi-bbs-updates.maycongamesmaximo.workers.dev';
+const root = 'build-support/release2235';
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const hashPattern = /^[a-f0-9]{64}$/;
+const signed = readFileSync(root + '/stable.json');
+const oldSigned = readFileSync('build-support/release2234-hotfix2/stable.json');
+const info = json(root + '/publication.json');
+const oldInfo = json('build-support/release2234-hotfix2/publication.json');
+const key = createPublicKey({
+  key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from('5xKCV4uIoc9e0/sGeF9s9+cd5m5rwPOdyqslWqxPRrs=', 'base64')]),
+  format: 'der', type: 'spki',
+});
+function decode(raw) {
+  const envelope = JSON.parse(raw), payload = Buffer.from(envelope.payload, 'base64');
+  check(verify(null, payload, key, Buffer.from(envelope.signature, 'base64')), 'Invalid official publisher signature');
+  return JSON.parse(payload);
+}
+const before = decode(oldSigned), release = decode(signed);
+const rollback = decode(readFileSync('build-support/release2221-hotfix2/stable.json'));
+const installer = release.installer;
+check(sha(readFileSync('build-support/release2234/history.json')) === '6def84b0014ea0c86a694293be45792df69abfbc40132a082700d69ff39d28dc', 'Historical index changed');
+check(before.schema === 1 && before.version === '2.2.3.4-hotfix.2' && before.sequence === 2026121402 &&
+  before.installer.sha256 === '7bbb75f5cbda36fb43fd21f6a98478dc7ab3e3d0c87d01cbbad1cef14e3f6bec', 'Signed predecessor changed');
+check(release.schema === 1 && release.version === '2.2.3.5' && release.sequence === 2026121901 &&
+  release.sequence > before.sequence && info.version === release.version && info.sequence === release.sequence &&
+  info.previous_version === before.version && info.previous_sequence === before.sequence, 'Version or sequence mismatch');
+check(Object.keys(release.notes || {}).sort().join(',') === 'de,en,pt', 'Older Setup requires the three supported feed locales');
+for (const lang of ['pt', 'en', 'de'])
+  check(typeof release.notes[lang] === 'string' && release.notes[lang].length >= 70 && release.notes[lang].includes('0.3.60.1'), 'Missing release notes: ' + lang);
+check(hashPattern.test(installer.sha256) && installer.sha256 === info.installer_sha256 &&
+  installer.url === origin + '/packages/' + installer.sha256 + '.exe' &&
+  installer.size === info.installer_size && installer.size >= 1000000 && installer.size <= 25 * 1024 ** 2,
+  'Invalid signed installer');
+
+function verifiedParts(dir, spec, binary) {
+  check(Array.isArray(spec.parts) && spec.parts.length > 0 && Object.keys(spec.files).length > 0, 'Empty Coop archive');
+  const complete = createHash('sha256');
+  let size = 0;
+  for (const part of spec.parts) {
+    check(hashPattern.test(part.sha256) && Number.isSafeInteger(part.size) && part.size >= 1 && part.size <= 20 * 1024 ** 2, 'Invalid Coop part');
+    const bytes = readFileSync(dir + '/coop-assets/' + part.sha256 + '.bin');
+    check(bytes.length === part.size && sha(bytes) === part.sha256 && binary.includes(Buffer.from(part.sha256)), 'Coop part differs from installer pin: ' + part.sha256);
+    complete.update(bytes);
+    size += bytes.length;
+  }
+  check(hashPattern.test(spec.sha256) && complete.digest('hex') === spec.sha256 && size === spec.size && binary.includes(Buffer.from(spec.sha256)), 'Complete ZIP differs from installer pin');
+  for (const digest of Object.values(spec.files)) check(hashPattern.test(digest) && binary.includes(Buffer.from(digest)), 'Unpinned Coop file');
+}
+
+function inspectCandidate() {
+  const dir = 'approved-2235', previousDir = 'approved-2234-hotfix2';
+  const report = json(dir + '/build-report.json'), spec = json(dir + '/coop-spec.json');
+  const old = json(previousDir + '/build-report.json'), prior = json(previousDir + '/coop-spec.json');
+  const bin = readFileSync(dir + '/Atualizar-Bridge.exe');
+  const oldBin = readFileSync(previousDir + '/Atualizar-Bridge.exe');
+  check(sha(oldBin) === before.installer.sha256 && prior.sha256 === oldInfo.coop_archive_sha256 &&
+    old.updater_sha256 === before.installer.sha256, 'Wrong Hotfix 2 baseline');
+  verifiedParts(previousDir, prior, oldBin);
+  check(report.version === release.version && report.sequence === release.sequence &&
+    report.updater_sha256 === installer.sha256 && report.installer_size === installer.size &&
+    sha(bin) === installer.sha256 && bin.length === installer.size &&
+    bin.subarray(0, 2).toString() === 'MZ', 'Installer/report mismatch');
+  check(report.previous_installer_sha256 === before.installer.sha256 && report.previous_coop_sha256 === prior.sha256 &&
+    report.native_candidate_run === info.native_run_id &&
+    report.native_candidate_commit === info.native_source_commit && report.native_build_commit === info.native_source_commit &&
+    report.native_version === '0.3.60.1-coop.18-candidate' && report.protocol === 18 &&
+    report.upstream_commit === '426053f53d7eee6cd670a175e8507aa4b2b0b5a4' &&
+    report.dynamic_p18_sha256 === info.native_game_sha256 &&
+    report.native_client_sha256['openomsi.exe'] === info.native_game_sha256, 'Incorrect native provenance');
+  for (const flag of ['complete_hosts_unchanged','p14_server_unchanged','p15_server_unchanged','p16_hosts_unchanged',
+    'p16_server_unchanged','p17_hosts_unchanged','p17_server_unchanged','p18_host_ui_tested',
+    'windows_setup_activation_tested','stale_legacy_sha256_activation_tested','actual_updater_first_attempt_windows_tested',
+    'controls_profile_adapters_rebuilt','p18_hosts_rebuilt_from_source','p18_runtime_verified','p18_digest_verified',
+    'p18_bus_transfers_tested','p18_managed_ports_tested','desktop_launcher_unchanged','setup_redesigned',
+    'previous_runtime_migration_tested','existing_p18_preferences_tested','standalone_company_profile_tested',
+    'setup_hotfix_cumulative_changelog_tested']) check(report[flag] === true, 'Missing candidate technical gate: ' + flag);
+  // Actual game sessions are the owner's follow-up, not fabricated CI results.
+  check(report.signed === false && report.paired_gameplay_tested === false && report.windows_gameplay_tested === false,
+    'Candidate report must state the actual test/signing scope');
+  const host = json(dir + '/native-p18-controls.json');
+  check(host.status === 'passed' && host.large_inventory_tested === true && host.save_reopen === true && host.map_switch === true, 'Actual host regression missing');
+  const migrated = json(dir + '/one-click-install-test.json'), preserved = json(dir + '/one-click-install-p18-test.json');
+  for (const result of [migrated, preserved])
+    check(result.status === 'passed' && result.invocations === 1 && result.setup_reopened === true &&
+      result.real_previous_release_fixture === true && result.standalone_company_profile_tested === true &&
+      result.unmanaged_preferences_preserved === true && result.managed_files_verified === Object.keys(spec.files).length &&
+      result.full_previous_runtime_replaced_bytes > 0 && result.updater_peak_working_set_bytes > 0, 'Actual updater regression missing');
+  check(migrated.p18_actual_updater_migration_tested === true && preserved.existing_p18_preferences_preserved === true, 'Missing P18 migration or preservation test');
+  check(spec.sha256 === info.coop_archive_sha256 && spec.sha256 === report.coop_archive_sha256 &&
+    spec.prefix === 'Bridge-2.2.3.5/', 'Coop manifest mismatch');
+  verifiedParts(dir, spec, bin);
+  const game = 'OpenOmsi Coop 0.3.41/programa/', files = spec.files, previous = prior.files;
+  check(files[game + 'openomsi.exe'] === info.native_game_sha256 &&
+    files['app/server-dinamico-p18/openomsi.exe'] === info.native_game_sha256 &&
+    files[game + 'openomsi-launcher-app.exe'] === previous[game + 'openomsi-launcher-app.exe'] &&
+    files[game + 'openomsi-launcher.exe'] === previous[game + 'openomsi-launcher.exe'], 'Game/launcher mismatch');
+  for (const name of ['HostAgent.exe', 'CompanyHost.exe'])
+    check(files['app/hosts-p18/' + name] === report.p18_host_hashes[name], 'P18 host hash mismatch');
+  check(report.setup_sha256 === info.setup_sha256 && report.components_sha256['Setup.exe'] === info.setup_sha256, 'Setup hash mismatch');
+  for (const [name, hash] of Object.entries(old.components_sha256))
+    if (!['Setup.exe', 'PeDePeAdapter/openomsi.exe', 'app/OpenOMSI_BCS_Bridge.exe'].includes(name))
+      check(report.components_sha256[name] === hash, 'Retained legacy component changed: ' + name);
+  const allowed = new Set([
+    game + 'openomsi.exe', 'app/server-dinamico-p18/openomsi.exe', 'app/server-dinamico-p18/BBS-DYNAMIC-SERVER.json',
+    'app/hosts-p18/HostAgent.exe', 'app/hosts-p18/CompanyHost.exe', 'docs/HOST-PESSOAL-2.2.0.3.json',
+    'OpenOmsi Coop 0.3.41/CHANGELOG-2.2.3.4.md', 'OpenOmsi Coop 0.3.41/SHA256.json',
+    'OpenOmsi Coop 0.3.41/source/BUILD-INFO.json', 'OpenOmsi Coop 0.3.41/source/SOURCE-2.2.3.4.json',
+    'OpenOmsi Coop 0.3.41/source/openomsi-2.2.3.4-source.tar.gz',
+    game + 'bcs-assets/PassengerVoices/pt-BR/manifest.json', game + 'bcs-assets/PassengerVoices/pt-BR/README.md',
+    'app/server-dinamico-p18/bcs-assets/PassengerVoices/pt-BR/manifest.json',
+    'app/server-dinamico-p18/bcs-assets/PassengerVoices/pt-BR/README.md',
+  ]);
+  check(Object.keys(files).length === Object.keys(previous).length && report.removed_voice_files.length === 0,
+    'Unexpected runtime inventory removal/addition');
+  const changed = Object.keys(previous).filter(n => files[n] !== previous[n]).sort();
+  check(JSON.stringify(changed) === JSON.stringify([...report.updated_files].sort()) &&
+    changed.every(n => allowed.has(n) && hashPattern.test(files[n])), 'Unexpected component changes');
+  return { report, spec, prior };
+}
+
+function collect(dir) {
+  const report = json(dir + '/build-report.json'), spec = json(dir + '/coop-spec.json');
+  const binary = readFileSync(dir + '/Atualizar-Bridge.exe'), digest = sha(binary);
+  check(report.updater_sha256 === digest && report.installer_size === binary.length && binary.length <= 25 * 1024 ** 2, 'Corrupt retained installer');
+  verifiedParts(dir, spec, binary);
+  writeFileSync('distribution/assets/packages/' + digest + '.exe', binary);
+  for (const part of spec.parts)
+    copyFileSync(dir + '/coop-assets/' + part.sha256 + '.bin', 'distribution/assets/packages/' + part.sha256 + '.bin');
+}
+async function getLive() {
+  const response = await fetch(origin + '/stable.json', { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(30000) });
+  check(response.ok && response.headers.get('cache-control') === 'no-store', 'Cannot retrieve current signed feed');
+  return Buffer.from(await response.arrayBuffer());
+}
+async function predeploy() {
+  check((await getLive()).equals(oldSigned), 'Live predecessor changed: refusing to overwrite');
+  const url = 'https://openomsi-bbs-directory.maycongamesmaximo.workers.dev/rooms/' + '0'.repeat(32) + '/capabilities';
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  check(response.ok && (await response.json()).supported_protocols.join() === '6,7,14,15,16,17,18', 'Directory protocol compatibility changed');
+}
+const command = process.argv[2];
+if (command === 'validate-signatures') {
+  console.log('Official Ed25519 signature and predecessor verified for 2.2.3.5');
+} else if (command === 'inspect-candidate') {
+  inspectCandidate();
+  console.log('Exact technical Windows candidate verified; owner gameplay remains manual');
+} else if (command === 'prepare') {
+  await predeploy();
+  const { spec } = inspectCandidate();
+  mkdirSync('distribution/assets/packages', { recursive: true });
+  for (const record of json('build-support/release2234/history.json')) {
+    check(existsSync('distribution/assets/packages/' + record.installer + '.exe'), 'Missing historical installer');
+    for (const [hash] of record.parts) check(existsSync('distribution/assets/packages/' + hash + '.bin'), 'Missing historical part');
+  }
+  for (const dir of ['approved-2234', 'approved-2234-hotfix1', 'approved-2234-hotfix2', 'approved-2235']) collect(dir);
+  writeFileSync('distribution/assets/stable.json', signed);
+  for (const name of ['worker-assets.mjs', 'wrangler.jsonc']) copyFileSync('update-service/' + name, 'distribution/' + name);
+  for (const name of readdirSync('distribution/assets/packages'))
+    check(/^([a-f0-9]{64})\.(exe|bin)$/.test(name) && sha(readFileSync('distribution/assets/packages/' + name)) === name.slice(0,64), 'Immutable asset corruption: ' + name);
+  for (const hash of [installer.sha256, before.installer.sha256, rollback.installer.sha256])
+    check(existsSync('distribution/assets/packages/' + hash + '.exe'), 'New or rollback installer missing');
+  console.log('PUBLICATION READY', release.version, release.sequence, spec.parts.length, 'parts; previous and historical immutable assets retained');
+} else if (command === 'predeploy') {
+  await predeploy();
+} else if (command === 'verify-live') {
+  check((await getLive()).equals(signed), 'Live signed 2.2.3.5 feed differs from approved manifest');
+  const { spec, prior } = inspectCandidate();
+  const names = [...new Set([installer.sha256 + '.exe', before.installer.sha256 + '.exe', rollback.installer.sha256 + '.exe',
+    ...spec.parts.map(p => p.sha256 + '.bin'), ...prior.parts.map(p => p.sha256 + '.bin')])];
+  for (let i = 0; i < names.length; i += 4)
+    await Promise.all(names.slice(i, i + 4).map(async name => {
+      const response = await fetch(origin + '/packages/' + name, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(120000) });
+      check(response.ok && response.headers.get('cache-control')?.includes('immutable') &&
+        sha(Buffer.from(await response.arrayBuffer())) === name.slice(0, 64), 'Missing/corrupt live immutable asset: ' + name);
+    }));
+  console.log('LIVE VERIFIED: signed 2.2.3.5, complete new archive, Hotfix 2 and rollback retained');
+} else throw Error('Usage: validate-signatures | inspect-candidate | prepare | predeploy | verify-live');

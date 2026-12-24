@@ -1,0 +1,30 @@
+{
+  "version": "2.2.3.5.1",
+  "sequence": 2026121902,
+  "previous_version": "2.2.3.5",
+  "previous_sequence": 2026121901,
+  "candidate_run_id": 50553850040,
+  "candidate_commit": "35ce462cdce2555590ceca1a54636a7ef36ef84d",
+  "candidate_artifact_id": 17335899538,
+  "candidate_artifact_sha256": "ef625ae097c355381aadd3b35a9d3001a00b1c7985021eff5b780008280d3600",
+  "evidence_artifact_id": 17336358559,
+  "evidence_artifact_sha256": "de891cd2887443c668f1ca411896f1f7f0b21a988edf0a454ae2b4eaeccc6de4",
+  "source_checks_run_id": 50553850041,
+  "native_run_id": 50550046690,
+  "native_source_commit": "d20a0284fb30d2abfd4af17bfb587d0dc5cd8841",
+  "native_game_sha256": "3a2e50f522e747925bc81332415f36f4d439bf867df0a6344ecb3a9589728af8",
+  "launcher_run_id": 50550052576,
+  "launcher_source_commit": "d20a0284fb30d2abfd4af17bfb587d0dc5cd8841",
+  "launcher_sha256": "abd7ca1953eb5e4a3d8cd53cb0914852283fd5ca19363e35f14fa593741459de",
+  "installer_sha256": "8150481c2bf83268892c840d61cd4522fc9b4a127d32f3d806847820c2739b3a",
+  "installer_size": 25261568,
+  "setup_sha256": "0be6e36b203d7f0f44a9334758ee16bc1ace15bedfddcf146b767b27844576ae",
+  "coop_archive_sha256": "f8f4e285085265a5e973403e1431a17a446170ad5690c31f11a28cf54f2b028d",
+  "evidence_files_sha256": {
+    "build-report.json": "d7c2c833d747c9e837b2850c60e2d2f338228950fdb5207c0bf25c16a00e7783",
+    "coop-spec.json": "e1a24486a7cf31ed47d4319c51fc8943e51626d126e5dc13ed27eecb81112dcb",
+    "native-p18-controls.json": "977bd5eb6952e7048af21e392820ff00a910f75a06396a03ab66f32b12f7f0d7",
+    "one-click-install-test.json": "4e608e3f40506840bb94dd63d74314276327693cbf056d2891a4b92eaee6679c",
+    "one-click-install-p18-test.json": "d4f82066a3e09aaf721a6d048bdef45976cb335736a65535c9b3c161324422e3"
+  }
+}
