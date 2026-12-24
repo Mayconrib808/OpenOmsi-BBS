@@ -1,4 +1,4 @@
-// Static-assets distribution: uses existing Workers token permissions.
+import sizes from './package-sizes.mjs';
 // The Setup resumes immutable downloads with Range: bytes=<offset>-.
 // If the backing store returns a whole asset, skip the prefix while streaming.
 function suffix(body,offset) {
@@ -26,7 +26,9 @@ export default {
   if(url.search || (!stable && !/^\/packages\/[a-f0-9]{64}\.(exe|bin)$/.test(url.pathname))) return new Response('Not found',{status:404});
   const range=!stable && request.method==='GET' && !request.headers.has('If-Range') &&
    /^bytes=(\d{1,15})-$/.exec(request.headers.get('Range')||'');
-  const response=await env.ASSETS.fetch(request);
+  const asset=range ? new Request(request) : request;
+  if(range) asset.headers.set('Accept-Encoding','identity');
+  const response=await env.ASSETS.fetch(asset);
   const partial=!stable && request.headers.has('Range');
   if(partial && response.status===416) {
    const headers=new Headers({'Cache-Control':'no-store'});
@@ -41,8 +43,9 @@ export default {
   headers.set('X-Content-Type-Options','nosniff');
   if(!stable) headers.set('Content-Disposition',url.pathname.endsWith('.exe')?'attachment; filename="Atualizar-Bridge.exe"':'attachment; filename="Coop-parte.bin"');
   if(!stable) headers.set('Accept-Ranges','bytes');
-  const size=Number(headers.get('Content-Length'));
-  if(range && response.status===200 && Number.isSafeInteger(size) && size>0 && !headers.has('Content-Encoding')) {
+  // The ASSETS binding can omit Content-Length even with identity encoding.
+  const size=sizes[url.pathname.slice('/packages/'.length)] ?? Number(headers.get('Content-Length'));
+  if(range && response.status===200 && Number.isSafeInteger(size) && size>0 && (!headers.has('Content-Encoding') || headers.get('Content-Encoding')==='identity')) {
    const offset=Number(range[1]);
    if(offset>=size) {
     await response.body.cancel();

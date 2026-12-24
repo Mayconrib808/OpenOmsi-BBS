@@ -1,5 +1,6 @@
 """Serve synthetic packages locally, without using an account or touching the live release."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,8 @@ with tempfile.TemporaryDirectory() as folder:
     key = hashlib.sha256(data).hexdigest()
     for ext in ['bin', 'exe']:
         (assets / (key + '.' + ext)).write_bytes(data)
+    sizes = {p.name: p.stat().st_size for p in assets.iterdir()}
+    (root / 'package-sizes.mjs').write_text('export default ' + json.dumps(sizes) + ';')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -45,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
             for offset in [1, 65535, len(data) - 8192, len(data) - 1]:
                 req = Request(target, headers={'Range': f'bytes={offset}-', 'Accept-Encoding': 'identity'})
                 with cli.open(req, timeout=8) as r:
-                    assert r.status == 206, (r.status, r.headers)
+                    assert r.status == 206, (r.status, dict(r.headers))
                     assert r.headers['Content-Range'] == f'bytes {offset}-{len(data)-1}/{len(data)}'
                     assert 'immutable' in r.headers['Cache-Control']
                     assert r.read() == data[offset:]
