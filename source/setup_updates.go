@@ -91,7 +91,7 @@ func decodeBridgeRelease(raw []byte, key ed25519.PublicKey, origin string) (brid
 		return bridgeRelease{}, fmt.Errorf("invalid update package or address")
 	}
 	for lang, notes := range release.Notes {
-		if (lang != "pt" && lang != "en" && lang != "de") || len(notes) > 12000 || strings.ContainsRune(notes, 0) {
+		if lang != normalizeLanguage(lang) || len(notes) > 12000 || strings.ContainsRune(notes, 0) {
 			return bridgeRelease{}, fmt.Errorf("invalid release notes")
 		}
 	}
@@ -224,6 +224,7 @@ func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridg
 	if err = f.Close(); err != nil {
 		return "", err
 	}
+	if err = ctx.Err(); err != nil { return "", err }
 	if err = os.Rename(tmp, path); err != nil {
 		return "", err
 	}

@@ -3,8 +3,8 @@
 package main
 
 import (
+	"context"
 	"os/exec"
-	"os"
 	"time"
 	"syscall"
 )
@@ -24,22 +24,32 @@ func bridgeUpdateCommand(path, directory string, args ...string) *exec.Cmd {
 // A Start() success only means Windows created a child process. It does NOT
 // mean the updater parsed the arguments, passed preflight or will install.
 // Keep the old Setup visible until the new updater explicitly acknowledges.
-func startBridgeUpdateWithAcknowledgment(path,directory string,args ...string) error {
-    ready,err:=newBridgeUpdateHandoffPath()
-    if err!=nil{return err}
-    accepted:=false
-    defer func(){
-        os.Remove(ready)
-        if !accepted{_ = os.WriteFile(ready+".canceled",[]byte("CANCELED\n"),0600)}
-    }()
-    args=append(args,"--handoff-ready",ready)
-    cmd:=bridgeUpdateCommand(path,directory,args...)
-    if err:=cmd.Start();err!=nil{return err}
-    defer cmd.Process.Release()
-    if err:=awaitBridgeUpdateHandoff(ready,30*time.Second);err!=nil{return err}
-    if err:=acceptBridgeUpdateHandoff(ready);err!=nil{return err}
-    accepted=true
-    return nil
+func startBridgeUpdateWithAcknowledgment(ctx context.Context, path, directory string, args ...string) error {
+	if err := ctx.Err(); err != nil { return err }
+	ready, err := newBridgeUpdateHandoffPath()
+	if err != nil { return err }
+	args = append(args, "--handoff-ready", ready)
+	cmd := bridgeUpdateCommand(path, directory, args...)
+	if err := cmd.Start(); err != nil { return err }
+	accepted := false
+	defer func() {
+		if !accepted {
+			// A delayed child must see cancellation even if its preflight
+			// has not yet started. Only remove the marker after child exit.
+			_ = writeBridgeUpdateSignal(ready+".canceled", "CANCELED\n")
+			go func() {
+				_ = cmd.Wait()
+				cleanBridgeUpdateHandoff(ready)
+			}()
+		} else {
+			_ = cmd.Process.Release()
+		}
+	}()
+	if err := awaitBridgeUpdateHandoffContext(ctx, ready, 30*time.Second); err != nil { return err }
+	if err := ctx.Err(); err != nil { return err }
+	if err := acceptBridgeUpdateHandoff(ready); err != nil { return err }
+	accepted = true
+	return nil
 }
 
 func startBridgeUpdateProcess(path, directory string, args ...string) error {

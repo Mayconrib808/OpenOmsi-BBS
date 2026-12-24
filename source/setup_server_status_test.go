@@ -214,3 +214,14 @@ func TestSetupMixedMapStatesDoNotHideAnOnlineSession(t *testing.T) {
 	}
 }
 
+func TestSetupPartialStatusKeepsWorkingMaps(t *testing.T) {
+	client := &http.Client{Transport: setupStatusTransport(func(r *http.Request) (*http.Response, error) {
+		if filepath.Base(r.URL.Path) == "map-slow" { return nil, context.DeadlineExceeded }
+		const response = `{"host_online":true,"session":{"session_id":"map-ok","state":"online","address":"https://map-ok.trycloudflare.com"}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response)), Header: make(http.Header)}, nil
+	})}
+	status := checkSetupDirectoryStatus(context.Background(), client, "https://directory.workers.dev/rooms/0123456789abcdef0123456789abcdef", []string{"map-slow", "map-ok"})
+	if !status.Ready || !status.Partial || len(status.Maps) != 1 || status.Maps[0].ID != "map-ok" {
+		t.Fatal("lost a good reply or concealed a timeout", status)
+	}
+}

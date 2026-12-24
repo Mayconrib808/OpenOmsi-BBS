@@ -182,6 +182,21 @@ func memoryUpdatePayload(payload map[string][]byte) map[string]updateData {
 	}
 	return out
 }
+func nextTripUpdateWarning(lang string) string {
+	switch normalizeLanguage(lang) {
+	case "es":
+		return "Puente actualizado. No se pudo preparar el próximo viaje en BCS. Abre el instalador y pulsa Guardar y activar."
+	case "fr":
+		return "Pont mis à jour. Impossible de préparer le prochain trajet dans BCS. Ouvrez le programme et cliquez sur Enregistrer et activer."
+	case "ru":
+		return "Мост обновлён. Не удалось подготовить следующую поездку в BCS. Откройте Setup и нажмите «Сохранить и активировать»."
+	}
+	return localText(lang,
+		"Bridge atualizada. Falha ao preparar a próxima viagem no BCS. Abra o Setup e use Salvar e ativar.",
+		"Bridge updated. BCS trip preparation failed. Open Setup and use Save and activate.",
+		"Bridge aktualisiert. Die nächste Fahrt konnte nicht vorbereitet werden. Im Setup Speichern und aktivieren wählen.")
+}
+
 func installAutomaticBridgeUpdate(dir string, c Config, payload map[string][]byte, checkClosed func(string) error) (bcsNextTripPreparation, error) {
 	return installStagedBridgeUpdate(dir, c, memoryUpdatePayload(payload), checkClosed)
 }
@@ -316,7 +331,12 @@ func installStagedBridgeUpdate(dir string, c Config, payload map[string]updateDa
 		}
 	}
 	if fileExists(configPath(dir)) {
-		c = readConfig(configPath(dir))
+		actual, readErr := readConfigChecked(configPath(dir))
+		if readErr != nil {
+			state.Warning = nextTripUpdateWarning(c.Language) + "\r\n" + readErr.Error()
+			return state, nil
+		}
+		c = actual
 	}
 
 	// BCS next-trip preparation is best-effort. A missing/moved/new BCS must not
@@ -326,10 +346,7 @@ func installStagedBridgeUpdate(dir string, c Config, payload map[string]updateDa
 		if prepared, prepErr := prepareBCSNextTrip(c, checkClosed); prepErr == nil {
 			state = prepared
 		} else {
-			state.Warning = localText(c.Language,
-				"Bridge atualizada. Falha ao preparar a próxima viagem no BCS. Abra o Setup e use Salvar e ativar.",
-				"Bridge updated. BCS trip preparation failed. Open Setup and use Save and activate.",
-				"Bridge aktualisiert. Die nächste Fahrt konnte nicht vorbereitet werden. Im Setup Speichern und aktivieren wählen.") + "\r\n" + prepErr.Error()
+			state.Warning = nextTripUpdateWarning(c.Language) + "\r\n" + prepErr.Error()
 			_ = os.MkdirAll(appDir(dir), 0755)
 			if f, e := os.OpenFile(filepath.Join(appDir(dir), "setup-v1.1.3.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); e == nil {
 				fmt.Fprintf(f, "automatic-next-trip-warning result=%v\r\n", prepErr)

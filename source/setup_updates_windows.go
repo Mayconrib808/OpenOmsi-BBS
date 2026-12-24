@@ -89,9 +89,10 @@ func notesSinceInstalledSequence(lang string, installed uint64, target bridgeRel
 
 func localReleaseNotes(lang string, release bridgeRelease) string {
 	s := release.Notes[normalizeLanguage(lang)]
-	if s == "" {
-		s = release.Notes["pt"]
+	if s == "" && normalizeLanguage(lang) != "pt" {
+		s = release.Notes["en"]
 	}
+	if s == "" { s = release.Notes["pt"] }
 	return s
 }
 
@@ -176,12 +177,13 @@ func (g *setupGUI) updateCommand() {
 			return guiResult{err: err}
 		}
 		if running {
-			return guiResult{err: fmt.Errorf("feche BCS, OMSI e openOMSI antes de atualizar")}
+			return guiResult{err: fmt.Errorf("%s", g.text("close_games"))}
 		}
 		// Integrity drift in the old installation is a reason to repair it, not
 		// a reason to deny the signed updater. Keep it in the log for diagnosis
 		// but let the SHA-256/signature-verified update continue.
-		if _, integrityErr := verifyPackage(g.dir); integrityErr != nil {
+		if _, integrityErr := verifyPackageWithPolicyContext(ctx, g.dir, nil, false); integrityErr != nil {
+			if ctx.Err() != nil { return guiResult{err: ctx.Err()} }
 			logSetup(g.dir, "update-integrity-warning", integrityErr)
 		}
 		cache, err := os.UserCacheDir()
@@ -191,18 +193,18 @@ func (g *setupGUI) updateCommand() {
 		path, err := downloadBridgeRelease(ctx, bridgeUpdateClient(), r.Installer, filepath.Join(cache, "OpenOmsi-BBS", "Updates"))
 		if err == nil {
 			if err = ctx.Err(); err == nil {
-				err = launchSetupUpdate(g.dir, path, r.Installer.SHA256)
+				err = launchSetupUpdate(ctx, g.dir, path, r.Installer.SHA256)
 			}
 		}
 		return guiResult{err: err, updateInstaller: path, updateHash: r.Installer.SHA256}
 	})
 }
 
-func launchSetupUpdate(dir, path, hash string) error {
+func launchSetupUpdate(ctx context.Context, dir, path, hash string) error {
 	if err := verifyDownloadedBridgeRelease(path, hash); err != nil {
 		return err
 	}
-	return startBridgeUpdateWithAcknowledgment(path, filepath.Dir(path), "--target-dir", dir, "--wait-setup", strconv.Itoa(os.Getpid()), "--reopen")
+	return startBridgeUpdateWithAcknowledgment(ctx, path, filepath.Dir(path), "--target-dir", dir, "--wait-setup", strconv.Itoa(os.Getpid()), "--reopen")
 }
 
 func (g *setupGUI) renderUpdateState() {
@@ -237,9 +239,11 @@ func (g *setupGUI) coopBackupCommand(restore bool) {
 		if err := checkUpdateHostClosed(g.dir); err != nil {
 			return guiResult{err: err}
 		}
-		jar, err := installedBCSJar(g.config.Root)
-		if err != nil {
-			return guiResult{err: err}
+		var jar string
+		var err error
+		if filepath.IsAbs(g.config.Root) {
+			jar, err = installedBCSJar(g.config.Root)
+			if err != nil { return guiResult{err: err} }
 		}
 		if jar != "" {
 			if err = checkBCSClosedForUpdate(jar); err != nil {

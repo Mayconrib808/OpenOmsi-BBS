@@ -1,6 +1,7 @@
 package main
 
 import (
+    "context"
     "errors"
     "fmt"
     "os"
@@ -85,20 +86,36 @@ func cleanBridgeUpdateHandoff(path string) {
     if path==""{return}
     os.Remove(path);os.Remove(path+".accepted");os.Remove(path+".canceled")
 }
-func awaitBridgeUpdateHandoff(path string,timeout time.Duration) error {
-    deadline:=time.Now().Add(timeout)
-    for {
-        raw,err:=os.ReadFile(path)
-        if err==nil {
-            message:=strings.TrimSpace(string(raw))
-            switch {
-            case message=="READY":return nil
-            case strings.HasPrefix(message,"ERROR: "):return errors.New(strings.TrimPrefix(message,"ERROR: "))
-            default:return fmt.Errorf("updater returned an invalid startup confirmation")
-            }
-        }
-        if !os.IsNotExist(err){return err}
-        if time.Now().After(deadline){return fmt.Errorf("o atualizador baixado não confirmou a inicialização; o Setup foi mantido aberto")}
-        time.Sleep(50*time.Millisecond)
-    }
+func awaitBridgeUpdateHandoff(path string, timeout time.Duration) error {
+	return awaitBridgeUpdateHandoffContext(context.Background(), path, timeout)
+}
+
+func awaitBridgeUpdateHandoffContext(ctx context.Context, path string, timeout time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := ctx.Err(); err != nil { return err }
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			message := strings.TrimSpace(string(raw))
+			switch {
+			case message == "READY":
+				return nil
+			case strings.HasPrefix(message, "ERROR: "):
+				return errors.New(strings.TrimPrefix(message, "ERROR: "))
+			default:
+				return fmt.Errorf("updater returned an invalid startup confirmation")
+			}
+		}
+		if !os.IsNotExist(err) { return err }
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("o atualizador baixado não confirmou a inicialização; o Setup foi mantido aberto")
+		case <-tick.C:
+		}
+	}
 }

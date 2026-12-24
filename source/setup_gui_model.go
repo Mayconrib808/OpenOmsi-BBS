@@ -14,17 +14,17 @@ func setupFormConfig(previous Config, root, executable, player string, multiplay
 	c := previous
 	var err error
 	if c.Root, err = cleanInputPath(root); err != nil {
-		return previous, fmt.Errorf(localText(c.Language, "Escolha a pasta do OMSI 2: %w", "Choose the OMSI 2 folder: %w", "Wähle den OMSI-2-Ordner: %w"), err)
+		return previous, fmt.Errorf(setupText(c.Language, "form_root"), err)
 	}
 	if c.OpenOMSI, err = cleanInputPath(executable); err != nil {
-		return previous, fmt.Errorf(localText(c.Language, "Escolha o executável do OpenOMSI: %w", "Choose the OpenOMSI executable: %w", "Wähle die OpenOMSI-Programmdatei: %w"), err)
+		return previous, fmt.Errorf(setupText(c.Language, "form_exe"), err)
 	}
 	c.OpenOMSI = resolveOpenOMSIExecutable(c.OpenOMSI)
 	c.Language = normalizeLanguage(c.Language)
 	c.Multiplayer = multiplayer
 	c.PlayerName = strings.TrimSpace(player)
 	if multiplayer && (!companyText(c.PlayerName, 32) || strings.Contains(c.PlayerName, "|")) {
-		return previous, fmt.Errorf("%s", localText(c.Language, "Seu nome no multiplayer deve ter de 1 a 32 caracteres, sem | ou caracteres de controle.", "Your multiplayer name must have 1 to 32 characters, without | or control characters.", "Dein Multiplayer-Name muss 1 bis 32 Zeichen lang sein, ohne | oder Steuerzeichen."))
+		return previous, fmt.Errorf("%s", setupText(c.Language, "form_name"))
 	}
 	return c, nil
 }
@@ -58,18 +58,18 @@ func setupRegistryState(dir string, c Config, r registryAPI) (string, error) {
 			active++
 		}
 	}
-	state := localText(c.Language, "Ponte desativada. Salve e ative para iniciar suas viagens pelo BCS.", "Bridge inactive. Save and activate to start your trips from BCS/BBS.", "Bridge deaktiviert. Speichern und aktivieren, um Fahrten über BBS zu starten.")
+	state := setupText(c.Language, "state_inactive")
 	if active == 2 {
-		state = localText(c.Language, "Ponte ativada. Abra o BCS e inicie sua viagem normalmente.", "Bridge active. Open BCS/BBS and start your trip normally.", "Bridge aktiviert. Öffne BBS und starte deine Fahrt wie gewohnt.")
+		state = setupText(c.Language, "state_active")
 	} else if active != 0 {
-		state = localText(c.Language, "Ativação incompleta. Feche o jogo e use Salvar e ativar.", "Activation incomplete. Close the game and use Save and activate.", "Aktivierung unvollständig. Spiel schließen und Speichern / aktivieren wählen.")
+		state = setupText(c.Language, "state_incomplete")
 	} else if other {
-		state = localText(c.Language, "Uma versão anterior da ponte está ativada. Use Salvar e ativar para atualizar.", "An earlier bridge package is active. Use Save and activate to update.", "Ein früheres Bridge-Paket ist aktiviert. Zum Aktualisieren Speichern / aktivieren wählen.")
+		state = setupText(c.Language, "state_older")
 	}
 	if c.Multiplayer {
 		state += "\r\nMultiplayer: " + c.CompanyID + " / " + c.PlayerName
 	} else {
-		state += localText(c.Language, "\r\nMultiplayer da empresa desativado.", "\r\nCompany multiplayer disabled.", "\r\nFirmen-Multiplayer deaktiviert.")
+		state += setupText(c.Language, "state_no_company")
 	}
 	return state, nil
 }
@@ -111,15 +111,9 @@ func setupCurrentState(dir string, c Config, r registryAPI) (string, error) {
 	return setupNativeActivationState(c, prepared), nil
 }
 func setupNativeActivationState(c Config, prepared bool) string {
-	state := localText(c.Language,
-		"Ponte ativada via PeDePeAdapter. Abra o BCS normalmente.",
-		"Bridge active via PeDePeAdapter. Open BCS normally.",
-		"Bridge über PeDePeAdapter aktiviert. BBS normal öffnen.")
+	state := setupText(c.Language, "state_native")
 	if prepared {
-		state = localText(c.Language,
-			"Ponte ativada via PeDePeAdapter. Próxima viagem preparada. Abra o BCS normalmente.",
-			"Bridge active via PeDePeAdapter. Next-trip integration ready. Open BCS normally.",
-			"Bridge über PeDePeAdapter aktiviert. Nächste Fahrt vorbereitet. BBS normal öffnen.")
+		state = setupText(c.Language, "state_prepared")
 	}
 	if c.Multiplayer {
 		state += "\r\nMultiplayer: " + c.CompanyID + " / " + c.PlayerName
@@ -134,8 +128,8 @@ func setupNeedsExtraction(dir, temp string) bool {
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		for _, part := range strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/") {
 			if strings.HasPrefix(part, "rar$ex") || strings.HasPrefix(part, "rar$di") ||
-				strings.HasPrefix(part, "7zo") || strings.HasPrefix(part, "7ze") ||
-				(strings.HasPrefix(part, "7z") && strings.HasSuffix(part, ".tmp")) ||
+				(strings.HasPrefix(part, "7z") && (strings.HasSuffix(part, ".tmp") ||
+					strings.HasPrefix(part, "7zo") && strings.HasSuffix(part, ".temp"))) ||
 				(strings.HasPrefix(part, "temp") || strings.Contains(part, "_")) &&
 					(strings.Contains(part, ".zip") || strings.Contains(part, ".rar") || strings.Contains(part, ".7z")) {
 				return true
@@ -145,8 +139,10 @@ func setupNeedsExtraction(dir, temp string) bool {
 	// Keep repair available when only part of an existing install survives.
 	for _, p := range []string{appDir(dir), filepath.Join(dir, "PeDePeAdapter"),
 		filepath.Join(dir, bundledCoopFolder), filepath.Join(dir, "docs", "SHA256.txt")} {
-		if st, e := os.Stat(p); e == nil && (st.IsDir() || st.Mode().IsRegular() && filepath.Base(p) == "SHA256.txt") {
-			return false
+		if st, err := os.Stat(p); err == nil {
+			if filepath.Base(p) == "SHA256.txt" {
+				if st.Mode().IsRegular() { return false }
+			} else if st.IsDir() { return false }
 		}
 	}
 	return true

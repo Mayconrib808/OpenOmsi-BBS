@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -92,6 +93,11 @@ func verifyPackageForUpdate(dir string, payload map[string][]byte) (int, error) 
 var activationPinnedRuntimeSHA256 string
 
 func verifyPackageForActivation(dir string) (int, error) {
+	return verifyPackageForActivationContext(context.Background(), dir)
+}
+
+func verifyPackageForActivationContext(ctx context.Context, dir string) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	// The original P17 release and its later signed updaters use a pinned,
 	// cumulative manifest for the actual game, launcher, server and Bridge
 	// runtime. A legacy docs/SHA256.txt may remain in an upgraded directory
@@ -105,13 +111,13 @@ func verifyPackageForActivation(dir string) (int, error) {
 	if bundledCoopDistribution.FullPaths &&
 		signedCumulativePrefix(bundledCoopDistribution.Prefix) &&
 		activationPinnedRuntimeSHA256 != "" {
-		return verifySignedCumulativeActivation(dir)
+		return verifySignedCumulativeActivation(ctx, dir)
 	}
 	// Older, non-P17 releases still use the legacy full manifest policy.
-	return verifyPackageWithPolicy(dir, nil, true)
+	return verifyPackageWithPolicyContext(ctx, dir, nil, true)
 }
 
-func verifySignedCumulativeActivation(dir string) (int, error) {
+func verifySignedCumulativeActivation(ctx context.Context, dir string) (int, error) {
 	if !bundledCoopDistribution.FullPaths ||
 		!signedCumulativePrefix(bundledCoopDistribution.Prefix) {
 		return 0, fmt.Errorf("legacy package manifest missing; this Setup has no 2.2.3.1 cumulative integrity proof")
@@ -142,7 +148,10 @@ func verifySignedCumulativeActivation(dir string) (int, error) {
 	for _, name := range coopNames {
 		digests = append(digests, bundledCoopDistribution.Files[name])
 	}
+	base, err := filepath.EvalSymlinks(dir)
+	if err != nil { return 0, err }
 	for i, name := range append(names, coopNames...) {
+		if err := ctx.Err(); err != nil { return i, err }
 		expected := digests[i]
 		decoded, err := hex.DecodeString(expected)
 		if err != nil || len(decoded) != sha256.Size || expected != strings.ToLower(expected) {
@@ -155,10 +164,6 @@ func verifySignedCumulativeActivation(dir string) (int, error) {
 		}
 		if !info.Mode().IsRegular() {
 			return i, fmt.Errorf("runtime is not a regular file: %s", name)
-		}
-		base, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			return i, err
 		}
 		full, err := filepath.EvalSymlinks(path)
 		if err != nil {
@@ -173,8 +178,9 @@ func verifySignedCumulativeActivation(dir string) (int, error) {
 			return i, err
 		}
 		h := sha256.New()
-		_, readErr := io.Copy(h, in)
+		_, readErr := io.Copy(h, &coopContextReader{ctx, in})
 		closeErr := in.Close()
+		if err := ctx.Err(); err != nil { return i, err }
 		if readErr != nil || closeErr != nil {
 			return i, fmt.Errorf("cannot verify signed runtime %s: read=%v close=%v", name, readErr, closeErr)
 		}
@@ -200,10 +206,17 @@ func verifyPackageWithRepairableBinaries(dir string, repairable map[string]bool)
 }
 
 func verifyPackageWithPolicy(dir string, repairable map[string]bool, activationOnly bool) (int, error) {
+	return verifyPackageWithPolicyContext(context.Background(), dir, repairable, activationOnly)
+}
+
+func verifyPackageWithPolicyContext(ctx context.Context, dir string, repairable map[string]bool, activationOnly bool) (int, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	patches, e := packagePatchHashes(dir)
 	if e != nil {
 		return 0, e
 	}
+	base, e := filepath.EvalSymlinks(dir)
+	if e != nil { return 0, e }
 	f, e := os.Open(filepath.Join(dir, "docs", "SHA256.txt"))
 	if e != nil {
 		return 0, e
@@ -213,6 +226,7 @@ func verifyPackageWithPolicy(dir string, repairable map[string]bool, activationO
 	seen := map[string]bool{}
 	scan := bufio.NewScanner(f)
 	for scan.Scan() {
+		if err := ctx.Err(); err != nil { return count, err }
 		line := scan.Text()
 		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
 			continue
@@ -264,10 +278,6 @@ func verifyPackageWithPolicy(dir string, repairable map[string]bool, activationO
 		if e != nil {
 			return count, e
 		}
-		base, e := filepath.EvalSymlinks(dir)
-		if e != nil {
-			return count, e
-		}
 		inside, e := filepath.Rel(base, full)
 		if e != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) {
 			return count, fmt.Errorf("file outside the package: %s", rel)
@@ -277,7 +287,7 @@ func verifyPackageWithPolicy(dir string, repairable map[string]bool, activationO
 			return count, e
 		}
 		h := sha256.New()
-		_, e = io.Copy(h, input)
+		_, e = io.Copy(h, &coopContextReader{ctx, input})
 		input.Close()
 		if e != nil {
 			return count, e

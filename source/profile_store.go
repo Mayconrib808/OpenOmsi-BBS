@@ -40,10 +40,17 @@ func readInstalledConfig(packageDir string) Config {
 }
 
 func readInstalledConfigChecked(dir string) (Config, error) {
+	return readInstallationSettings(dir, true)
+}
+
+func readInstallationSettings(dir string, allowMigration bool) (Config, error) {
 	// Keep migration to a freshly extracted package. Once an installation
 	// has its own settings, never borrow another copy's profile on damage.
 	local := defaultConfig()
 	for i, path := range []string{configPath(dir), installationConfigPath(dir), filepath.Join(managedDataDir(dir), "bridge.ini")} {
+		if i == 2 && !allowMigration {
+			break
+		}
 		c, err := readConfigChecked(path)
 		if os.IsNotExist(err) { continue }
 		if err != nil { return local, fmt.Errorf("%s: %w", path, err) }

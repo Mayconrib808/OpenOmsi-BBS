@@ -59,7 +59,11 @@ func (g *setupGUI) renderServerStatus() {
 	if key == "" {
 		key = "server_checking"
 	}
-	guiSetText(g.serverLabel, g.text("server_status")+" — "+g.text(key))
+	label := g.text("server_status")+" — "+g.text(key)
+	if g.serverState.Partial {
+		label += " ("+g.text("server_partial")+")"
+	}
+	guiSetText(g.serverLabel, label)
 	guiUser.NewProc("InvalidateRect").Call(g.serverLamp, 0, 1)
 	pages := (len(g.serverState.Maps) + 2) / 3
 	if pages < 1 {

@@ -1091,6 +1091,35 @@ func checkPinnedActivation(t *testing.T, prefix string) {
 	}
 }
 
+func TestLargeLogKeepsRecentEvents(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	dir := t.TempDir()
+	if err := os.MkdirAll(appDir(dir), 0755); err != nil { t.Fatal(err) }
+	const name = "bridge-v1.1.3.log"
+	const event = "final trip error"
+	f, err := os.Create(filepath.Join(appDir(dir), name))
+	if err != nil { t.Fatal(err) }
+	if _, err = f.WriteAt([]byte(event), 65<<20); err != nil { f.Close(); t.Fatal(err) }
+	if err = f.Close(); err != nil { t.Fatal(err) }
+	path, err := collectLogs(dir, defaultConfig())
+	if err != nil { t.Fatal(err) }
+	z, err := zip.OpenReader(path)
+	if err != nil { t.Fatal(err) }
+	defer z.Close()
+	for _, item := range z.File {
+		if item.Name != name { continue }
+		if item.UncompressedSize64 != 16<<20 { t.Fatal(item.UncompressedSize64) }
+		in, err := item.Open()
+		if err != nil { t.Fatal(err) }
+		defer in.Close()
+		if _, err = io.CopyN(io.Discard, in, int64(item.UncompressedSize64)-int64(len(event))); err != nil { t.Fatal(err) }
+		tail, err := io.ReadAll(in)
+		if err != nil || string(tail) != event { t.Fatal("missing final event", err) }
+		return
+	}
+	t.Fatal("large log was skipped")
+}
+
 func TestDiagnosticCollectionOnlyIncludesExpectedLocalFiles(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(appDir(dir), 0755)

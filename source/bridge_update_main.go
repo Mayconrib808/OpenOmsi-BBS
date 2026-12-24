@@ -108,7 +108,6 @@ func main() {
 		automaticUpdateMessage(err.Error(), true)
 		os.Exit(1)
 	}
-	saved := readConfig(filepath.Join(managedDataDir(exeDir()), "bridge.ini"))
 	var dir string
 	var c Config
 	if opts.target != "" {
@@ -120,12 +119,16 @@ func main() {
 		if !filepath.IsAbs(dir) || filepath.Dir(dir) == dir {
 			err = fmt.Errorf("pasta de atualização inválida")
 		} else {
-			c = readInstalledConfig(dir)
-			if !filepath.IsAbs(c.Root) && filepath.IsAbs(saved.Root) {
-				c.Root = filepath.Clean(saved.Root)
+			// Never prepare another installation's BCS during a targeted repair.
+			var readErr error
+			c, readErr = readInstallationSettings(dir, false)
+			if readErr != nil {
+				logAutomaticUpdate(dir, "automatic-update-config", readErr)
+				c = defaultConfig()
 			}
 		}
 	} else {
+		saved := readConfig(filepath.Join(managedDataDir(exeDir()), "bridge.ini"))
 		dir, c, err = automaticBridgeUpdateTarget(newWindowsRegistry(), saved.Root, steamRootsForBridgeUpdate())
 	}
 	// The parent Setup must receive a concrete startup/preflight result before

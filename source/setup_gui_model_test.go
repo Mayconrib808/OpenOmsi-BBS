@@ -385,6 +385,13 @@ func TestCancelledActivationRestoresScopedSettings(t *testing.T) {
 	if err := saveInstalledConfig(b, c); err != nil { t.Fatal(err) }
 	if err := os.Remove(configPath(a)); err != nil { t.Fatal(err) }
 	if got := readInstalledConfig(a); got.Root != a { t.Fatal("borrowed B's profile") }
+	fresh := t.TempDir()
+	if got, err := readInstallationSettings(fresh, false); err != nil || got.Root != "" || got.OpenOMSI != "" {
+		t.Fatal("targeted repair borrowed another installation", got, err)
+	}
+	if got, err := readInstallationSettings(a, false); err != nil || got.Root != a {
+		t.Fatal("targeted repair lost its own saved settings", got, err)
+	}
 	c.Root = "cancelled"
 	undo, err := beginConfigSave(a, c)
 	if err != nil { t.Fatal(err) }

@@ -523,7 +523,8 @@ func (g *setupGUI) saveAndActivate() {
 		if _, err := checkOpenOMSICompatibility(c.OpenOMSI, false, c.Multiplayer); err != nil {
 			return guiResult{err: fmt.Errorf(g.text("incompatible"), err)}
 		}
-		if _, err := verifyPackageForActivation(g.dir); err != nil {
+		if _, err := verifyPackageForActivationContext(ctx, g.dir); err != nil {
+			if ctx.Err() != nil { return guiResult{err: ctx.Err()} }
 			return guiResult{err: fmt.Errorf(g.text("package"), err)}
 		}
 		if c.Multiplayer {
@@ -540,7 +541,10 @@ func (g *setupGUI) saveAndActivate() {
 		if saveErr != nil { return guiResult{err: saveErr} }
 		defer func() {
 			if result.err != nil {
-				result.err = errors.Join(result.err, undo())
+				if rollbackErr := undo(); rollbackErr != nil {
+					// Do not silently dismiss a failed rollback as a cancellation.
+					result.err = fmt.Errorf("%v\r\n%w", result.err, rollbackErr)
+				}
 			}
 		}()
 		if err := ctx.Err(); err != nil { return guiResult{err: err} }
@@ -692,7 +696,11 @@ func (g *setupGUI) command(id int) {
 			return guiResult{err: err, status: g.text("deactivated")}
 		})
 	case guiIDStatus:
-		c := readInstalledConfig(g.dir)
+		c, readErr := readInstallationSettings(g.dir, false)
+		if readErr != nil {
+			guiMessageBox(g.window, readErr.Error(), 0x10)
+			return
+		}
 		c.Language = g.config.Language
 		g.work(g.text("checking_status"), func(ctx context.Context) guiResult {
 			if err := ctx.Err(); err != nil { return guiResult{err: err} }
@@ -711,7 +719,11 @@ func (g *setupGUI) command(id int) {
 		if guiMessageBox(g.window, g.text("confirm_logs"), 0x24) != 6 {
 			return
 		}
-		c := readInstalledConfig(g.dir)
+		c, readErr := readInstallationSettings(g.dir, false)
+		if readErr != nil {
+			guiMessageBox(g.window, readErr.Error(), 0x10)
+			return
+		}
 		c.Language = g.config.Language
 		g.work(g.text("collecting"), func(ctx context.Context) guiResult {
 			path, err := collectLogsContext(ctx, g.dir, c)

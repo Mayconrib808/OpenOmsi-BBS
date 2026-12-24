@@ -20,6 +20,7 @@ const setupServerCheckTimeout = 4 * time.Second
 
 type setupServerStatus struct {
 	Ready bool
+	Partial bool
 	Key   string
 	Maps  []setupActiveServer
 }
@@ -98,7 +99,11 @@ func checkSetupServerStatus(ctx context.Context, client *http.Client, dir string
 		} else {
 			var local setupAgentStatus
 			address := fmt.Sprintf("http://127.0.0.1:%d/status", host.ControlPort)
-			if err := companyDirectoryHTTP(ctx, client, http.MethodGet, address, host.ControlKey, nil, &local); err != nil || !local.Running {
+			// Leave time for the remote directory if a stale local agent hangs.
+			probe, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+			probeErr := companyDirectoryHTTP(probe, client, http.MethodGet, address, host.ControlKey, nil, &local)
+			stop()
+			if probeErr != nil || !local.Running {
 				localFailure = "server_agent_offline"
 			} else if local.DirectoryError != "" {
 				localFailure = "server_unavailable"
@@ -224,6 +229,7 @@ func checkSetupDirectoryStatus(ctx context.Context, client *http.Client, directo
 			failed = true
 		}
 	}
+	result.Partial = failed && result.Ready
 	if !result.Ready && failed {
 		return setupServerStatus{Key: "server_unavailable"}
 	}

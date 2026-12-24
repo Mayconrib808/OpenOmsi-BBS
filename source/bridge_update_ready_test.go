@@ -1,6 +1,7 @@
 package main
 
 import (
+    "context"
     "errors"
     "fmt"
     "os"
@@ -96,4 +97,15 @@ func TestUpdaterRejectsHandoffPathOutsideCacheOrWithoutWaitingSetup(t *testing.T
     }{
         if _,err:=parseBridgeUpdateOptions(bad);err==nil{t.Fatalf("unsafe args accepted: %v",bad)}
     }
+}
+
+func TestSetupCancelWinsEvenWhenUpdaterIsReady(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ready")
+	if err := os.WriteFile(path, []byte("READY"), 0600); err != nil { t.Fatal(err) }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := awaitBridgeUpdateHandoffContext(ctx, path, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled Setup unexpectedly accepted an installer", err)
+	}
+	if _, err := os.Stat(path+".accepted"); !os.IsNotExist(err) { t.Fatal(err) }
 }

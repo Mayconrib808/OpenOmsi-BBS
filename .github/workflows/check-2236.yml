@@ -53,6 +53,7 @@ jobs:
               setup_resources.verify_executable(exe, resources)
               if os.name == 'nt':
                   subprocess.run(['go','test','-count=1','.'],cwd=work,env=env,check=True)
+                  subprocess.run([sys.executable, 'scripts/test_2236_extraction.py', str(exe)], timeout=120, check=True)
                   (Path(d)/'app').mkdir()
                   previews = Path(d) / 'previews'
                   previews.mkdir()

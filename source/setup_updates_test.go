@@ -28,6 +28,13 @@ func TestUpdateSignedManifestRejectsTamperingAndUnsafeAssets(t *testing.T) {
 	if _, err := decodeBridgeRelease(raw, pub, "https://updates.example"); err != nil {
 		t.Fatal(err)
 	}
+	for _, lang := range []string{"es", "fr", "ru"} {
+		valid.Notes[lang] = "2.2.3.6"
+	}
+	if _, err := decodeBridgeRelease(sign(valid), pub, "https://updates.example"); err != nil { t.Fatal(err) }
+	valid.Notes["invalid"] = "unexpected"
+	if _, err := decodeBridgeRelease(sign(valid), pub, "https://updates.example"); err == nil { t.Fatal("accepted unknown locale") }
+	delete(valid.Notes, "invalid")
 	var envelope bridgeReleaseEnvelope
 	_ = json.Unmarshal(raw, &envelope)
 	envelope.Payload = base64.StdEncoding.EncodeToString([]byte(`{"version":"bad"}`))
