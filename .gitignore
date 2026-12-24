@@ -1,6 +1,12 @@
 /dist/
 /build/
 /local-only/
+/support/.wrangler/
+/support/.dev.vars*
+/support/wrangler.json
+/support/node_modules/
+/panel-previews/
+/support-previews/
 /app/compat/
 /app/bridge.ini
 /app/bridge.ini.backup

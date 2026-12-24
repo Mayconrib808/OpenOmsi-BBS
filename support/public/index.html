@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Central do jogador · OpenOmsi BBS</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" class="sprite" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="bus" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="18" rx="4"/><path d="M4 7h16M4 14h16M7 20v2m10-2v2M8 17h.5m7 0h.5M10 4.5h4M2 9v3m20-3v3"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+  <symbol id="rotate" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6"/></symbol>
+  <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="idea" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zm1 4h4"/></symbol>
+  <symbol id="fault" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</svg>
+<header>
+  <div class="wrap top">
+    <div class="brand"><span><svg><use href="#bus"/></svg></span>OpenOmsi <b>BBS</b></div>
+    <div class="account">
+      <span id="mode"><svg><use href="#lock"/></svg>Painel privado</span>
+      <button id="logout" class="plain" hidden>Sair</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="access">
+    <div class="pass"><svg><use href="#lock"/></svg></div>
+    <h1>Central do jogador</h1>
+    <p>Acesse as sugestões e os relatórios de falhas enviados pelos jogadores.</p>
+    <form id="login" autocomplete="off">
+      <label for="key">Chave de administrador</label>
+      <input id="key" type="password" autocomplete="off" required maxlength="256" placeholder="Digite a chave de acesso">
+      <button class="primary" id="enter">Acessar painel <svg><use href="#arrow"/></svg></button>
+    </form>
+    <small>A chave fica apenas na memória desta aba.</small>
+  </section>
+  <section id="desk" hidden>
+    <div class="heading">
+      <div><h1>Central do jogador</h1><p id="summary"></p></div>
+      <button id="sync"><svg><use href="#rotate"/></svg>Atualizar</button>
+    </div>
+    <div class="workspace">
+      <aside>
+        <nav aria-label="Caixa de entrada">
+          <button data-kind="" aria-pressed="true">Tudo</button>
+          <button data-kind="idea" aria-pressed="false">Sugestões</button>
+          <button data-kind="fault" aria-pressed="false">Falhas</button>
+        </nav>
+        <div class="filters">
+          <label class="find"><svg><use href="#find"/></svg><input id="search" type="search" aria-label="Buscar por texto, código ou protocolo" placeholder="Buscar pedido" maxlength="80"></label>
+          <select id="filter" aria-label="Filtrar por situação"><option value="">Todas as etapas</option></select>
+        </div>
+        <div class="inbox"><div id="list"></div>
+          <button hidden id="more">Carregar mais</button>
+        </div>
+      </aside>
+      <section id="blank" class="blank"><svg><use href="#bus"/></svg><h2>Nenhum resultado</h2><p>Confira a busca e os filtros da caixa de entrada.</p></section>
+      <article id="detail" hidden>
+        <button id="back" class="plain"><svg><use href="#arrow"/></svg>Voltar à lista</button>
+        <div class="meta"><span id="number"></span><button id="export"><svg><use href="#download"/></svg>Exportar relatório</button></div>
+        <h2 id="title" tabindex="-1"></h2>
+        <div class="context"><span id="badge"></span><small id="info"></small></div>
+        <p id="message" dir="auto"></p>
+        <dl id="diagnostic" hidden></dl>
+        <form id="decision">
+          <fieldset id="controls">
+            <legend id="question">Qual é o próximo passo?</legend>
+            <div id="choices"></div>
+            <label id="releaseLine" hidden>Versão publicada<input id="release" placeholder="Ex. 2.2.3.6" maxlength="36"></label>
+            <div class="labelRow"><label id="replyCaption" for="reply">Resposta ao jogador</label><small id="count">0 / 1200</small></div>
+            <textarea id="reply" rows="4" maxlength="1200"></textarea>
+            <div class="submit"><small id="note"></small><button class="primary" id="save"><svg><use href="#check"/></svg>Salvar decisão</button></div>
+          </fieldset>
+        </form>
+      </article>
+    </div>
+  </section>
+  <div role="status" aria-live="polite" id="notice" hidden></div>
+</main>
+</body>
+</html>
