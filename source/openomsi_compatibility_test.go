@@ -176,7 +176,7 @@ func TestP18StartupWithoutExecutingGame(t *testing.T) {
 }
 
 func TestP18CandidateLengthDoesNotEstablishIdentity(t *testing.T) {
-	for _, size := range []int64{p18GameSize, p18PreviousCandidateSize, p18CandidateSize, p18MaintenanceSize} {
+	for _, size := range []int64{p18GameSize, p18PreviousCandidateSize, p18CandidateSize, p18MaintenanceSize, p18AccessibilitySize} {
 		path := filepath.Join(t.TempDir(), "openomsi.exe")
 		file, err := os.Create(path)
 		if err != nil {

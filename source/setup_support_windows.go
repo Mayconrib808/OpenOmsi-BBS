@@ -156,7 +156,14 @@ func (s *supportWindow) command(id int) {
 	case hubCompose,hubHistory,hubPrivacy:
 		s.tab=id
 		s.note=""
-		if id==hubHistory { s.reload("") }
+		if id==hubHistory {
+			s.reload("")
+			// A visit may refresh a receipt. Sending a saved draft always needs a click.
+			if e:=s.selected(); e!=nil && e.Reply.Status!="" && e.Origin==s.desk.origin && s.desk.configured() {
+				s.run(*e,false)
+				return
+			}
+		}
 	case hubPrevious,hubNext:
 		if id==hubPrevious {s.index=max(0,s.index-1)} else {s.index=min(len(s.rows)-1,s.index+1)}
 		s.note=""

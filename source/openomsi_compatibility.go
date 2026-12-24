@@ -253,6 +253,10 @@ const p18CandidateSize = 116976640
 const p18MaintenanceSHA256 = "3a2e50f522e747925bc81332415f36f4d439bf867df0a6344ecb3a9589728af8"
 const p18MaintenanceSize = 117023744
 
+// P18 2.2.3.6, Windows build 51548256748. Size alone never verifies a client.
+const p18AccessibilitySHA256 = "35f00b80cee0e85d77db8b8d977299cda113753499ef42b9253f19dd29368fff"
+const p18AccessibilitySize = 117021696
+
 const p18PreviousCandidateSHA256 = "5e22d41ae9600d39fde582e35d915a16cf507a9acb0a256dab8ab58dc3281717"
 const p18PreviousCandidateSize = 116971008
 
@@ -270,7 +274,7 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize && st.Size() != p18PreviousCandidateSize && st.Size() != p18MaintenanceSize {
+	if err != nil || !st.Mode().IsRegular() || st.Size() != p18GameSize && st.Size() != p18CandidateSize && st.Size() != p18PreviousCandidateSize && st.Size() != p18MaintenanceSize && st.Size() != p18AccessibilitySize {
 		return false, false
 	}
 	h := sha256.New()
@@ -280,7 +284,8 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
 	switch {
-	case n == p18CandidateSize && digest == p18CandidateSHA256,
+	case n == p18AccessibilitySize && digest == p18AccessibilitySHA256,
+		n == p18CandidateSize && digest == p18CandidateSHA256,
 		n == p18MaintenanceSize && digest == p18MaintenanceSHA256:
 		return true, true
 	case n == p18GameSize && digest == p18GameSHA256,
