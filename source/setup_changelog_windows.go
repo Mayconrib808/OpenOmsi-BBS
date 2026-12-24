@@ -1262,6 +1262,13 @@ func selectLogSections(from string) []logSection {
 		label: logT6("2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6"),
 		accent: logAccent(112, 219, 164),
 		entries: []logEntry{
+			{logT6("Central do jogador", "Player hub", "Spielerbereich", "Centro del jugador", "Espace joueur", "Центр игрока"),
+				logT6("Use Sugestões para enviar ideias, acompanhar respostas e limpar pedidos concluídos. O envio de diagnósticos é opcional e vem desligado.",
+					"Send suggestions, track replies and clear closed requests. Automatic diagnostics are optional and off by default.",
+					"Sende Vorschläge, verfolge Antworten und lösche erledigte Anfragen. Automatische Fehlerberichte sind standardmäßig aus.",
+					"Envía sugerencias, consulta respuestas y borra solicitudes finalizadas. El envío de diagnósticos es opcional y viene desactivado.",
+					"Envoyez vos idées, suivez les réponses et effacez les demandes closes. Les diagnostics automatiques sont désactivés par défaut.",
+					"Отправляйте предложения, читайте ответы и удаляйте закрытые заявки. Автоматическая отправка отчётов изначально отключена.")},
 			{logT6("Acessibilidade", "Accessibility", "Barrierefreiheit", "Accesibilidad", "Accessibilité", "Доступность"),
 				logT6("O embarque aguarda espaço livre. O freio de segurança tem prioridade sobre os comandos dos plugins.",
 					"Boarding waits for a free wheelchair space. The safety brake takes precedence over plugin commands.",
@@ -1276,6 +1283,13 @@ func selectLogSections(from string) []logSection {
 					"Extrae todo el paquete. El instalador comprueba las copias de seguridad y puede reanudar descargas.",
 					"Extrayez tout le paquet. Le programme vérifie les sauvegardes et peut reprendre les téléchargements.",
 					"Распакуйте весь архив. Установщик проверяет резервные копии и может продолжать прерванные загрузки.")},
+			{logT6("Viagens e passageiros","Trips and passengers","Fahrten und Fahrgäste","Viajes y pasajeros","Trajets et voyageurs","Рейсы и пассажиры"),
+				logT6("Melhor reconhecimento de rampas e elevadores. As reclamações consideram a linha e a porta correta. O BCS evita reaproveitar dados da viagem anterior.",
+					"Better ramp and lift detection. Door complaints respect the line and exit. Incomplete BCS trip logs no longer reuse the previous trip.",
+					"Rampen und Lifte werden besser erkannt. Beschwerden beachten Linie und Ausstieg. BCS übernimmt keine Daten der vorherigen Fahrt.",
+					"Mejor detección de rampas y elevadores. Las quejas tienen en cuenta la línea y la salida. El BCS evita reutilizar el viaje anterior.",
+					"Meilleure détection des rampes et élévateurs. Les plaintes tiennent compte de la ligne et de la porte. BCS évite de réutiliser le trajet précédent.",
+					"Улучшено распознавание пандусов и подъёмников. Жалобы учитывают маршрут и дверь. BCS не подставляет данные прошлого рейса.")},
 		},
 	}
 	if from == changelogSeenVersion || from == "2.2.3.5.1" {

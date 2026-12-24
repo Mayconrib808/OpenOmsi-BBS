@@ -41,7 +41,11 @@ Abra o endereço de loopback mostrado no terminal. Use a chave temporária exibi
 
 O fluxo de integração testa o cliente Go por TLS com a mesma API e um banco temporário. O teste do navegador exercita busca, decisão, recusa, versão, conteúdo não confiável e exportação. Com Wrangler 4 disponível no PATH em Linux, `python support/test_local_worker.py` a partir da raiz usa uma cópia temporária do serviço e o D1 local. Nenhum desses testes precisa de senha real.
 
-## Ativação pelo responsável pela hospedagem
+## Serviço da versão 2.2.3.6
+
+A distribuição aponta para um Worker dedicado na conta do projeto. Ele usa um banco SQLite privado em um Durable Object, separado da distribuição de atualizações. O acesso da equipe passa pelo painel privado do proprietário. O botão **Limpar concluídos** no Setup pede confirmação e exclui os pedidos entregues ou recusados. Mantém os rascunhos, os pedidos abertos e as exclusões que o servidor não confirmou.
+
+## Alternativa para hospedar uma instância própria com D1
 
 A versão candidata sem destino funciona com rascunhos. A prévia privada da interface é independente. Não use a URL da prévia como endereço de suporte.
 
@@ -50,7 +54,7 @@ A versão candidata sem destino funciona com rascunhos. A prévia privada da int
 3. Inicialize o esquema com `wrangler d1 execute openomsi-support --remote --file=schema.sql`. Confira se o banco selecionado é o recém-criado.
 4. Publique a API e os arquivos de `public/` juntos com `wrangler deploy`. Até configurar o segredo, as chamadas da API retornam HTTP 503. Use `wrangler secret put ADMIN_KEY` e digite uma chave aleatória de pelo menos 32 bytes gerada por um gerenciador de senhas. Guarde-a no gerenciador. A chave fica no servidor e na memória da aba do administrador. Nunca passe a chave para o Setup, para o GitHub ou para o endereço da página.
 5. Abra a raiz HTTPS do serviço. Confirme que o painel exige a chave, que a consulta administrativa sem chave recebe HTTP 401 e que os arquivos desejados são servidos pelo Worker. Uma camada adicional de acesso ao painel deve manter as rotas de jogadores disponíveis ao Setup.
-6. Configure a variável de compilação `OPENOMSI_SUPPORT_ORIGIN` com a origem HTTPS conferida, sem caminho nem barra final. A variável recebe apenas a URL. Crie uma nova candidata na branch de compilação com a marca `[candidate]` na mensagem de commit. O domínio é incorporado ao Setup e aos dois adaptadores.
+6. Para uma compilação própria, ajuste a origem fixada no script de compilação e o valor de `OPENOMSI_SUPPORT_ORIGIN` com a origem HTTPS conferida, sem caminho nem barra final. A variável recebe apenas a URL. Crie uma nova candidata na branch de compilação com a marca `[candidate]` na mensagem de commit. O domínio é incorporado ao Setup e aos dois adaptadores.
 7. Faça uma sugestão de homologação, acompanhe a decisão, teste a exclusão e simule uma falha com e sem consentimento. Confirme o funcionamento da limpeza diária. Depois de alterar a origem, repita os testes da candidata antes de distribuir.
 
 ## Referências de implantação

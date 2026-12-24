@@ -25,6 +25,7 @@ const (
 	hubSubject
 	hubBody
 	hubRead
+	hubClear
 )
 const hubComplete = 0x8051
 
@@ -128,6 +129,9 @@ func (s *supportWindow) refresh() {
 		case hubNext:
 			visible = history
 			enabled = enabled && s.index+1 < len(s.rows)
+		case hubClear:
+			visible = history
+			enabled = enabled && len(completedRequests(s.rows)) > 0
 		case hubDelete:
 			visible = history
 		case hubAction:
@@ -208,6 +212,24 @@ func (s *supportWindow) command(id int) {
 			s.index = min(len(s.rows)-1, s.index+1)
 		}
 		s.note = ""
+	case hubClear:
+		rows := completedRequests(s.rows)
+		if s.tab != hubHistory || len(rows) == 0 || guiMessageBox(s.window, fmt.Sprintf(s.label("clearConfirm"), len(rows)), 0x124) != 6 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		s.cancel, s.busy, s.note = cancel, true, "busy"
+		s.refresh()
+		desk, window, done := s.desk, s.window, s.result
+		go func() {
+			note := "cleared"
+			if desk.clearCompleted(ctx, rows) != nil {
+				note = "partial"
+			}
+			done <- note
+			guiUser.NewProc("PostMessageW").Call(window, hubComplete, 0, 0)
+		}()
+		return
 	case hubDelete:
 		if e := s.selected(); e != nil && guiMessageBox(s.window, s.label("confirm"), 0x124) == 6 {
 			s.run(*e, true)
@@ -312,8 +334,8 @@ func (s *supportWindow) paint() {
 		if label == "declined" {
 			color = rose
 		}
-		line(s.label(label)+"  "+e.Reply.Release, 28, 146, w-184, 177, g.sectionFont, color)
-		line(fmt.Sprintf("#%s   ·   %s   ·   %d / %d", strings.ToUpper(e.Payload.ID[:8]), time.Unix(e.Created, 0).Format("02/01/2006"), s.index+1, len(s.rows)), 28, 177, w-172, 199, g.smallFont, muted)
+		line(s.label(label)+"  "+e.Reply.Release, 28, 146, w-368, 177, g.sectionFont, color)
+		line(fmt.Sprintf("#%s   ·   %s   ·   %d / %d", strings.ToUpper(e.Payload.ID[:8]), time.Unix(e.Created, 0).Format("02/01/2006"), s.index+1, len(s.rows)), 28, 177, w-368, 199, g.smallFont, muted)
 		logFill(dc, rect(28, 202, w-28, h-98), slate)
 	} else {
 		line(s.label("empty"), 28, 155, w-28, 206, g.sectionFont, muted)
@@ -323,10 +345,10 @@ func (s *supportWindow) paint() {
 	}
 	if note != "" {
 		color := muted
-		if note == "received" || note == "good" {
+		if note == "received" || note == "good" || note == "cleared" {
 			color = mint
 		}
-		if note == "error" || note == "storage" || note == "invalid" {
+		if note == "partial" || note == "error" || note == "storage" || note == "invalid" {
 			color = rose
 		}
 		r := w - 246
@@ -426,6 +448,7 @@ func (g *setupGUI) openSupport() error {
 	s.controls[hubRead] = host.control("EDIT", "", 40, 214, w-80, max(30, h-324), guiWSTabStop|0x00200000|0x0004|0x0040|0x0800, hubRead)
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubSubject], 0x00C5, 80, 0)
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubBody], 0x00C5, 2000, 0)
+	s.controls[hubClear] = host.button(s.label("clear"), w-356, 150, 192, 38, hubClear)
 	s.controls[hubPrevious] = host.button("‹", w-152, 150, 56, 38, hubPrevious)
 	s.controls[hubNext] = host.button("›", w-84, 150, 56, 38, hubNext)
 	s.controls[hubDelete] = host.button(s.label("forget"), w-356, h-74, 116, 44, hubDelete)
@@ -461,7 +484,7 @@ func (g *setupGUI) smokeSupport() error {
 		for i, name := range []string{"compose", "history", "privacy"} {
 			s.command(hubCompose + i)
 			if s.tab == hubHistory {
-				s.rows = []supportEntry{{Payload: supportPayload{ID: "41ce9468a3c347c1945d801712744f15", Kind: "idea", Title: "MAN NL/NG", Body: "Rampa / Rampe / Ramp"}, Reply: supportReply{Status: "planned", Response: "MAN NL/NG"}, Created: 1798070400}}
+				s.rows = []supportEntry{{Payload: supportPayload{ID: "41ce9468a3c347c1945d801712744f15", Kind: "idea", Title: "MAN NL/NG", Body: "Rampa / Rampe / Ramp"}, Reply: supportReply{Status: "shipped", Release: "2.2.3.6", Response: "MAN NL/NG"}, Created: 1798070400}}
 				s.refresh()
 			}
 			if folder := os.Getenv("BRIDGE_SETUP_PREVIEWS"); folder != "" {

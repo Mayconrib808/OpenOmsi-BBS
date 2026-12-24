@@ -147,3 +147,43 @@ func TestSupportLimitsAndNoReplayToNewService(t *testing.T) {
 		t.Fatal("unexpected origin")
 	}
 }
+
+func TestSupportClearKeepsDraftsOpenAndUnconfirmed(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	d := playerSupport(t.TempDir())
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			t.Error("invalid removal request")
+		}
+		if calls.Add(1) == 2 {
+			w.WriteHeader(503)
+			return
+		}
+		fmt.Fprint(w, "{}")
+	}))
+	defer server.Close()
+	d.origin, d.client = server.URL, server.Client()
+	var rows []supportEntry
+	for _, status := range []string{"", "review", "planned", "doing", "shipped", "declined"} {
+		e, err := d.create(supportPayload{Kind: "idea", Title: "Aviso", Body: "Sinalizar a parada.", Locale: "pt"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Reply.Status = status
+		if err = d.save(e); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, e)
+	}
+	if err := d.clearCompleted(context.Background(), rows); err == nil || len(d.entries()) != 5 {
+		t.Fatal("a failed deletion lost a receipt")
+	}
+	if err := d.clearCompleted(context.Background(), d.entries()); err != nil {
+		t.Fatal(err)
+	}
+	left := d.entries()
+	if len(left) != 4 || len(completedRequests(left)) != 0 || calls.Load() != 3 {
+		t.Fatal("cleanup removed an open request or kept a closed one")
+	}
+}

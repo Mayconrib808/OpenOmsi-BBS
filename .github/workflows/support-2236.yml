@@ -146,7 +146,7 @@ jobs:
       NATIVE_COMMIT: 'dde861826e8cc44f0dfa8e96ddb3f7645ffce394'
       LAUNCHER_RUN: '50550052576'
       LAUNCHER_COMMIT: 'd20a0284fb30d2abfd4af17bfb587d0dc5cd8841'
-      OPENOMSI_SUPPORT_ORIGIN: ${{ vars.OPENOMSI_SUPPORT_ORIGIN }}
+      OPENOMSI_SUPPORT_ORIGIN: 'https://openomsi-bbs-central.maycongamesmaximo.workers.dev'
     runs-on: windows-2022
     timeout-minutes: 55
     steps:

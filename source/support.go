@@ -394,3 +394,27 @@ func (d supportDesk) remove(ctx context.Context, e supportEntry) error {
 	}
 	return os.Remove(filepath.Join(d.dir, e.Payload.ID+".json"))
 }
+
+func completedRequests(rows []supportEntry) []supportEntry {
+	var completed []supportEntry
+	for _, e := range rows {
+		if e.Reply.Status == "declined" || e.Reply.Status == "shipped" {
+			completed = append(completed, e)
+		}
+	}
+	return completed
+}
+
+// Only delete the receipts present when the player confirmed. Keep unsent
+// drafts, ongoing requests and any item that the service cannot acknowledge.
+func (d supportDesk) clearCompleted(ctx context.Context, rows []supportEntry) error {
+	for _, e := range completedRequests(rows) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := d.remove(ctx, e); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}

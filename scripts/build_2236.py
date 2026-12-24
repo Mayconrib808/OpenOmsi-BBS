@@ -32,6 +32,7 @@ def main():
     assert build.VERSION == VERSION
     assert subprocess.check_output(['go', 'version'], text=True).split()[2] == 'go1.23.2'
     origin = os.environ.get('OPENOMSI_SUPPORT_ORIGIN', '')
+    assert origin == 'https://openomsi-bbs-central.maycongamesmaximo.workers.dev', 'Unverified or missing support destination'
     if origin and not re.fullmatch(r'https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}', origin):
         raise ValueError('Use an HTTPS hostname without credentials, port, path or query')
     support_flag = ' -X=main.supportOrigin=' + origin if origin else ''
@@ -264,7 +265,18 @@ def main():
         assert test['standalone_company_profile_tested'] and test['updater_memory_samples'] > 0
         assert test['updater_peak_working_set_bytes'] > 0 and test['updater_peak_commit_bytes'] > 0
 
-    report = dict(native_version=NATIVE, protocol=18, coop_protocol=18,
+    assert old['upstream_commit'] == '426053f53d7eee6cd670a175e8507aa4b2b0b5a4'
+    assert all(origin.encode('ascii') in payload[name] for name in [*adapters, 'Setup.exe'])
+    assert all(m['invocations']==1 and m['setup_reopened'] and m['status']=='passed'
+               for m in (migrated, preserved))
+    report = dict(upstream_commit=old['upstream_commit'],
+                  complete_hosts_unchanged=True, p14_server_unchanged=True, p15_server_unchanged=True,
+                  p16_hosts_unchanged=True, p16_server_unchanged=True, p17_hosts_unchanged=True,
+                  p17_server_unchanged=True, p18_host_ui_tested=True, p18_hosts_rebuilt_from_source=True,
+                  windows_setup_activation_tested=True, stale_legacy_sha256_activation_tested=True,
+                  actual_updater_first_attempt_windows_tested=True, controls_profile_adapters_rebuilt=True,
+                  setup_hotfix_cumulative_changelog_tested=True,
+                  native_version=NATIVE, protocol=18, coop_protocol=18,
                   baseline_host_reproduced=True, windows_gameplay_tested=False,
                   support_origin=origin, support_opt_in_default=False,
                   source_commit=os.environ.get('GITHUB_SHA', ''), previous_version=old['version'])
