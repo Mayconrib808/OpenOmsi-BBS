@@ -75,6 +75,7 @@ func runPeDePeAdapter() int {
 
 	real, err := peDePeRealExecutable(cfg, packageDir)
 	if err != nil {
+		playerSupport(packageDir).fault(cfg.Language, "launch", err)
 		peDePeAdapterFail(logPath, cfg.Language, err.Error())
 		return 2
 	}
@@ -104,6 +105,7 @@ func runPeDePeAdapter() int {
 	}
 	freshArgs, err := peDePeFreshTripArgs(weatherArgs, cfg.Root)
 	if err != nil {
+		playerSupport(packageDir).fault(cfg.Language, "trip", err)
 		peDePeAdapterFail(logPath, cfg.Language, "BBS fresh-trip conversion: "+err.Error())
 		return 6
 	}
@@ -326,6 +328,7 @@ func runPeDePeAdapter() int {
 			peDePeAdapterLog(logPath, fmt.Sprintf("real openOMSI exit code=%d", exit.ExitCode()))
 			return exit.ExitCode()
 		}
+		playerSupport(packageDir).fault(cfg.Language, "launch", err)
 		peDePeAdapterFail(logPath, cfg.Language, "openOMSI: "+err.Error())
 		return 5
 	}

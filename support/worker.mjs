@@ -2,7 +2,8 @@ import { timingSafeEqual } from 'node:crypto'
 
 const statuses = ['review', 'planned', 'doing', 'shipped', 'declined']
 const stages = ['activation','backup','update','multiplayer','trip','launch','config','game']
-const codes = ['permission','missing','timeout','connection','invalid','failure','exit']
+const codes = ['permission','missing','timeout','connection','invalid','failure','exit',
+  'disk_full','in_use','bad_image','missing_runtime','access_violation','no_memory','refused']
 const build = /^2\.\d{1,3}(?:\.\d{1,4}){1,3}(?:-hotfix\.\d{1,3})?$/
 const fields = 'seq,id,kind,locale,version,title,body,stage,code,status,response,release,revision,created,updated'
 const security = {

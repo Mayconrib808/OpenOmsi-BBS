@@ -5,7 +5,9 @@
   const steps = {review:'Em análise',planned:'Planejada',doing:'Em desenvolvimento',shipped:'Incluída',declined:'Recusada'}
   const actions = {review:'Em análise',planned:'Aceitar e planejar',doing:'Em desenvolvimento',shipped:'Incluir em versão',declined:'Recusar'}
   const stages = {activation:'Ativação',backup:'Backup',update:'Atualização',multiplayer:'Multiplayer',trip:'Preparação da viagem',launch:'Inicialização',config:'Configuração',game:'Simulador'}
-  const codes = {permission:'Acesso negado',missing:'Arquivo ausente',timeout:'Tempo esgotado',connection:'Falha de conexão',invalid:'Dados inválidos',failure:'Falha na operação',exit:'Encerramento inesperado'}
+  const codes = {permission:'Acesso negado',missing:'Arquivo ausente',timeout:'Tempo esgotado',connection:'Falha de conexão',invalid:'Dados inválidos',failure:'Falha na operação',exit:'Encerramento inesperado',
+    disk_full:'Disco sem espaço',in_use:'Arquivo em uso',bad_image:'Binário incompatível',missing_runtime:'Biblioteca ausente',
+    access_violation:'Violação de acesso à memória',no_memory:'Memória insuficiente',refused:'Conexão recusada'}
   const locales = {pt:'Português',en:'Inglês',de:'Alemão',fr:'Francês',es:'Espanhol',ru:'Russo'}
   const panel = document.querySelector('.workspace')
   const mobile = matchMedia('(max-width:950px)')
@@ -89,7 +91,7 @@
   }
   function counts() {
     const {total,waiting,doing,shipped}=totals
-    $('summary').textContent=total+(total===1?' pedido':' pedidos')+'   ·   '+waiting+' em análise   ·   '+doing+' em desenvolvimento   ·   '+shipped+' em versões publicadas'
+    $('summary').textContent=total+(total===1?' pedido':' pedidos')+'   ·   '+waiting+' em análise   ·   '+doing+' em desenvolvimento   ·   '+shipped+' em '+(shipped===1?'versão publicada':'versões publicadas')
   }
   function renderList() {
     $('list').replaceChildren()

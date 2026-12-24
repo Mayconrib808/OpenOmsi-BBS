@@ -140,13 +140,15 @@ def main():
     env_host = dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0',
                     GOTOOLCHAIN='local', GO111MODULE='off', GOEXPERIMENT='')
     # Prove the old pair is reproducible from the exact source of the approved build.
-    with tempfile.TemporaryDirectory() as verify:
-        for name in ('HostAgent.exe', 'CompanyHost.exe'):
-            flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
-            binary = Path(verify) / name
-            run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
-                 '-o', str(binary), *build.PROGRAMS[name]], cwd=ROOT / 'baseline-source/source', env=env_host)
-            assert file_sha(binary) == file_sha(host_dir / name), 'Host provenance mismatch: ' + name
+    verify = Path(os.environ['RUNNER_TEMP']) / 'reproduced-p18'
+    for name in ('HostAgent.exe', 'CompanyHost.exe'):
+        previous, rebuilt = host_dir / name, verify / name
+        print('P18', name, 'published', file_sha(previous), 'rebuilt', file_sha(rebuilt), flush=True)
+        if file_sha(previous) != file_sha(rebuilt):
+            for exe in (previous, rebuilt):
+                run(['go', 'version', '-m', str(exe)])
+                run(['go', 'tool', 'buildid', str(exe)])
+            raise RuntimeError('Host provenance mismatch: ' + name)
     host_hashes = {}
     for name in ('HostAgent.exe', 'CompanyHost.exe'):
         flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')

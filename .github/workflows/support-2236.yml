@@ -131,11 +131,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 35ce462cdce2555590ceca1a54636a7ef36ef84d
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
           cache: false
+      - name: Reproduce both previous P18 builds at the original source and output paths
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, os, shutil, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          import build
+          root = Path.cwd() / 'output/runtime/app/hosts-p18'
+          root.mkdir(parents=True)
+          keep = Path(os.environ['RUNNER_TEMP']) / 'reproduced-p18'
+          keep.mkdir()
+          env = dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0',
+                     GOTOOLCHAIN='local', GO111MODULE='off', GOEXPERIMENT='')
+          for name in ('HostAgent.exe', 'CompanyHost.exe'):
+              flags = '-s -w' + (' -H=windowsgui' if name == 'HostAgent.exe' else '')
+              subprocess.run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=' + flags,
+                              '-o', str(root / name), *build.PROGRAMS[name]], cwd=build.SOURCE, env=env, check=True)
+              print(name, hashlib.sha256((root / name).read_bytes()).hexdigest())
+              shutil.copy2(root / name, keep / name)
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          clean: true
+          persist-credentials: false
       - name: Confirm exact released 2.2.3.5.1 baseline
         shell: pwsh
         env:
@@ -149,11 +176,6 @@ jobs:
           run-id: 50553850040
           github-token: ${{ github.token }}
           path: approved
-      - uses: actions/checkout@v4
-        with:
-          ref: 35ce462cdce2555590ceca1a54636a7ef36ef84d
-          path: baseline-source
-          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: dde861826e8cc44f0dfa8e96ddb3f7645ffce394

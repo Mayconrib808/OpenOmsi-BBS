@@ -1126,6 +1126,7 @@ func main() {
 	}
 	prepareCompanyHostProcess(cmd)
 	if er = cmd.Start(); er != nil {
+		playerSupport(packageDir).fault(cfg.Language, "launch", er)
 		appendLog(logPath, "ERROR starting openOMSI: "+er.Error()+"\r\n")
 		if compatCmd != nil && compatCmd.Process != nil {
 			_ = compatCmd.Process.Kill()
@@ -1181,6 +1182,7 @@ func main() {
 	var nextTrip *TripInfo
 	var transitionTimeout <-chan time.Time
 	evaluationFrozen := false
+	closingGame := false
 	waiting := true
 	for waiting {
 		select {
@@ -1209,6 +1211,7 @@ func main() {
 			closeGameJob()
 			_ = cmd.Process.Kill()
 		case networkErr := <-multiplayerErrors:
+			closingGame = true
 			playerSupport(packageDir).fault(cfg.Language, "multiplayer", networkErr)
 			multiplayerErrors = nil
 			appendLog(logPath, "Multiplayer startup guard: "+networkErr.Error()+"\r\n")
@@ -1243,6 +1246,7 @@ func main() {
 				case er = <-childDone:
 					waiting = false
 				default:
+					closingGame = true
 					n := postOpenOMSIClose(uint32(cmd.Process.Pid))
 					appendLog(logPath, fmt.Sprintf("BCS confirmed shift %s and closed its facade; requested graceful openOMSI close on %d window(s).\r\n", trip.ShiftID, n))
 				}
@@ -1257,6 +1261,9 @@ func main() {
 	}
 	closeGameJob()
 	stopWatchers()
+	if er != nil && !closingGame && nextTrip == nil {
+		playerSupport(packageDir).fault(cfg.Language, "game", er)
+	}
 	if nextTrip == nil && baselineReadErr == nil {
 		readCurrent := func() (string, error) { b, e := os.ReadFile(bcsLog); return decodeText(b), e }
 		if text, e := readCurrent(); e == nil {
@@ -1264,7 +1271,7 @@ func main() {
 				nextTrip = &selected
 			}
 			if nextTrip == nil && closureGate.accepts(text) {
-				appendLog(logPath, "BCS completed this shift; retaining next-trip monitor for up to 15 minutes after game exit.\r\n")
+				appendLog(logPath, "BCS completed this shift; retaining next-trip monitor for up to 60 minutes after game exit.\r\n")
 				ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 				selected, ok := waitForNextBCSTrip(ctx, &nextGate, readCurrent, 500*time.Millisecond)
 				cancel()
