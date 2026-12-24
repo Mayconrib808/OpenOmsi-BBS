@@ -311,6 +311,29 @@ func TestMultiplayerWatcherIgnoresPreviousLaunchAndPartialLogLine(t *testing.T) 
 	}
 }
 
+func TestMultiplayerWatchReportsServerLostDuringStartup(t *testing.T) {
+	_, p, trip, dir := companyFixture(t)
+	path := filepath.Join(dir, "game.log")
+	old := "LAN: taking the host's world: 2026-10-06 09:20:02.00 weather clear season summer\n"
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil { t.Fatal(err) }
+	done := make(chan struct{})
+	defer close(done)
+	watch := watchMultiplayerLaunch(path, int64(len(old)), &MultiplayerPlan{Session: p.Sessions[0], Trip: trip}, done)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil { t.Fatal(err) }
+	_, err = f.WriteString("LAN: welcome after 0.05 s\nLAN: disconnected from the server: server offline\n")
+	f.Close()
+	if err != nil { t.Fatal(err) }
+	select {
+	case <-watch.Ready:
+		t.Fatal("previous launch confirmed a failed join")
+	case err := <-watch.Errors:
+		if err == nil || !strings.Contains(err.Error(), "server offline") { t.Fatal(err) }
+	case <-time.After(3 * time.Second):
+		t.Fatal("server failure was not reported")
+	}
+}
+
 func TestBBSReadyFlagWaitsForMultiplayerConfirmation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bridge.log")

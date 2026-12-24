@@ -3,7 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"strings"
 )
+
+func startsBCSSelection(line string) bool {
+	return strings.TrimSpace(line) == "Start" || strings.Contains(line, "Spielmodus:") ||
+		strings.Contains(line, "[OpenOmsi-BBS next-trip log v1]")
+}
 
 func decodeText(b []byte) string {
 	if len(b) >= 2 && b[0] == 0xff && b[1] == 0xfe {

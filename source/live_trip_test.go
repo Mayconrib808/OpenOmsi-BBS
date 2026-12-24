@@ -37,6 +37,26 @@ func TestLiveTripAcceptsActualBCSContinuationObserverBlock(t *testing.T) {
 	}
 }
 
+func TestStreamingAndLegacySelectorsInvalidateEarlierTrip(t *testing.T) {
+	first := liveTestBlock("1001", "130", "09")
+	for _, marker := range []string{"Start", "INFO Spielmodus: MULTIPLAYER", "[OpenOmsi-BBS next-trip log v1]",
+		"Schicht ID:", "Schicht ID: 1001", "Tour: 10:00 - ", "Gewählte Hof-Datei: new.hof", "Zielpfad Hof-Datei: new.hof"} {
+		text := first + marker + "\n"
+		if _, err := parseBCSLogText(text); err == nil { t.Fatalf("legacy kept old trip after %q", marker) }
+		var monitor liveTripMonitor
+		monitor.historical = map[string]bool{}
+		for _, line := range strings.Split(text, "\n") { monitor.acceptLogLine(line) }
+		if _, err := monitor.selection.selected(); err == nil { t.Fatalf("monitor kept old trip after %q", marker) }
+	}
+	for _, prefix := range []string{"Zielpfad Hof-Datei: a.hof\nSchicht ID: 1001\n", "Schicht ID: 1001\nZielpfad Hof-Datei: a.hof\n"} {
+		text := prefix + strings.SplitN(first, "\n", 2)[1]
+		if trip, err := readLiveBCSTrip(text); err != nil || trip.Hof != "a.hof" { t.Fatal(trip, err) }
+		if trip, err := readLiveBCSTrip(text + liveTestBlock("1002", "454", "04")); err != nil || trip.Hof != "" {
+			t.Fatal("new shift inherited another HOF", trip, err)
+		}
+	}
+}
+
 func TestLiveTripUsesNewestCompleteBCSSelection(t *testing.T) {
 	if liveDepartureMinute(-300) != 1435 || liveDepartureMinute(86400+300) != 5 {
 		t.Fatal("overnight departure normalization failed")

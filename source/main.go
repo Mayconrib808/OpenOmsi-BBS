@@ -164,15 +164,20 @@ func parseBCSLogText(text string) (TripInfo, error) {
 	pendingShiftID := ""
 	for i := 0; i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
-		if strings.Contains(line, "Spielmodus:") || line == "Start" {
+		if startsBCSSelection(line) {
 			cur, last = TripInfo{}, TripInfo{}
 			pendingSelectedHof, pendingTargetHof, pendingShiftID = "", "", ""
 		}
-		if m := shiftIDLine.FindStringSubmatch(line); len(m) == 2 {
-			if m[1] != pendingShiftID {
-				cur, last = TripInfo{}, TripInfo{}
+		if strings.Contains(line, "Schicht ID:") {
+			cur, last = TripInfo{}, TripInfo{}
+			pendingShiftID = ""
+			if m := shiftIDLine.FindStringSubmatch(line); len(m) == 2 {
+				pendingShiftID = m[1]
 			}
-			pendingShiftID = m[1]
+		}
+		if cur.Tour != "" && strings.Contains(line, "Hof-Datei:") {
+			cur, last = TripInfo{}, TripInfo{}
+			pendingShiftID = ""
 		}
 		if v, ok := afterMarker(line, "Gewählte Hof-Datei:"); ok {
 			pendingSelectedHof = v

@@ -47,14 +47,27 @@ type liveLogSelection struct {
 }
 
 func (s *liveLogSelection) accept(line string) {
-	if strings.TrimSpace(line) == "Start" || strings.Contains(line, "Spielmodus:") {
+	if startsBCSSelection(line) {
 		*s = liveLogSelection{}
 		return
 	}
-	if i := strings.Index(line, "Zielpfad Hof-Datei:"); i >= 0 {
-		s.hof = strings.TrimSpace(line[i+len("Zielpfad Hof-Datei:"):])
+	if strings.Contains(line, "Hof-Datei:") && s.trip.Tour != "" {
+		*s = liveLogSelection{}
 	}
-	if v := liveShiftRE.FindStringSubmatch(line); len(v) == 2 {
+	if i := strings.Index(line, "Zielpfad Hof-Datei:"); i >= 0 {
+		value := strings.TrimSpace(line[i+len("Zielpfad Hof-Datei:"):])
+		if s.trip.ID == "" {
+			s.hof = value
+		} else {
+			s.trip.Hof = value
+		}
+	}
+	if strings.Contains(line, "Schicht ID:") {
+		v := liveShiftRE.FindStringSubmatch(line)
+		if len(v) != 2 {
+			*s = liveLogSelection{}
+			return
+		}
 		s.trip = liveBCSTrip{ID: v[1], Hof: s.hof}
 		s.hof = ""
 		s.wantRoute, s.closed = false, false
@@ -76,10 +89,14 @@ func (s *liveLogSelection) accept(line string) {
 		s.trip = liveBCSTrip{ID: s.trip.ID, Hof: s.trip.Hof, Map: strings.TrimSpace(line[i+len("Karte:"):])}
 		s.wantRoute = false
 	}
-	if v := liveTourRE.FindStringSubmatch(line); len(v) == 4 {
-		s.trip.Start, s.trip.End, s.trip.Line = v[1], v[2], strings.TrimSpace(v[3])
+	if strings.Contains(line, "Tour:") {
+		s.trip.Start, s.trip.End, s.trip.Line = "", "", ""
 		s.trip.Route, s.trip.Tour = "", ""
-		s.wantRoute = true
+		s.wantRoute = false
+		if v := liveTourRE.FindStringSubmatch(line); len(v) == 4 {
+			s.trip.Start, s.trip.End, s.trip.Line = v[1], v[2], strings.TrimSpace(v[3])
+			s.wantRoute = true
+		}
 	}
 }
 
@@ -648,7 +665,7 @@ func (m *liveTripMonitor) rememberShift(id string) {
 
 func (m *liveTripMonitor) acceptLogLine(line string) {
 	if !m.selection.wantRoute && !strings.Contains(line, "Schicht") && !strings.Contains(line, "Karte:") &&
-		!strings.Contains(line, "Tour:") && !strings.Contains(line, "Zielpfad Hof-Datei:") {
+		!strings.Contains(line, "Tour:") && !strings.Contains(line, "Hof-Datei:") && !startsBCSSelection(line) {
 		return
 	}
 	if v := liveShiftRE.FindStringSubmatch(line); len(v) == 2 && !m.closed && !m.closeObserved {
