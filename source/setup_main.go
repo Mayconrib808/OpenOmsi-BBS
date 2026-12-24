@@ -334,7 +334,9 @@ func main() {
 		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
 	}
 	prepareConsole()
-	c := readInstalledConfig(dir)
+	c, configErr := readInstalledConfigChecked(dir)
+	c.Language = initialSetupLanguage(c)
+	if configErr != nil { fmt.Fprintln(os.Stderr, setupText(c.Language, "config_error"), configErr) }
 	u := &setupUI{bufio.NewScanner(os.Stdin), c.Language, dir}
 	fmt.Printf("OpenOMSI BCS Bridge v%s - by %s\n", bridgeVersion, bridgeAuthor)
 	if len(os.Args) > 1 {

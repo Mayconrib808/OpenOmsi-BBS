@@ -150,14 +150,10 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	}
 	backup := filepath.Join(folder, nativeFallbackBackupName)
 	original, err := os.ReadFile(backup)
-	if os.IsNotExist(err) {
-		if setupNativeSelected(dir, c) { return false, fmt.Errorf("%s", setupText(c.Language, "native_manual")) }
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+	manual := os.IsNotExist(err)
+	if err != nil && !manual { return false, err }
 	if !setupNativeSelected(dir, c) {
+		if manual { return false, nil }
 		return false, fmt.Errorf("BCS native selection was changed externally; preserved its original backup")
 	}
 	path := filepath.Join(folder, "config.cfg")
@@ -175,16 +171,26 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 		return false, fmt.Errorf("native selection changed before restore")
 	}
 	// The player may have edited unrelated preferences since activation.
-	if _, err = nativeBCSFallbackBytes(original, c.Root, adapter); err != nil { return false, err }
+	if !manual {
+		if _, err = nativeBCSFallbackBytes(original, c.Root, adapter); err != nil { return false, err }
+	}
 	if _, err = nativeBCSFallbackBytes(current, c.Root, adapter); err != nil { return false, err }
 	prior := bytes.Split(bytes.ReplaceAll(original, []byte("\r\n"), []byte("\n")), []byte("\n"))
 	sep := []byte("\n")
 	if bytes.Contains(current, []byte("\r\n")) { sep = []byte("\r\n") }
 	lines := bytes.Split(current, sep)
-	lines[49], lines[50] = prior[49], prior[50]
+	if manual {
+		// No automatic fallback backup exists. Only the enable flag belongs
+		// to this deactivation, so keep the manually selected adapter path.
+		lines[50] = []byte("false")
+	} else {
+		lines[49], lines[50] = prior[49], prior[50]
+	}
 	if err = writeNativeBCSConfigAtomically(path, bytes.Join(lines, sep), st.Mode()); err != nil {
 		return false, err
 	}
+	if setupNativeSelected(dir, c) { return false, fmt.Errorf("%s", setupText(c.Language, "native_manual")) }
+	if manual { return true, nil }
 	if err = os.Remove(backup); err != nil {
 		return true, fmt.Errorf("previous BCS settings restored, but backup cleanup failed: %w", err)
 	}

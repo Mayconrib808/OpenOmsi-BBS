@@ -324,6 +324,12 @@ func TestNativeBCSAccessDeniedFallbackBacksUpAndRestoresExactSettings(t *testing
 	if _, err := os.Stat(filepath.Join(bcs, nativeFallbackBackupName)); !os.IsNotExist(err) {
 		t.Fatal("successful restore retained stale backup", err)
 	}
+	if err := os.WriteFile(config, updated, 0644); err != nil { t.Fatal(err) }
+	restored, err = restoreNativeBCSFallback(dir, c, nil)
+	if err != nil || !restored || setupNativeSelected(dir, c) { t.Fatalf("manual adapter still enabled: %v", err) }
+	after, err := os.ReadFile(config)
+	want := bytes.Replace(updated, []byte("\r\ntrue\r\n"), []byte("\r\nfalse\r\n"), 1)
+	if err != nil || !bytes.Equal(after, want) { t.Fatal("manual deactivation changed unrelated settings") }
 }
 
 func TestNativeBCSFallbackRejectsUnknownConfigurationWithoutWrite(t *testing.T) {

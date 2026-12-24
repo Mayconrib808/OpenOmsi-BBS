@@ -451,7 +451,7 @@ func (g *setupGUI) finish() {
 		g.cancel = nil
 	}
 	g.busyState(false)
-	if g.closePending && result.updateInstaller == "" {
+	if g.closePending && (result.updateInstaller == "" || result.err != nil) {
 		g.closePending = false
 		if result.err == nil || errors.Is(result.err, context.Canceled) {
 			guiUser.NewProc("PostMessageW").Call(g.window, guiWMClose, 0, 0)
@@ -545,11 +545,18 @@ func (g *setupGUI) saveAndActivate() {
 		}()
 		if err := ctx.Err(); err != nil { return guiResult{err: err} }
 		if setupNativeSelected(g.dir, c) {
-			err := prepareSetupNativeTrip(g.dir, c)
+			err := prepareVerifiedNativeTrip(g.dir, c)
 			if errors.Is(err, os.ErrPermission) && !isElevated() && ctx.Err() == nil {
 				err = elevateSetup("native-prepare", c.Language)
 			}
-			return guiResult{config: c, status: setupNativeActivationState(c, true), err: err}
+			if err != nil { return guiResult{err: err} }
+			status, checkErr := setupCurrentState(g.dir, c, newWindowsRegistry())
+			if checkErr != nil {
+				// The native activation has already committed. Keep its settings.
+				logSetup(g.dir, "native-status", checkErr)
+				status = g.text("failed") + checkErr.Error()
+			}
+			return guiResult{config: c, status: status}
 		}
 		var err error
 		if isElevated() {
@@ -1031,10 +1038,12 @@ func runSetupGUI(dir string, smoke bool) error {
 		guiSetText(g.root, `C:\Smoke\OMSI 2`)
 		guiSetText(g.executable, `C:\Smoke\openomsi.exe`)
 		guiSetText(g.player, "SmokeTest")
+		guiSetText(g.status, "Persistent diagnostic")
 		guiUser.NewProc("SendMessageW").Call(g.autoStart, guiBMSetCheck, 0, 0)
 		for i, lang := range setupLanguages {
 			guiUser.NewProc("SendMessageW").Call(g.language, 0x014E, uintptr(i), 0)
 			g.command(guiIDLanguage)
+			if guiText(g.status) != "Persistent diagnostic" { return fmt.Errorf("changing language discarded a diagnostic") }
 			if g.config.Language != lang || guiText(g.root) != `C:\Smoke\OMSI 2` || guiText(g.player) != "SmokeTest" {
 				guiUser.NewProc("DestroyWindow").Call(g.window)
 				return fmt.Errorf("GUI language switch lost the form")
@@ -1077,7 +1086,7 @@ func runSetupGUI(dir string, smoke bool) error {
 				// A user can upgrade directly from any prior release. The
 				// changelog tour must include every unseen milestone, but
 				// never replay one the user already acknowledged. The new
-				// 2.2.3.5 chapter precedes the complete Hotfix 2 history.
+				// 2.2.3.6 chapter precedes the complete prior history.
 				for _, tc := range []struct {
 					from   string
 					want   int
@@ -1119,7 +1128,7 @@ func runSetupGUI(dir string, smoke bool) error {
 					{"2.2.2.4-hotfix.2", 16, "2.2.3.6"},
 				} {
 					sections := selectLogSections(tc.from)
-					for i, label := range []string{"2.2.3.5.1", "2.2.3.5", "2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.2 HOTFIX 1", "2.2.3.2 • OPENOMSI 0.3.50", "2.2.3.1 • OPENOMSI 0.3.49", "🚌 2.2.3 HOTFIX 2", "♿ 2.2.3 HOTFIX 1", "♿ 2.2.3 • CADEIRANTES", "2.2.2.4 HOTFIX 5 • EMBARQUE", "2.2.2.4 HOTFIX 4 • ROTA P16"} {
+					for i, label := range []string{"2.2.3.6", "2.2.3.5.1", "2.2.3.5", "2.2.3.4 HOTFIX 2", "2.2.3.4 HOTFIX 1", "2.2.3.4 • OPENOMSI 0.3.60.1", "2.2.3.3 • OPENOMSI 0.3.52", "2.2.3.2 HOTFIX 1", "2.2.3.2 • OPENOMSI 0.3.50", "2.2.3.1 • OPENOMSI 0.3.49", "🚌 2.2.3 HOTFIX 2", "♿ 2.2.3 HOTFIX 1", "♿ 2.2.3 • CADEIRANTES", "2.2.2.4 HOTFIX 5 • EMBARQUE", "2.2.2.4 HOTFIX 4 • ROTA P16"} {
 						if i < len(sections) && sections[i].label.pt != label {
 							return fmt.Errorf("changelog from %q has wrong release order at %d", tc.from, i)
 						}
@@ -1127,7 +1136,7 @@ func runSetupGUI(dir string, smoke bool) error {
 					if len(sections) != tc.want {
 						return fmt.Errorf("changelog from %q expected %d chapters, got %d", tc.from, tc.want, len(sections))
 					}
-					if tc.want > 0 && (sections[0].label.pt != tc.newest || (tc.from == "2.2.2-hotfix.3" && sections[24].label.pt != "🚌 2.2.2.1 • NOVIDADES")) {
+					if tc.want > 0 && (sections[0].label.pt != tc.newest || (tc.from == "2.2.2-hotfix.3" && sections[25].label.pt != "🚌 2.2.2.1 • NOVIDADES")) {
 						return fmt.Errorf("changelog from %q has missing or wrong cumulative sections", tc.from)
 					}
 				}
