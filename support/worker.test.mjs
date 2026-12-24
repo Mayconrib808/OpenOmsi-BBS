@@ -93,3 +93,28 @@ test('service-only endpoints require the original key, never the verifier',async
   env.ADMIN_KEY_SHA256='bad'
   await call('POST','items',owner,ticket,503)
 })
+
+test('team cleanup only clears selected, unchanged closed items and keeps the player receipt',async t=>{
+  const {call,db}=fixture(t)
+  const other='f'.repeat(32)
+  await call('POST','items',owner,ticket)
+  await call('POST','items',owner,{...fault,id:other})
+  const items=[{id,revision:1},{id:other,revision:1}]
+  await call('DELETE','admin/closed',owner,{items},401)
+  await call('DELETE','admin/closed',admin,{items:[]},400)
+  await call('DELETE','admin/closed',admin,{items:Array(41).fill(items[0])},400)
+  assert.equal((await call('DELETE','admin/closed',admin,{items})).removed,0)
+  const decision={revision:1,status:'declined',response:'Precisamos de mais testes.',release:''}
+  await call('PATCH','admin/'+id,admin,decision)
+  assert.equal((await call('DELETE','admin/closed',admin,{items})).removed,0)
+  items[0].revision=2
+  assert.equal((await call('DELETE','admin/closed',admin,{items})).removed,1)
+  const remaining=await call('GET','admin',admin)
+  assert.equal(remaining.totals.total,1)
+  assert.equal(remaining.items[0].id,other)
+  assert.equal(db.prepare('SELECT body FROM requests WHERE id=?').get(id).body,'')
+  assert.equal((await call('GET','items/'+id,owner)).response,decision.response)
+  await call('PATCH','admin/'+id,admin,{...decision,revision:2},409)
+  await call('DELETE','items/'+id,owner)
+  await call('GET','items/'+id,owner,null,404)
+})

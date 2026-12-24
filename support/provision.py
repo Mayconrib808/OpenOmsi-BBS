@@ -1,9 +1,4 @@
-"""First installation of the dedicated OpenOmsi support service.
-
-The existing updater, relay, DNS settings and all other services are outside
-this operation. Abort if any component already exists, even after a partial
-deployment. The runner never receives the console's authentication key.
-"""
+"""Update only the previously provisioned support Worker and its existing namespace."""
 import json
 import os
 from pathlib import Path
@@ -42,10 +37,10 @@ def cloud(path):
     return value
 
 
-def ensure_absent():
+def verify_service():
     scripts=cloud('/workers/scripts')
-    if not isinstance(scripts['result'],list) or any(s.get('id')==NAME for s in scripts['result']):
-        raise SystemExit('The support service name is not available')
+    if not isinstance(scripts['result'],list) or not any(s.get('id')==NAME for s in scripts['result']):
+        raise SystemExit('The existing support service was not found')
     meta=scripts.get('result_info') or {}
     if meta.get('total_count',len(scripts['result']))!=len(scripts['result']):
         raise SystemExit('Cannot confirm the service name is unused')
@@ -81,8 +76,10 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         work=Path(folder)
         prepare(work,digest)
-        domain=ensure_absent()
-        print('Integration permissions and new resource names checked.',flush=True)
+        domain=verify_service()
+        if domain!='https://openomsi-bbs-central.maycongamesmaximo.workers.dev':
+            raise SystemExit('Unexpected service domain')
+        print('Dedicated service and domain matched.',flush=True)
         result=subprocess.run([cli,'deploy'],cwd=work,env=dict(os.environ,WRANGLER_SEND_METRICS='false'),
                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
         if result.returncode!=0:

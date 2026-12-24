@@ -102,6 +102,10 @@ def local_check():
                 path='/v1/items/'+data['id']
                 api(path,secrets.token_hex(32),expected=404)
                 assert api(path,owner)['response']==change['response']
+                cleanup={'items':[{'id':data['id'],'revision':2}]}
+                assert api('/v1/admin/closed',key,cleanup,'DELETE')['removed']==1
+                assert api('/v1/admin',key)['totals']['total']==0
+                assert api(path,owner)['release']=='2.2.3.7'
                 api(path,owner,method='DELETE')
                 assert api('/v1/admin',key)['totals']['total']==0
                 print('Local Worker passed', 'private SQLite' if dedicated else 'D1', 'authentication, receipt, decision and deletion')

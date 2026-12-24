@@ -76,7 +76,7 @@ async function route(req,env) {
       const q=(url.searchParams.get('q')||'').trim()
       if (!Number.isSafeInteger(before)||before<1||(status&&!statuses.includes(status))||
           (kind&&!['idea','fault'].includes(kind))||!clean(q,0,80)) return fail(400)
-      const where=['seq < ?'], values=[before]
+      const where=["(title<>'' OR stage<>'')",'seq < ?'], values=[before]
       if (status) { where.push('status=?'); values.push(status) }
       if (kind) { where.push('kind=?'); values.push(kind) }
       if (q) {
@@ -84,8 +84,22 @@ async function route(req,env) {
         values.push(q)
       }
       const {results}=await db.prepare('SELECT '+fields+' FROM requests WHERE '+where.join(' AND ')+' ORDER BY seq DESC LIMIT 41').bind(...values).all()
-      const totals=await db.prepare("SELECT count(*) AS total, count(CASE WHEN status='review' THEN 1 END) AS waiting, count(CASE WHEN status='doing' THEN 1 END) AS doing, count(CASE WHEN status='shipped' THEN 1 END) AS shipped FROM requests").first()
+      const totals=await db.prepare("SELECT count(*) AS total, count(CASE WHEN status='review' THEN 1 END) AS waiting, count(CASE WHEN status='doing' THEN 1 END) AS doing, count(CASE WHEN status='shipped' THEN 1 END) AS shipped FROM requests WHERE title<>'' OR stage<>''").first()
       return json({items:results.slice(0,40), more:results.length>40, totals})
+    }
+    // Remove the reviewed content from the inbox. A player who has been
+    // offline still needs the last decision, including the reason or release.
+    if (path==='/v1/admin/closed' && req.method==='DELETE') {
+      const v=await body(req)
+      if (!exact(v,['items']) || !Array.isArray(v.items) || !v.items.length || v.items.length>40 ||
+          !v.items.every(i=>exact(i,['id','revision']) && typeof i.id==='string' &&
+             /^[0-9a-f]{32}$/.test(i.id) && Number.isSafeInteger(i.revision) && i.revision>0)) return fail(400)
+      const pairs=v.items.map(()=>'(id=? AND revision=?)').join(' OR ')
+      const {results}=await db.prepare(
+        "UPDATE requests SET title='',body='',stage='',code='' WHERE status IN ('declined','shipped') "+
+        "AND (title<>'' OR stage<>'') AND ("+pairs+") RETURNING id"
+      ).bind(...v.items.flatMap(i=>[i.id,i.revision])).all()
+      return json({removed:results.length})
     }
     const match=path.match(/^\/v1\/admin\/([a-f0-9]{32})$/)
     if (!match || req.method!=='PATCH') return fail(404)
@@ -93,7 +107,7 @@ async function route(req,env) {
     if (!exact(v,['revision','status','response','release']) || !Number.isSafeInteger(v.revision) ||
         !statuses.includes(v.status) || !clean(v.response,v.status==='declined'?5:0,1200) ||
         typeof v.release!=='string' || (v.status==='shipped'?!build.test(v.release):v.release!=='')) return fail(400)
-    const updated=await db.prepare('UPDATE requests SET status=?,response=?,release=?,updated=?,revision=revision+1 WHERE id=? AND revision=? RETURNING '+fields)
+    const updated=await db.prepare('UPDATE requests SET status=?,response=?,release=?,updated=?,revision=revision+1 WHERE id=? AND revision=? AND (length(title)>0 OR length(stage)>0) RETURNING '+fields)
       .bind(v.status,v.response.trim(),v.release,now,match[1],v.revision).first()
     return updated ? json(updated) : fail(409)
   }

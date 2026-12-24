@@ -1,4 +1,4 @@
-name: Provision the separate OpenOmsi support service
+name: Update the separate OpenOmsi support service
 on:
   push:
     branches: [ops/central-openomsi]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   central:
-    if: github.repository == 'Mayconrib808/OpenOmsi-BBS' && github.ref == 'refs/heads/ops/central-openomsi' && contains(github.event.head_commit.message, '[first-install]')
+    if: github.repository == 'Mayconrib808/OpenOmsi-BBS' && github.ref == 'refs/heads/ops/central-openomsi' && contains(github.event.head_commit.message, '[inbox-update]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -30,8 +30,10 @@ jobs:
           echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
           python support/test_local_worker.py --dedicated
-      - name: Create only the new inbox and dedicated Worker
+      - name: Update only the existing support service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python support/provision.py
+      - name: Verify the public player API with one temporary synthetic ticket
+        run: node support/probe.mjs
