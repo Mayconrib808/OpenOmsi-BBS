@@ -30,7 +30,7 @@ TEST_COMMON = (
     "paths.go version.go company.go company_content.go company_clock.go company_directory.go company_host.go company_host_population.go company_gateway.go company_gateway_live.go company_gateway_protocol.go company_gateway_ws.go company_gateway_files.go company_host_tunnel.go host_config.go host_agent.go multiplayer.go setup_ui.go company_setup.go profile_store.go"
 ).split()
 TEST_FILES = (
-    "support_test.go "
+    "support_test.go support_roundtrip_test.go "
 	"dynamic_host_update_test.go coop_compatibility_test.go "
     "coop_update_test.go setup_updates_test.go bridge_update_ready_test.go bridge_update_setup_test.go driver_test.go live_trip_test.go bcs_trip_log_patch_test.go bridge_update_test.go session_test.go setup_test.go diagnostics_test.go launch_session_test.go session_transition_test.go openomsi_compatibility_test.go company_host_share_test.go setup_gui_model_test.go setup_server_status_test.go weather_test.go startup_ack_test.go "
     "timetable_test.go timetable_endpoints_test.go regression_test.go pedepe_native_test.go "

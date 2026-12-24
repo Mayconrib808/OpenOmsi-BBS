@@ -1,5 +1,6 @@
 name: OpenOmsi player support checks
 on:
+  workflow_call:
   push:
     branches: [feature/suporte-2236]
 env:
@@ -33,6 +34,8 @@ jobs:
         run: node --test support/worker.test.mjs
       - run: python -m pip install cryptography
       - name: Bridge unit tests and vet
+        env:
+          BRIDGE_TEST_SUPPORT_NODE: '1'
         run: |
           set -o pipefail
           python scripts/build_2203.py --tests-only 2>&1 | tee check.log || {
@@ -116,8 +119,26 @@ jobs:
           path: panel-previews/*.png
           retention-days: 14
           if-no-files-found: error
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test the API and D1 schema on the local Workers runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/local-worker" --no-audit --no-fund wrangler@4
+          export PATH="$RUNNER_TEMP/local-worker/node_modules/.bin:$PATH"
+          wrangler --version
+          python support/test_local_worker.py
   package:
-    needs: [check, panel]
+    needs: [check, panel, worker]
     if: contains(github.event.head_commit.message, '[candidate]')
     env:
       OMSI_NO_UPDATE: '1'
