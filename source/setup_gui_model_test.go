@@ -313,6 +313,14 @@ func TestNativeBCSAccessDeniedFallbackBacksUpAndRestoresExactSettings(t *testing
 	updated = bytes.Replace(updated, []byte("saved-option-17"), []byte("player-changed-17"), 1)
 	original = bytes.Replace(original, []byte("saved-option-17"), []byte("player-changed-17"), 1)
 	if err := os.WriteFile(config, updated, 0644); err != nil { t.Fatal(err) }
+	changed := append(append([]byte(nil), updated...), []byte("\r\nchanged-during-check")...)
+	if _, err := restoreNativeBCSFallback(dir, c, func(string) error {
+		return os.WriteFile(config, changed, 0644)
+	}); err == nil { t.Fatal("concurrent BCS edit was lost") }
+	if disk, err := os.ReadFile(config); err != nil || !bytes.Equal(disk, changed) {
+		t.Fatal("concurrent settings overwritten", err)
+	}
+	if err := os.WriteFile(config, updated, 0644); err != nil { t.Fatal(err) }
 	restored, err := restoreNativeBCSFallback(dir, c, nil)
 	if err != nil || !restored {
 		t.Fatalf("native deactivation could not restore previous BCS preferences: %v", err)
@@ -339,6 +347,7 @@ func TestNativeBCSFallbackRejectsUnknownConfigurationWithoutWrite(t *testing.T) 
 	good := []byte(strings.Join(lines, "\n"))
 	for _, data := range [][]byte{
 		[]byte("short\nconfig"),
+		[]byte(strings.Replace(string(good), "\n", "\r\n", 1)),
 		[]byte("\xef\xbb\xbf" + string(good)),
 		[]byte(strings.ReplaceAll(string(good), root, `C:\AnotherRoot`)),
 		[]byte(strings.ReplaceAll(string(good), "false", "unknown")),

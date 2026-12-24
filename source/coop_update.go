@@ -63,22 +63,28 @@ func existingCoopBundle(dir string, spec coopDistribution) bool {
 	return existingCoopBundleContext(context.Background(), dir, spec)
 }
 
+func coopSourceFile(dir, name string, fullPaths bool) (string, bool) {
+	if (!fullPaths && !strings.HasPrefix(name, bundledCoopFolder+"/")) || name == ".." || name == "." || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") || strings.Contains(name, ":") || filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))) != name {
+		return "", false
+	}
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	for parent := filepath.Dir(path); parent != filepath.Clean(dir); parent = filepath.Dir(parent) {
+		info, err := os.Lstat(parent)
+		if filepath.Dir(parent) == parent || err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", false
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return path, true
+}
+
 func existingCoopBundleContext(ctx context.Context, dir string, spec coopDistribution) bool {
 	for name, digest := range spec.Files {
-		if (!spec.FullPaths && !strings.HasPrefix(name, bundledCoopFolder+"/")) || name == ".." || name == "." || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") || strings.Contains(name, ":") || filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))) != name {
-			return false
-		}
-		path := filepath.Join(dir, filepath.FromSlash(name))
-		for parent := filepath.Dir(path); parent != filepath.Clean(dir); parent = filepath.Dir(parent) {
-			info, err := os.Lstat(parent)
-			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-				return false
-			}
-		}
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			return false
-		}
+		path, ok := coopSourceFile(dir, name, spec.FullPaths)
+		if !ok { return false }
 		file, err := os.Open(path)
 		if err != nil {
 			return false
@@ -225,29 +231,41 @@ func downloadCoopDistribution(ctx context.Context, client *http.Client, origin s
 }
 
 func downloadCoopPart(ctx context.Context, client *http.Client, origin string, part coopDistributionPart, cache string) ([]byte, error) {
+	if err := ctx.Err(); err != nil { return nil, err }
 	path := filepath.Join(cache, part.SHA256+".bin")
 	if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size() == part.Size {
 		if old, e := os.ReadFile(path); e == nil && int64(len(old)) == part.Size && fmt.Sprintf("%x", sha256.Sum256(old)) == part.SHA256 {
 			return old, nil
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/packages/"+part.SHA256+".bin", nil)
-	if err != nil {
-		return nil, err
+	partial := path + ".part"
+	var offset int64
+	if st, err := os.Lstat(partial); err == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() < part.Size {
+		offset = st.Size()
 	}
-	req.Header.Set("User-Agent", "OpenOmsi-BBS-Updater/"+bridgeVersion)
-	response, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
+	asset := bridgeReleaseFile{URL: origin + "/packages/" + part.SHA256 + ".bin", SHA256: part.SHA256, Size: part.Size}
+	response, offset, err := openUpdateStream(ctx, client, asset, partial, offset)
+	if err != nil { return nil, err }
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || (response.ContentLength >= 0 && response.ContentLength != part.Size) {
-		return nil, fmt.Errorf("download do Cooperativo retornou tamanho ou status inesperado")
+	var buf bytes.Buffer
+	buf.Grow(int(part.Size) + 1)
+	if offset > 0 {
+		prefix, e := os.Open(partial)
+		if e != nil { return nil, e }
+		_, e = io.CopyN(&buf, prefix, offset)
+		prefix.Close()
+		if e != nil { return nil, e }
 	}
-	content, err := io.ReadAll(io.LimitReader(response.Body, part.Size+1))
-	if err != nil {
+	_, err = io.Copy(&buf, io.LimitReader(response.Body, part.Size-offset+1))
+	content := buf.Bytes()
+	n := int64(len(content))
+	if err != nil || n < part.Size {
+		if n > offset && n < part.Size { _ = writeSetupAtomic(partial, content) }
+		if ctx.Err() != nil { return nil, ctx.Err() }
+		if err == nil { err = io.ErrUnexpectedEOF }
 		return nil, err
 	}
+	_ = os.Remove(partial)
 	if int64(len(content)) != part.Size || fmt.Sprintf("%x", sha256.Sum256(content)) != part.SHA256 {
 		return nil, fmt.Errorf("parte do Cooperativo não passou na verificação SHA-256")
 	}
@@ -341,7 +359,8 @@ func pruneCoopCache(cache string, spec coopDistribution) {
 	entries, _ := os.ReadDir(cache)
 	for _, entry := range entries {
 		name := entry.Name()
-		if keep[name] || !strings.HasSuffix(name, ".bin") || !coopDigestValid(strings.TrimSuffix(name, ".bin")) {
+		chunk := strings.TrimSuffix(name, ".part")
+		if keep[name] || !strings.HasSuffix(chunk, ".bin") || !coopDigestValid(strings.TrimSuffix(chunk, ".bin")) {
 			continue
 		}
 		info, e := entry.Info()
@@ -352,15 +371,15 @@ func pruneCoopCache(cache string, spec coopDistribution) {
 }
 
 func loadBundledCoopUpdate(ctx context.Context, dir string, progress func(int64, int64)) (map[string]updateData, func(), error) {
-	if existingCoopBundle(dir, bundledCoopDistribution) {
+	if existingCoopBundleContext(ctx, dir, bundledCoopDistribution) {
 		return nil, func() {}, nil
 	}
+	if err := ctx.Err(); err != nil { return nil, nil, err }
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return nil, nil, err
 	}
 	client := bridgeUpdateClient()
-	client.Timeout = 0
 	cache = filepath.Join(cache, "OpenOmsi-BBS", "Coop-0.3.41")
 	if err = os.MkdirAll(cache, 0700); err != nil {
 		return nil, nil, err
@@ -417,11 +436,13 @@ func createCoopBackup(dir, target string, spec coopDistribution) error {
 func createCoopBackupContext(ctx context.Context, dir, target string, spec coopDistribution) (err error) {
 	spec = coopBackupSpec(spec)
 	if len(spec.Files) == 0 { return fmt.Errorf("empty Coop manifest") }
-	if !existingCoopBundleContext(ctx, dir, spec) {
+	if validateCoopBackup(ctx, target, spec, "", nil) == nil {
+		if existingCoopBundleContext(ctx, dir, spec) { return nil }
 		if ctx.Err() != nil { return ctx.Err() }
 		return fmt.Errorf("a versão modificada foi alterada; restaure o Cooperativo incluído antes de criar outro backup")
 	}
-	if validateCoopBackup(ctx, target, spec, "", nil) == nil { return nil }
+	// When creating or repairing a backup, check every digest during the
+	// actual copy. The complete ZIP is re-read before it can replace target.
 	if err := ctx.Err(); err != nil { return err }
 	if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
@@ -445,7 +466,9 @@ func createCoopBackupContext(ctx context.Context, dir, target string, spec coopD
 			return err
 		}
 		var src *os.File
-		src, err = os.Open(filepath.Join(dir, filepath.FromSlash(name)))
+		path, ok := coopSourceFile(dir, name, spec.FullPaths)
+		if !ok { return fmt.Errorf("arquivo inválido no Cooperativo: %s", name) }
+		src, err = os.Open(path)
 		if err != nil {
 			return err
 		}

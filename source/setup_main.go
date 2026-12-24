@@ -122,7 +122,8 @@ func logSetup(dir, action string, e error) {
 	fmt.Fprintf(f, "%s v%s by %s %s: %v\r\n", time.Now().Format(time.RFC3339), bridgeVersion, bridgeAuthor, action, e)
 }
 func adminAction(dir, action string) error {
-	c := readInstalledConfig(dir)
+	c, readErr := readInstallationSettings(dir, false)
+	if readErr != nil { return readErr }
 	if action != "activate" && action != "deactivate" && action != "native-prepare" {
 		return fmt.Errorf("unknown admin action")
 	}

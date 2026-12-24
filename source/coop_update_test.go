@@ -119,6 +119,46 @@ func TestCumulativeNativeMemberLargerThanOld128MiBLimit(t *testing.T) {
 	}
 }
 
+func TestCoopResumeInterruptedChunk(t *testing.T) {
+	full := []byte("0123456789")
+	part := coopDistributionPart{SHA256: fmt.Sprintf("%x", sha256.Sum256(full)), Size: int64(len(full))}
+	for _, mode := range []string{"resume", "ignored", "corrupt"} {
+		t.Run(mode, func(t *testing.T) {
+			cache := t.TempDir()
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Header.Get("Range") {
+				case "":
+					w.Header().Set("Content-Length", "10")
+					_, _ = w.Write(full[:4]) // Simulate an interrupted response.
+				case "bytes=4-":
+					if mode == "ignored" {
+						_, _ = w.Write(full)
+						return
+					}
+					w.Header().Set("Content-Range", "bytes 4-9/10")
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = w.Write(full[4:])
+				default:
+					t.Error("invalid resume offset")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer s.Close()
+			get := func() ([]byte, error) { return downloadCoopPart(context.Background(), s.Client(), s.URL, part, cache) }
+			if _, err := get(); err == nil { t.Fatal("accepted incomplete chunk") }
+			partial := filepath.Join(cache, part.SHA256+".bin.part")
+			if mode == "corrupt" {
+				if err := os.WriteFile(partial, []byte("xxxx"), 0600); err != nil { t.Fatal(err) }
+			}
+			data, err := get()
+			if mode == "corrupt" {
+				if err == nil { t.Fatal("resumed chunk with invalid prefix accepted") }
+			} else if err != nil || !bytes.Equal(data, full) { t.Fatal("failed to resume", err) }
+			if _, err := os.Stat(partial); !os.IsNotExist(err) { t.Fatal("stale partial chunk") }
+		})
+	}
+}
+
 func TestCoopDownloadRechecksCacheAndRejectsChangedPart(t *testing.T) {
 	data, spec := coopFixture(t)
 	parts := map[string][]byte{}

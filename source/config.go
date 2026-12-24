@@ -52,6 +52,9 @@ func readConfigChecked(path string) (Config, error) {
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		line := strings.TrimSpace(strings.TrimPrefix(s.Text(), "\ufeff"))
+		if strings.IndexByte(line, 0) >= 0 {
+			return c, fmt.Errorf("invalid binary configuration")
+		}
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
 			continue
 		}

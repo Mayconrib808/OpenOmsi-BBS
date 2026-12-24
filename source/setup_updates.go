@@ -146,6 +146,38 @@ func checkBridgeRelease(ctx context.Context, client *http.Client, origin string)
 	return &release, nil
 }
 
+// Use the same Range validation for the installer and for every Coop chunk.
+// A normal HTTP 200 means the server sent the entire file.
+func openUpdateStream(ctx context.Context, client *http.Client, asset bridgeReleaseFile, partial string, offset int64) (*http.Response, int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	if err != nil { return nil, 0, err }
+	req.Header.Set("User-Agent", "OpenOmsi-BBS-Updater/"+bridgeVersion)
+	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 { req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset)) }
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil { return nil, 0, ctx.Err() }
+		return nil, 0, fmt.Errorf("update download failed: %w", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		offset = 0 // The server ignored Range. Start clean.
+	case resp.StatusCode == http.StatusPartialContent && offset > 0 &&
+		resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", offset, asset.Size-1, asset.Size):
+	default:
+		resp.Body.Close()
+		if offset > 0 && (resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || resp.StatusCode == http.StatusPartialContent) {
+			_ = os.Remove(partial)
+		}
+		return nil, 0, fmt.Errorf("update download has an unexpected status or range")
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength != asset.Size-offset {
+		resp.Body.Close()
+		return nil, 0, fmt.Errorf("update download has an unexpected size")
+	}
+	return resp, offset, nil
+}
+
 func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridgeReleaseFile, directory string) (path string, err error) {
 	if asset.Size < 2 || asset.Size > updateDownloadLimit {
 		return "", fmt.Errorf("invalid update size")
@@ -165,30 +197,9 @@ func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridg
 	if st, e := os.Lstat(partial); e == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() < asset.Size {
 		offset = st.Size()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	resp, offset, err := openUpdateStream(ctx, client, asset, partial, offset)
 	if err != nil { return "", err }
-	req.Header.Set("Accept-Encoding", "identity")
-	if offset > 0 { req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset)) }
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil { return "", ctx.Err() }
-		return "", fmt.Errorf("update download failed: %w", err)
-	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
-		offset = 0 // The server ignored Range. Start clean.
-	case resp.StatusCode == http.StatusPartialContent && offset > 0 &&
-		resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", offset, asset.Size-1, asset.Size):
-	default:
-		if offset > 0 && (resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || resp.StatusCode == http.StatusPartialContent) {
-			_ = os.Remove(partial)
-		}
-		return "", fmt.Errorf("update download has an unexpected status or range")
-	}
-	if resp.ContentLength >= 0 && resp.ContentLength != asset.Size-offset {
-		return "", fmt.Errorf("update download has an unexpected size")
-	}
 	f, err := os.CreateTemp(directory, ".bridge-download-*.tmp")
 	if err != nil {
 		return "", err

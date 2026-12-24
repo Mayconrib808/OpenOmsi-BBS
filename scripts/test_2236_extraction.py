@@ -17,6 +17,8 @@ ui.EnumChildWindows.argtypes = [w.HWND, visitor, w.LPARAM]
 ui.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 ui.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
 ui.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+ui.GetDlgItem.argtypes = [w.HWND, c.c_int]
+ui.GetDlgItem.restype = w.HWND
 ui.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
 warnings = {
@@ -95,7 +97,15 @@ def check(exe, archive, lang):
                 if dialog:
                     body = read_dialog(dialog)
                     if warnings[lang] in body and "Setup.exe" in body:
-                        ui.PostMessageW(dialog, 0x111, 1, 0)  # WM_COMMAND, IDOK
+                        button = ui.GetDlgItem(dialog, 1)  # IDOK
+                        assert button, "Missing OK button"
+                        assert ui.PostMessageW(button, 0xF5, 0, 0)  # BM_CLICK
+                        try:
+                            child.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            # An inactive desktop may ignore BM_CLICK.
+                            if dialog_for(child) == dialog:
+                                assert ui.PostMessageW(dialog, 0x10, 0, 0)  # WM_CLOSE
                         break
                 time.sleep(0.08)
             else:

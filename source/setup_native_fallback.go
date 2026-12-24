@@ -61,6 +61,8 @@ func nativeBCSFallbackBytes(data []byte, root, adapter string) ([]byte, error) {
 	end := []byte("\r\n")
 	if !bytes.Contains(data, end) {
 		end = []byte("\n")
+	} else if bytes.Count(data, end) != bytes.Count(data, []byte("\n")) {
+		return nil, fmt.Errorf("inconsistent BCS line endings")
 	}
 	lines := bytes.Split(data, end)
 	if len(lines) < 51 {
@@ -152,23 +154,21 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	original, err := os.ReadFile(backup)
 	manual := os.IsNotExist(err)
 	if err != nil && !manual { return false, err }
-	if !setupNativeSelected(dir, c) {
-		if manual { return false, nil }
-		return false, fmt.Errorf("BCS native selection was changed externally; preserved its original backup")
-	}
 	path := filepath.Join(folder, "config.cfg")
 	st, err := os.Lstat(path)
+	if manual && os.IsNotExist(err) { return false, nil }
 	if err != nil || !st.Mode().IsRegular() {
 		return false, fmt.Errorf("BCS config is not a regular file: %v", err)
-	}
-	if checkClosed != nil {
-		if err = checkClosed(jar); err != nil { return false, err }
 	}
 	current, err := readBCSUpdateSettings(path)
 	if err != nil { return false, err }
 	root, adapter, enabled := nativeBCSUpdateSelection(current)
 	if !enabled || !samePath(root, c.Root) || !samePath(adapter, filepath.Join(dir, "PeDePeAdapter")) {
-		return false, fmt.Errorf("native selection changed before restore")
+		if manual { return false, nil }
+		return false, fmt.Errorf("BCS native selection was changed externally; preserved its original backup")
+	}
+	if checkClosed != nil {
+		if err = checkClosed(jar); err != nil { return false, err }
 	}
 	// The player may have edited unrelated preferences since activation.
 	if !manual {
@@ -186,10 +186,18 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	} else {
 		lines[49], lines[50] = prior[49], prior[50]
 	}
-	if err = writeNativeBCSConfigAtomically(path, bytes.Join(lines, sep), st.Mode()); err != nil {
+	expected := bytes.Join(lines, sep)
+	before, err := readBCSUpdateSettings(path)
+	if err != nil { return false, err }
+	if !bytes.Equal(before, current) { return false, fmt.Errorf("BCS settings changed before restore") }
+	if err = writeNativeBCSConfigAtomically(path, expected, st.Mode()); err != nil {
 		return false, err
 	}
-	if setupNativeSelected(dir, c) { return false, fmt.Errorf("%s", setupText(c.Language, "native_manual")) }
+	actual, err := readBCSUpdateSettings(path)
+	if err != nil { return false, err }
+	if !bytes.Equal(actual, expected) || setupNativeSelected(dir, c) {
+		return false, fmt.Errorf("%s", setupText(c.Language, "native_manual"))
+	}
 	if manual { return true, nil }
 	if err = os.Remove(backup); err != nil {
 		return true, fmt.Errorf("previous BCS settings restored, but backup cleanup failed: %w", err)

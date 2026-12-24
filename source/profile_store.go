@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -30,6 +31,7 @@ func managedCompanyCacheDir(packageDir string) string {
 func installationConfigPath(dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil { abs = filepath.Clean(dir) }
+	if runtime.GOOS == "windows" { abs = strings.ToLower(abs) }
 	key := sha256.Sum256([]byte(filepath.ToSlash(abs)))
 	return filepath.Join(managedDataDir(dir), "installations", fmt.Sprintf("%x.ini", key))
 }
