@@ -358,6 +358,11 @@ func TestCoopBackupRestoresModifiedBuildAndRefusesStockOrTampering(t *testing.T)
 	if err := createCoopBackup(dir, backup, spec); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(backup, []byte("damaged"), 0600); err != nil { t.Fatal(err) }
+	if err := createCoopBackup(dir, backup, spec); err != nil { t.Fatal(err) }
+	if err := validateCoopBackup(context.Background(), backup, coopBackupSpec(spec), "", nil); err != nil {
+		t.Fatalf("damaged snapshot was not replaced: %v", err)
+	}
 	os.WriteFile(p, []byte("MZ upstream stock updater"), 0600)
 	if err := createCoopBackup(dir, backup, spec); err == nil {
 		t.Fatal("stock build replaced good backup")

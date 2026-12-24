@@ -21,7 +21,7 @@ import build_native_server
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "source"
 REFERENCE_GO = "go1.23.2"
-VERSION = re.search(r'const bridgeVersion = "([^"]+)"', (SOURCE / "version.go").read_text()).group(1)
+VERSION = re.search(r'const bridgeVersion = "([^"]+)"', (SOURCE / "version.go").read_text(encoding="utf-8")).group(1)
 PACKAGE_NAME = f"OpenOmsi.+.BBS.{VERSION}"
 TEST_COMMON = (
     "coop_update.go coop_bundle_manifest.go bridge_update_options.go bridge_update_ready.go bridge_update_setup.go setup_updates.go main.go pedepe_native.go live_trip.go live_trip_vendor.go bcs_trip_log_patch.go bcs_trip_auto.go bcs_trip_auto_payload.go bcs_capture.go bcs_capture_payload.go dynamic_host_update.go host_p17_update.go bridge_update.go bridge_update_native.go log_text.go weather.go startup_ack.go timetable.go diagnostics.go launch_checks.go facade_memory.go launch_session.go session_transition.go openomsi_compatibility.go company_host_share.go setup_gui_model.go setup_gui_text.go setup_gui_extra_languages.go setup_native_fallback.go setup_server_status.go "

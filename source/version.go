@@ -70,3 +70,20 @@ func bugReportNotice(lang string) string {
 		"\nDiagnostics stay on your computer. Files may contain local paths and personal identifiers. Review them before sharing.\n",
 		"\nDie Diagnose bleibt auf deinem Computer. Dateien können lokale Pfade und persönliche Kennungen enthalten. Prüfe sie vor der Weitergabe.\n")
 }
+
+func setupDefaultLanguage(id uintptr) string {
+	switch id & 0x3ff {
+	case 7:
+		return "de"
+	case 9:
+		return "en"
+	case 10:
+		return "es"
+	case 12:
+		return "fr"
+	case 25:
+		return "ru"
+	default:
+		return "pt"
+	}
+}

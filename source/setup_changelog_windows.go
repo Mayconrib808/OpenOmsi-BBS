@@ -1257,6 +1257,34 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+	from = strings.TrimSpace(from)
+	newest := logSection{
+		label: logT6("2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6"),
+		accent: logAccent(112, 219, 164),
+		entries: []logEntry{
+			{logT6("Acessibilidade", "Accessibility", "Barrierefreiheit", "Accesibilidad", "Accessibilité", "Доступность"),
+				logT6("O embarque aguarda espaço livre. O freio de segurança tem prioridade sobre os comandos dos plugins.",
+					"Boarding waits for a free wheelchair space. The safety brake takes precedence over plugin commands.",
+					"Der Einstieg wartet auf einen freien Rollstuhlplatz. Die Sicherheitsbremse hat Vorrang vor Plugin-Befehlen.",
+					"El embarque espera a que quede libre el espacio reservado. El freno de seguridad tiene prioridad sobre los complementos.",
+					"La montée attend que la place réservée soit libre. Le frein de sécurité reste prioritaire sur les extensions.",
+					"Посадка начинается, когда место свободно. Защитный тормоз имеет приоритет перед командами плагинов.")},
+			{logT6("Instalação", "Setup", "Installation", "Instalación", "Installation", "Установка"),
+				logT6("Extraia o pacote completo. O Setup verifica as cópias de segurança e pode retomar downloads interrompidos.",
+					"Extract the entire package. Setup checks backups and can resume interrupted downloads.",
+					"Entpacke das gesamte Paket. Setup prüft Sicherungen und kann Downloads fortsetzen.",
+					"Extrae todo el paquete. El instalador comprueba las copias de seguridad y puede reanudar descargas.",
+					"Extrayez tout le paquet. Le programme vérifie les sauvegardes et peut reprendre les téléchargements.",
+					"Распакуйте весь архив. Установщик проверяет резервные копии и может продолжать прерванные загрузки.")},
+		},
+	}
+	if from == changelogSeenVersion || from == "2.2.3.5.1" {
+		return []logSection{newest}
+	}
+	return append([]logSection{newest}, select22351LogSections(from)...)
+}
+
+func select22351LogSections(from string) []logSection {
     from = strings.TrimSpace(from)
     newest := logSection{
         label: logT("2.2.3.5.1", "2.2.3.5.1", "2.2.3.5.1"),

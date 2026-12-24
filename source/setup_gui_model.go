@@ -151,20 +151,3 @@ func setupNeedsExtraction(dir, temp string) bool {
 	}
 	return true
 }
-
-func setupDefaultLanguage(id uintptr) string {
-	switch id & 0x3ff {
-	case 7:
-		return "de"
-	case 9:
-		return "en"
-	case 10:
-		return "es"
-	case 12:
-		return "fr"
-	case 25:
-		return "ru"
-	default:
-		return "pt"
-	}
-}

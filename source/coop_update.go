@@ -60,6 +60,10 @@ func verifyCoopPayloadFile(name string, data []byte) bool {
 }
 
 func existingCoopBundle(dir string, spec coopDistribution) bool {
+	return existingCoopBundleContext(context.Background(), dir, spec)
+}
+
+func existingCoopBundleContext(ctx context.Context, dir string, spec coopDistribution) bool {
 	for name, digest := range spec.Files {
 		if (!spec.FullPaths && !strings.HasPrefix(name, bundledCoopFolder+"/")) || name == ".." || name == "." || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") || strings.Contains(name, ":") || filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))) != name {
 			return false
@@ -80,7 +84,7 @@ func existingCoopBundle(dir string, spec coopDistribution) bool {
 			return false
 		}
 		h := sha256.New()
-		_, err = io.Copy(h, file)
+		_, err = io.Copy(h, &coopContextReader{ctx, file})
 		closeErr := file.Close()
 		if err != nil || closeErr != nil {
 			return false
@@ -413,6 +417,10 @@ func createCoopBackup(dir, target string, spec coopDistribution) error {
 func createCoopBackupContext(ctx context.Context, dir, target string, spec coopDistribution) (err error) {
 	spec = coopBackupSpec(spec)
 	if len(spec.Files) == 0 { return fmt.Errorf("empty Coop manifest") }
+	if !existingCoopBundleContext(ctx, dir, spec) {
+		if ctx.Err() != nil { return ctx.Err() }
+		return fmt.Errorf("a versão modificada foi alterada; restaure o Cooperativo incluído antes de criar outro backup")
+	}
 	if validateCoopBackup(ctx, target, spec, "", nil) == nil { return nil }
 	if err := ctx.Err(); err != nil { return err }
 	if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {

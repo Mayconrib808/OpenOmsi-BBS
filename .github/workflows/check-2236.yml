@@ -2,6 +2,8 @@ name: Bridge 2.2.3.6 candidate checks
 on:
   push:
     branches: [build/bridge-2236]
+env:
+  PYTHONUTF8: '1'
 permissions:
   contents: read
 jobs:
@@ -42,6 +44,9 @@ jobs:
           with tempfile.TemporaryDirectory() as d:
               env=dict(os.environ,GOOS='windows',GOARCH='386',GO386='sse2',CGO_ENABLED='0',GO111MODULE='off',GOTOOLCHAIN='local')
               subprocess.run(['go','build','-o',d+'/Setup.exe',*build.PROGRAMS['Setup.exe']],cwd=build.SOURCE,env=env,check=True)
+              if os.name == 'nt':
+                  subprocess.run(['go','test','-count=1',*build.PROGRAMS['Setup.exe'],'setup_changelog_hotfix1_test.go'],cwd=build.SOURCE,env=env,check=True)
+                  subprocess.run([d+'/Setup.exe','--gui-smoke'],cwd=d,env=env,timeout=90,check=True)
               for key in ('PeDePeAdapter/openomsi.exe', 'app/OpenOMSI_BCS_Bridge.exe'):
                   subprocess.run(['go','build','-o',d+'/'+Path(key).name,*build.PROGRAMS[key]],cwd=build.SOURCE,env=env,check=True)
               stub=build.SOURCE/'bridge_update_payload.zip'
