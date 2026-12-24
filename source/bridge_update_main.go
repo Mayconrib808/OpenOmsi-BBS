@@ -29,7 +29,7 @@ func automaticUpdateMessage(text string, failed bool) {
 	if failed {
 		flags = 0x10 | 0x10000 | 0x40000
 	}
-	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(winPtr(text))), uintptr(unsafe.Pointer(winPtr("Atualizar OpenOMSI BCS Bridge"))), flags)
+	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(winPtr(text))), uintptr(unsafe.Pointer(winPtr("OpenOMSI BCS Bridge " + bridgeVersion))), flags)
 }
 
 func elevateAutomaticUpdate() error {
@@ -131,6 +131,7 @@ func main() {
 		saved := readConfig(filepath.Join(managedDataDir(exeDir()), "bridge.ini"))
 		dir, c, err = automaticBridgeUpdateTarget(newWindowsRegistry(), saved.Root, steamRootsForBridgeUpdate())
 	}
+	c.Language = initialSetupLanguage(c)
 	// The parent Setup must receive a concrete startup/preflight result before
 	// it exits. This avoids the observed download -> vanished Setup -> no update.
 	if opts.handoff != "" {
@@ -251,7 +252,8 @@ func main() {
 			if e = checkBridgeSetupClosedForUpdate(dir); e != nil {
 				return nil, e
 			}
-			progress(-1, 0) // keep the same visible window throughout installation
+			progress(-1, 0) // same window throughout the atomic installation
+			if e = ctx.Err(); e != nil { return nil, e }
 			logAutomaticUpdate(dir, "automatic-update-install-start", nil)
 			state, e = installStagedBridgeUpdate(dir, c, staged, checkBCSClosedForUpdate)
 			logAutomaticUpdate(dir, "automatic-update-install", e)
@@ -268,6 +270,15 @@ func main() {
 	if release != nil {
 		release()
 		release = nil
+	}
+	if errors.Is(err, context.Canceled) {
+		logAutomaticUpdate(dir, "automatic-update-cancelled", err)
+		if opts.reopen {
+			if e := startBridgeUpdateProcess(filepath.Join(dir, "Setup.exe"), dir); e != nil {
+				automaticUpdateMessage(e.Error(), true)
+			}
+		}
+		os.Exit(1)
 	}
 	// Most Steam libraries are writable by their owner. Ask Windows for UAC
 	// only when filesystem permissions actually require it; no registry writes
@@ -298,7 +309,8 @@ func main() {
 				"Could not request Setup to close. Close this installation's Setup and run the update again.",
 				"Das Setup konnte nicht zum Schließen aufgefordert werden. Das Setup dieser Installation schließen und das Update erneut starten."))
 		}
-		automaticUpdateMessage(localText(c.Language, "Não foi possível concluir a atualização:\r\n", "Could not complete the update:\r\n", "Update fehlgeschlagen:\r\n")+strings.TrimSpace(err.Error()), true)
+		automaticUpdateMessage(localText6(c.Language, "Não foi possível concluir a atualização:\r\n", "Could not complete the update:\r\n", "Update fehlgeschlagen:\r\n",
+			"No se pudo completar la actualización.\r\n", "La mise à jour a échoué.\r\n", "Не удалось завершить обновление.\r\n")+strings.TrimSpace(err.Error()), true)
 		os.Exit(1)
 	}
 	if state.Warning != "" {
@@ -314,10 +326,13 @@ func main() {
 		}
 		return
 	}
-	automaticUpdateMessage(localText(c.Language,
-		"Bridge atualizada!\r\n\r\nAbra o Setup/BCS e jogue normalmente. Se alguma configuração antiga estava faltando, o Setup pode recriá-la sem desfazer a atualização.\r\n\r\nSuas pastas, perfil da empresa e servidor foram preservados quando disponíveis.",
-		"Bridge updated!\r\n\r\nOpen Setup/BCS and play normally. If an old setting was missing, Setup can recreate it without undoing the update.\r\n\r\nYour paths, company profile and server were preserved when available.",
-		"Bridge aktualisiert!\r\n\r\nSetup/BBS öffnen und normal spielen. Fehlende alte Einstellungen können im Setup neu erstellt werden, ohne das Update rückgängig zu machen.\r\n\r\nPfade, Firmenprofil und Server bleiben erhalten, soweit vorhanden."), false)
+	automaticUpdateMessage(localText6(c.Language,
+		"Bridge atualizada. Abra o Setup para conferir suas configurações.",
+		"Bridge updated. Open Setup to review your settings.",
+		"Bridge aktualisiert. Öffne das Setup, um deine Einstellungen zu prüfen.",
+		"Bridge actualizado. Abre el instalador para revisar la configuración.",
+		"Bridge mis à jour. Ouvrez le programme d’installation pour vérifier vos paramètres.",
+		"Bridge обновлён. Откройте программу установки и проверьте настройки."), false)
 }
 
 func automaticUpdateElevationArguments() string {

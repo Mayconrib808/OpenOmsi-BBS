@@ -677,7 +677,12 @@ func main() {
 	dir := appDir(packageDir)
 	logPath := filepath.Join(dir, "bridge-v1.1.3.log")
 	tripPath := filepath.Join(dir, "bridge-v1.1.3-trip.txt")
-	cfg := readInstalledConfig(packageDir)
+	cfg, configErr := readInstallationSettings(packageDir, false)
+	if configErr != nil {
+		appendLog(logPath, "ERROR: "+configErr.Error()+"\r\n")
+		showLaunchError(cfg.Language, configErr.Error())
+		return
+	}
 
 	appendLog(logPath, "\r\n============================================================\r\n")
 	appendLog(logPath, "OpenOMSI BCS Bridge v"+bridgeVersion+" - by "+bridgeAuthor+"\r\n")

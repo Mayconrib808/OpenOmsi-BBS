@@ -75,31 +75,51 @@ func setupRegistryState(dir string, c Config, r registryAPI) (string, error) {
 }
 
 func setupNativeSelected(dir string, c Config) bool {
+	jar, err := selectedNativeJar(dir, c)
+	return err == nil && jar != ""
+}
+
+func selectedNativeJar(dir string, c Config) (string, error) {
+	if c.Root == "" { return "", nil }
 	jar, err := installedBCSJar(c.Root)
 	if err != nil || jar == "" {
-		return false
+		return "", err
 	}
 	settings, err := nativeBCSSettingsDir(jar)
 	if err != nil {
-		return false
+		return "", err
 	}
 	data, err := readBCSUpdateSettings(filepath.Join(settings, "config.cfg"))
-	if err != nil {
-		return false
-	}
+	if os.IsNotExist(err) { return "", nil }
+	if err != nil { return "", err }
 	root, adapter, enabled := nativeBCSUpdateSelection(data)
-	return enabled && samePath(root, c.Root) && samePath(adapter, filepath.Join(dir, "PeDePeAdapter"))
+	if enabled && samePath(root, c.Root) && samePath(adapter, filepath.Join(dir, "PeDePeAdapter")) {
+		return jar, nil
+	}
+	return "", nil
+}
+
+// Status checks the same file set as activation, but leaves hashing and
+// signature checks to the installer and the activation gate.
+func setupRuntimePresent(dir string, c Config) bool {
+	names, coop := activationRuntimeFiles(bundledCoopDistribution.Prefix)
+	if bundledCoopDistribution.FullPaths && signedCumulativePrefix(bundledCoopDistribution.Prefix) {
+		names = append(names, coop...)
+	}
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 { return false }
+	}
+	if c.Root == "" && c.OpenOMSI == "" { return true }
+	return filepath.IsAbs(c.Root) && fileExists(filepath.Join(c.Root, "Omsi.exe")) &&
+		filepath.IsAbs(c.OpenOMSI) && fileExists(c.OpenOMSI)
 }
 
 // Report the integration BCS actually uses, including next-trip preparation.
 func setupCurrentState(dir string, c Config, r registryAPI) (string, error) {
-	if !setupNativeSelected(dir, c) {
-		return setupRegistryState(dir, c, r)
-	}
-	jar, err := installedBCSJar(c.Root)
-	if err != nil {
-		return "", err
-	}
+	jar, err := selectedNativeJar(dir, c)
+	if err != nil { return "", err }
+	if jar == "" { return setupRegistryState(dir, c, r) }
 	logger, err := bcsLoggerBytes(jar)
 	if err != nil {
 		if errors.Is(err, errBCSObserverUnavailable) {

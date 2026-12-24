@@ -43,7 +43,9 @@ var coopUpdateProcedure = syscall.NewCallback(func(window uintptr, message uint3
 })
 
 func withCoopUpdateProgress(language string, task func(context.Context, func(int64, int64)) (map[string][]byte, error)) (map[string][]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	// Each HTTP request has its own timeout. A large download can keep
+	// making progress for longer than a single request, even on a slow link.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	coopUpdateCancel = cancel
 	defer func() { coopUpdateCancel = nil }()
@@ -70,7 +72,8 @@ func withCoopUpdateProgress(language string, task func(context.Context, func(int
 		return nil, fmt.Errorf("não foi possível abrir a janela de atualização: %v", err)
 	}
 	defer coopUpdateUser.NewProc("DestroyWindow").Call(window)
-	text := localText(language, "Preparando atualização...", "Preparing update...", "Update wird vorbereitet...")
+	text := localText6(language, "Preparando atualização...", "Preparing update...", "Update wird vorbereitet...",
+		"Preparando la actualización…", "Préparation de la mise à jour…", "Подготовка обновления…")
 	label, _, _ := coopUpdateUser.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(winPtr("STATIC"))), uintptr(unsafe.Pointer(winPtr(text))), 0x50000000, 24, 24, 500, 55, window, 0, instance, 0)
 	font, _, _ := syscall.NewLazyDLL("gdi32.dll").NewProc("GetStockObject").Call(17)
 	coopUpdateUser.NewProc("SendMessageW").Call(label, 0x0030, font, 1)
@@ -112,17 +115,20 @@ func withCoopUpdateProgress(language string, task func(context.Context, func(int
 		if d < 0 {
 			// Installing is atomic/rollback protected. Do not close its UI halfway.
 			coopUpdateCancel = nil
-			text = localText(language, "Instalando e verificando arquivos. Aguarde...", "Installing and verifying files. Please wait...", "Dateien werden installiert und geprüft. Bitte warten...")
+			text = localText6(language, "Instalando e verificando arquivos. Aguarde...", "Installing and verifying files. Please wait...", "Dateien werden installiert und geprüft. Bitte warten...",
+				"Instalando y verificando archivos. Espera…", "Installation et vérification en cours. Veuillez patienter…", "Установка и проверка файлов. Подождите…")
 			coopUpdateUser.NewProc("SetWindowTextW").Call(label, uintptr(unsafe.Pointer(winPtr(text))))
 			coopUpdateUser.NewProc("SendMessageW").Call(bar, 0x0402, 100, 0)
 		} else if t > 0 {
 			percent := d * 100 / t
-			text = fmt.Sprintf(localText(language, "Baixando Cooperativo: %.1f / %.1f MB (%d%%)", "Downloading Cooperative: %.1f / %.1f MB (%d%%)", "Coop herunterladen: %.1f / %.1f MB (%d%%)"), float64(d)/(1<<20), float64(t)/(1<<20), percent)
+			text = fmt.Sprintf(localText6(language, "Baixando Cooperativo: %.1f / %.1f MB (%d%%)", "Downloading Cooperative: %.1f / %.1f MB (%d%%)", "Coop herunterladen: %.1f / %.1f MB (%d%%)",
+				"Descargando el modo cooperativo. %.1f / %.1f MB (%d%%)", "Téléchargement du mode coopératif. %.1f / %.1f Mo (%d%%)", "Загрузка совместного режима. %.1f / %.1f МБ (%d%%)"), float64(d)/(1<<20), float64(t)/(1<<20), percent)
 			coopUpdateUser.NewProc("SetWindowTextW").Call(label, uintptr(unsafe.Pointer(winPtr(text))))
 			coopUpdateUser.NewProc("SendMessageW").Call(bar, 0x0402, uintptr(percent), 0)
 		}
 		if ctx.Err() != nil && d >= 0 {
-			coopUpdateUser.NewProc("SetWindowTextW").Call(label, uintptr(unsafe.Pointer(winPtr(localText(language, "Cancelando...", "Cancelling...", "Abbrechen...")))))
+			coopUpdateUser.NewProc("SetWindowTextW").Call(label, uintptr(unsafe.Pointer(winPtr(localText6(language, "Cancelando...", "Cancelling...", "Abbrechen...",
+				"Cancelando…", "Annulation…", "Отмена…")))))
 		}
 		time.Sleep(30 * time.Millisecond)
 	}

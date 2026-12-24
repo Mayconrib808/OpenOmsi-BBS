@@ -548,7 +548,9 @@ func (g *setupGUI) saveAndActivate() {
 			}
 		}()
 		if err := ctx.Err(); err != nil { return guiResult{err: err} }
-		if setupNativeSelected(g.dir, c) {
+		jar, selectionErr := selectedNativeJar(g.dir, c)
+		if selectionErr != nil { return guiResult{err: selectionErr} }
+		if jar != "" {
 			err := prepareVerifiedNativeTrip(g.dir, c)
 			if errors.Is(err, os.ErrPermission) && !isElevated() && ctx.Err() == nil {
 				err = elevateSetup("native-prepare", c.Language)
@@ -704,12 +706,7 @@ func (g *setupGUI) command(id int) {
 		c.Language = g.config.Language
 		g.work(g.text("checking_status"), func(ctx context.Context) guiResult {
 			if err := ctx.Err(); err != nil { return guiResult{err: err} }
-			needed := bridgePath(g.dir)
-			if setupNativeSelected(g.dir, c) {
-				needed = filepath.Join(g.dir, "PeDePeAdapter", "openomsi.exe")
-			}
-			if !fileExists(needed) || c.OpenOMSI != "" && !fileExists(c.OpenOMSI) ||
-				c.Root != "" && !fileExists(filepath.Join(c.Root, "Omsi.exe")) {
+			if !setupRuntimePresent(g.dir, c) {
 				return guiResult{status: g.text("repair_needed")}
 			}
 			status, err := setupCurrentState(g.dir, c, newWindowsRegistry())

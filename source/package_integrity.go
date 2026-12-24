@@ -117,6 +117,26 @@ func verifyPackageForActivationContext(ctx context.Context, dir string) (int, er
 	return verifyPackageWithPolicyContext(ctx, dir, nil, true)
 }
 
+func activationRuntimeFiles(prefix string) ([]string, []string) {
+	names := []string{
+		"PeDePeAdapter/openomsi.exe",
+		"app/OpenOMSI_BCS_Bridge.exe",
+		"app/compat/Omsi.exe",
+		"app/compat/omsi-plugin-host32.exe",
+	}
+	protocol := 17
+	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" {
+		protocol = 18
+	}
+	coopNames := []string{
+		"OpenOmsi Coop 0.3.41/programa/openomsi.exe",
+		"OpenOmsi Coop 0.3.41/programa/openomsi-launcher-app.exe",
+		fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol),
+		fmt.Sprintf("app/hosts-p%d/HostAgent.exe", protocol),
+	}
+	return names, coopNames
+}
+
 func verifySignedCumulativeActivation(ctx context.Context, dir string) (int, error) {
 	if !bundledCoopDistribution.FullPaths ||
 		!signedCumulativePrefix(bundledCoopDistribution.Prefix) {
@@ -127,24 +147,9 @@ func verifySignedCumulativeActivation(ctx context.Context, dir string) (int, err
 	if len(pins) != expectedPins {
 		return 0, fmt.Errorf("Setup has no pinned Bridge executable hashes; repair with a signed installer")
 	}
-	names := []string{
-		"PeDePeAdapter/openomsi.exe",
-		"app/OpenOMSI_BCS_Bridge.exe",
-		"app/compat/Omsi.exe",
-		"app/compat/omsi-plugin-host32.exe",
-	}
-	digests := make([]string, 0, 8)
+	names, coopNames := activationRuntimeFiles(bundledCoopDistribution.Prefix)
+	digests := make([]string, 0, len(names)+len(coopNames))
 	digests = append(digests, pins...)
-	protocol := 17
-	if bundledCoopDistribution.Prefix == "Bridge-2.2.3.4/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.1/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.4-hotfix.2/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.5/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.5.1/" || bundledCoopDistribution.Prefix == "Bridge-2.2.3.6/" {
-		protocol = 18
-	}
-	coopNames := []string{
-		"OpenOmsi Coop 0.3.41/programa/openomsi.exe",
-		"OpenOmsi Coop 0.3.41/programa/openomsi-launcher-app.exe",
-		fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol),
-		fmt.Sprintf("app/hosts-p%d/HostAgent.exe", protocol),
-	}
 	for _, name := range coopNames {
 		digests = append(digests, bundledCoopDistribution.Files[name])
 	}

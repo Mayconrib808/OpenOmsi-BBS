@@ -215,7 +215,8 @@ func elevateSetup(action, lang string) error {
 		return e
 	}
 	if exit != 0 {
-		return fmt.Errorf("%s", localText(lang, "A alteração como administrador falhou; veja setup-v1.1.3.log.", "Administrator action failed; see setup-v1.1.3.log.", "Die Änderung mit Administratorrechten ist fehlgeschlagen. Siehe setup-v1.1.3.log."))
+		return fmt.Errorf("%s", localText6(lang, "A alteração como administrador falhou; veja setup-v1.1.3.log.", "Administrator action failed; see setup-v1.1.3.log.", "Die Änderung mit Administratorrechten ist fehlgeschlagen. Siehe setup-v1.1.3.log.",
+			"La operación de administrador falló. Consulta setup-v1.1.3.log.", "Échec de l’opération administrateur. Consultez setup-v1.1.3.log.", "Сбой операции с правами администратора. См. setup-v1.1.3.log."))
 	}
 	return nil
 }

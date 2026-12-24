@@ -369,6 +369,26 @@ func TestSetupCurrentCoopSelectionAndSectionLabels(t *testing.T) {
 	}
 }
 
+func TestSetupStatusRejectsMissingAndEmptyRuntime(t *testing.T) {
+	dir := t.TempDir()
+	required, coop := activationRuntimeFiles(bundledCoopDistribution.Prefix)
+	for _, name := range append(required, coop...) {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil { t.Fatal(err) }
+	}
+	c := defaultConfig()
+	if !setupRuntimePresent(dir, c) { t.Fatal("complete package rejected before configuration") }
+	for _, name := range required {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.Remove(path); err != nil { t.Fatal(err) }
+		if setupRuntimePresent(dir, c) { t.Fatal("missing file ignored", name) }
+		if err := os.WriteFile(path, nil, 0600); err != nil { t.Fatal(err) }
+		if setupRuntimePresent(dir, c) { t.Fatal("empty file ignored", name) }
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil { t.Fatal(err) }
+	}
+}
+
 func TestExtractionGate(t *testing.T) {
 	temp := t.TempDir()
 	if !setupNeedsExtraction(t.TempDir(), temp) {

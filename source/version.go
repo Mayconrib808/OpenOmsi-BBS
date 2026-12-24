@@ -37,6 +37,20 @@ func localText(lang, pt, en, de string) string {
 	}
 }
 
+// The standalone updater and elevation helper do not link the Setup UI tables.
+func localText6(lang, pt, en, de, es, fr, ru string) string {
+	switch normalizeLanguage(lang) {
+	case "es":
+		return es
+	case "fr":
+		return fr
+	case "ru":
+		return ru
+	default:
+		return localText(lang, pt, en, de)
+	}
+}
+
 func affirmativeAnswer(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "s", "sim", "y", "yes", "j", "ja", "sí", "si", "oui", "да":
@@ -50,10 +64,13 @@ func affirmativeAnswer(s string) bool {
 // uses PeDePeAdapter/openomsi.exe as the OpenOMSI path in BBS. The historical
 // IFEO bridge remains in the package only as a compatibility fallback.
 func usageNotices(lang string) string {
-	return bugReportNotice(lang) + localText(lang,
-		"\nMODO RECOMENDADO NO BCS/BBS: selecione OpenOMSI (Beta) e use a pasta PeDePeAdapter deste pacote como caminho do OpenOMSI. O BBS passa mapa, ônibus, horário, motorista e finalização diretamente; a 2.1.0 acrescenta somente o multiplayer da empresa quando necessário. Não use F9 para finalizar no modo nativo.\n\nMODO LEGADO: a ativação antiga por Omsi.exe continua disponível apenas como fallback. Nesse modo, mantenha \"Iniciar o OMSI mais depressa\" desmarcado e siga o procedimento legado de finalização.\n",
-		"\nRECOMMENDED BCS/BBS MODE: select OpenOMSI (Beta) and use this package's PeDePeAdapter folder as the OpenOMSI path. BBS supplies the map, bus, time, driver and trip completion directly; 2.1.0 only adds company multiplayer when needed. Do not use F9 to finish a native-mode trip.\n\nLEGACY MODE: the old Omsi.exe interception remains only as a fallback. In that mode keep \"Start OMSI faster\" unchecked and use the legacy completion procedure.\n",
-		"\nEMPFOHLENER BBS-MODUS: Wähle OpenOMSI (Beta) und den Ordner PeDePeAdapter dieses Pakets als OpenOMSI-Pfad. BBS übergibt Karte, Bus, Zeit, Fahrer und Fahrtabschluss direkt; 2.1.0 ergänzt nur bei Bedarf den Firmen-Multiplayer. Im nativen Modus ist F9 zum Beenden nicht erforderlich.\n\nLEGACY-MODUS: Die alte Umleitung über Omsi.exe bleibt nur als Fallback erhalten. Dort \"OMSI schneller starten\" deaktiviert lassen und den alten Abschlussablauf verwenden.\n")
+	return bugReportNotice(lang) + localText6(lang,
+		"\nNo BCS/BBS, selecione OpenOMSI (Beta) e escolha a pasta PeDePeAdapter do pacote. O BCS gerencia a viagem e o encerramento. No modo nativo, não use F9 para concluir a viagem.\n\nNo modo legado, deixe “Iniciar o OMSI mais rápido” desmarcado e finalize pelo procedimento anterior.\n",
+		"\nIn BCS/BBS, select OpenOMSI (Beta) and choose the package’s PeDePeAdapter folder. BCS handles the trip and its completion. In native mode, do not press F9 to end a trip.\n\nIn legacy mode, leave “Start OMSI faster” unchecked and use the original completion procedure.\n",
+		"\nWähle im BBS OpenOMSI (Beta) und den Ordner PeDePeAdapter aus dem Paket. Der BBS verwaltet Fahrt und Fahrtabschluss. Beende die Fahrt im nativen Modus nicht mit F9.\n\nIm alten Modus lasse „OMSI schneller starten“ deaktiviert und nutze den bisherigen Fahrtabschluss.\n",
+		"\nEn BCS/BBS, selecciona OpenOMSI (Beta) y la carpeta PeDePeAdapter del paquete. BCS gestiona el viaje y su finalización. En modo nativo, no uses F9 para terminar el viaje.\n\nEn el modo anterior, deja sin marcar «Iniciar OMSI más rápido» y finaliza el viaje como antes.\n",
+		"\nDans BCS/BBS, sélectionnez OpenOMSI (Beta) et le dossier PeDePeAdapter du paquet. BCS gère le trajet et sa fin. En mode natif, n’utilisez pas F9 pour terminer un trajet.\n\nDans l’ancien mode, décochez « Démarrer OMSI plus vite » et terminez le trajet comme auparavant.\n",
+		"\nВ BCS/BBS выберите OpenOMSI (Beta) и папку PeDePeAdapter из комплекта. BCS управляет поездкой и её завершением. В штатном режиме не нажимайте F9 для завершения поездки.\n\nВ старом режиме отключите «Ускорить запуск OMSI» и завершайте поездку как раньше.\n")
 }
 
 func bugReportNotice(lang string) string {

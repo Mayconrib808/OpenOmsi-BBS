@@ -40,10 +40,13 @@ func peDePeAdapterFail(logPath, language, message string) {
 func peDePeRealExecutable(c Config, packageDir string) (string, error) {
 	real := resolveOpenOMSIExecutable(strings.TrimSpace(c.OpenOMSI))
 	if !filepath.IsAbs(real) || !strings.EqualFold(filepath.Base(real), "openomsi.exe") || !fileExists(real) {
-		return "", fmt.Errorf("%s", localText(c.Language,
-			"Configure o caminho do openOMSI real no Setup.exe da 2.1.0 antes de selecionar o adaptador no BBS.",
-			"Configure the real openOMSI path in the 2.1.0 Setup.exe before selecting the adapter in BBS.",
-			"Konfiguriere zuerst den echten openOMSI-Pfad in Setup.exe 2.1.0, bevor du den Adapter in BBS auswählst."))
+		return "", fmt.Errorf("%s", localText6(c.Language,
+			"Abra o Setup.exe desta pasta e salve o caminho do jogo OpenOMSI antes de selecionar o adaptador no BCS.",
+			"Open Setup.exe in this folder and save the OpenOMSI game path before selecting the adapter in BCS.",
+			"Öffne Setup.exe in diesem Ordner und speichere den OpenOMSI-Spielpfad, bevor du den Adapter im BBS auswählst.",
+			"Abre Setup.exe en esta carpeta y guarda la ruta de OpenOMSI antes de seleccionar el adaptador en BCS.",
+			"Ouvrez Setup.exe dans ce dossier et enregistrez le chemin du jeu OpenOMSI avant de sélectionner l’adaptateur dans BCS.",
+			"Запустите Setup.exe в этой папке и сохраните путь к игре OpenOMSI, прежде чем выбирать адаптер в BCS."))
 	}
 	self, err := os.Executable()
 	if err == nil && samePath(self, real) {
@@ -61,7 +64,11 @@ func main() { os.Exit(runPeDePeAdapter()) }
 func runPeDePeAdapter() int {
 	packageDir := packageRoot()
 	logPath := filepath.Join(appDir(packageDir), "pedepe-native-v2.1.log")
-	cfg := readInstalledConfig(packageDir)
+	cfg, configErr := readInstallationSettings(packageDir, false)
+	if configErr != nil {
+		peDePeAdapterFail(logPath, cfg.Language, configErr.Error())
+		return 2
+	}
 	args := append([]string(nil), os.Args[1:]...)
 	peDePeAdapterLog(logPath, "PeDePe native adapter v"+bridgeVersion+" argv="+fmt.Sprintf("%q", args))
 
