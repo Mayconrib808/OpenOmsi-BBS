@@ -17,8 +17,6 @@ ui.EnumChildWindows.argtypes = [w.HWND, visitor, w.LPARAM]
 ui.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 ui.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
 ui.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
-ui.GetDlgItem.argtypes = [w.HWND, c.c_int]
-ui.GetDlgItem.restype = w.HWND
 ui.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
 warnings = {
@@ -51,16 +49,21 @@ def dialog_for(process):
 
 def read_dialog(dialog):
     labels = []
+    buttons = []
 
     @visitor
     def collect(hwnd, _):
         buf = c.create_unicode_buffer(4096)
         ui.SendMessageW(hwnd, 0xD, len(buf), c.addressof(buf))  # WM_GETTEXT
         labels.append(buf.value)
+        kind = c.create_unicode_buffer(64)
+        ui.GetClassNameW(hwnd, kind, len(kind))
+        if kind.value.lower() == "button":
+            buttons.append(hwnd)
         return True
 
     ui.EnumChildWindows(dialog, collect, 0)
-    return "\n".join(labels)
+    return "\n".join(labels), buttons
 
 
 def snapshot(root):
@@ -95,15 +98,14 @@ def check(exe, archive, lang):
             while child.poll() is None and time.monotonic() < end:
                 dialog = dialog_for(child)
                 if dialog:
-                    body = read_dialog(dialog)
-                    if warnings[lang] in body and "Setup.exe" in body:
-                        button = ui.GetDlgItem(dialog, 1)  # IDOK
-                        assert button, "Missing OK button"
-                        assert ui.PostMessageW(button, 0xF5, 0, 0)  # BM_CLICK
+                    body, buttons = read_dialog(dialog)
+                    if warnings[lang] in body and "Setup.exe" in body and len(buttons) == 1:
+                        # Windows can assign IDCANCEL to a single OK button.
+                        # Identify it by its native control class, independent of language.
+                        assert ui.PostMessageW(buttons[0], 0xF5, 0, 0)  # BM_CLICK
                         try:
                             child.wait(timeout=2)
                         except subprocess.TimeoutExpired:
-                            # An inactive desktop may ignore BM_CLICK.
                             if dialog_for(child) == dialog:
                                 assert ui.PostMessageW(dialog, 0x10, 0, 0)  # WM_CLOSE
                         break
