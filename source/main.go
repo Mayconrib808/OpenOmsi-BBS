@@ -679,6 +679,7 @@ func main() {
 	tripPath := filepath.Join(dir, "bridge-v1.1.3-trip.txt")
 	cfg, configErr := readInstallationSettings(packageDir, false)
 	if configErr != nil {
+		playerSupport(packageDir).fault(cfg.Language, "config", configErr)
 		appendLog(logPath, "ERROR: "+configErr.Error()+"\r\n")
 		showLaunchError(cfg.Language, configErr.Error())
 		return
@@ -793,6 +794,7 @@ func main() {
 	_ = os.Remove(timetableSourceListPath(dir))
 	trip, err := parseBCSLog(bcsLog)
 	if err != nil {
+		playerSupport(packageDir).fault(cfg.Language, "trip", err)
 		appendLog(logPath, "ERROR lendo a viagem do BCS: "+err.Error()+"\r\n")
 		_ = os.WriteFile(tripPath, []byte("Could not detect the BCS trip.\r\nBCS log: "+bcsLog+"\r\nSet bcslog= in bridge.ini if necessary.\r\n"), 0644)
 		showLaunchError(cfg.Language, localText(cfg.Language, "Não foi possível ler a viagem do BCS. Inicie uma viagem pelo BCS. Para jogar no OMSI original, desative a bridge pelo Setup.exe.", "Could not read the BCS trip. Start a trip through BCS. To play original OMSI, deactivate the bridge in Setup.exe.", "Die BBS-Fahrt konnte nicht gelesen werden. Starte eine Fahrt über BBS. Wenn du das originale OMSI nutzen möchtest, deaktiviere die Bridge in Setup.exe."))
@@ -1207,6 +1209,7 @@ func main() {
 			closeGameJob()
 			_ = cmd.Process.Kill()
 		case networkErr := <-multiplayerErrors:
+			playerSupport(packageDir).fault(cfg.Language, "multiplayer", networkErr)
 			multiplayerErrors = nil
 			appendLog(logPath, "Multiplayer startup guard: "+networkErr.Error()+"\r\n")
 			// This child never confirmed the requested world. Stop this launch

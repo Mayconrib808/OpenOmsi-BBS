@@ -61,6 +61,7 @@ const (
 	guiIDServerNext      = 122
 	guiIDBackup          = 123
 	guiIDRestore         = 124
+	guiIDSupport         = 125
 	guiIDServerCopyFirst = 130
 )
 
@@ -392,6 +393,7 @@ func (g *setupGUI) createControls() {
 	g.updateButton = g.translatedButton("updates_check", 716, 620, 208, 36, guiIDUpdates)
 	g.backupButton = g.translatedButton("coop_backup", 34, 658, 250, 30, guiIDBackup)
 	g.restoreButton = g.translatedButton("coop_restore", 300, 658, 250, 30, guiIDRestore)
+	g.translatedButton("support", 564, 658, 138, 30, guiIDSupport)
 	g.updateStatus = g.label(g.text("updates_checking"), 716, 658, 208, 30)
 	guiUser.NewProc("SendMessageW").Call(g.updateStatus, guiWMSetFont, g.smallFont, 1)
 	g.serverLamp = g.control("STATIC", "", 34, 697, 24, 28, 0x000D, guiIDServerLamp)
@@ -431,6 +433,9 @@ func (g *setupGUI) busyState(busy bool) {
 	}
 }
 func (g *setupGUI) work(status string, task func(context.Context) guiResult) {
+	g.workFor("",status,task)
+}
+func (g *setupGUI) workFor(stage,status string, task func(context.Context) guiResult) {
 	if g.busy {
 		return
 	}
@@ -440,6 +445,11 @@ func (g *setupGUI) work(status string, task func(context.Context) guiResult) {
 	guiSetText(g.status, status)
 	go func() {
 		result := task(ctx)
+		if stage!="" && result.err!=nil && !g.smoke && ctx.Err()==nil {
+			d:=playerSupport(g.dir)
+			d.fault(g.config.Language,stage,result.err)
+			go d.flushFaults(context.Background())
+		}
 		g.results <- result
 		guiUser.NewProc("PostMessageW").Call(g.window, guiWMComplete, 0, 0)
 	}()
@@ -513,7 +523,7 @@ func (g *setupGUI) saveAndActivate() {
 		guiMessageBox(g.window, g.text("need_profile"), 0x10)
 		return
 	}
-	g.work(g.text("checking_games"), func(ctx context.Context) (result guiResult) {
+	g.workFor("activation",g.text("checking_games"), func(ctx context.Context) (result guiResult) {
 		if err := setupChangesAllowed(g.config.Language); err != nil {
 			return guiResult{err: err}
 		}
@@ -624,6 +634,8 @@ func (g *setupGUI) command(id int) {
 		return
 	}
 	switch id {
+	case guiIDSupport:
+		if err := g.openSupport(); err != nil { guiMessageBox(g.window,err.Error(),0x10) }
 	case guiIDLanguage:
 		index, _, _ := guiUser.NewProc("SendMessageW").Call(g.language, 0x0147, 0, 0)
 		if index < uintptr(len(setupLanguages)) {
@@ -835,34 +847,7 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 			g.drawServerLamp(item)
 			return 1
 		}
-		brush, foreground := g.buttonBrush, guiRGB(237, 240, 243)
-		if item.ID == guiIDSave {
-			brush, foreground = g.accentBrush, guiRGB(25, 27, 30)
-		}
-		if item.State&0x0004 != 0 {
-			brush = g.fieldBrush
-			foreground = guiRGB(136, 143, 151)
-		}
-		guiUser.NewProc("FillRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)), g.background)
-		// Owner-drawn buttons with quiet corners and an inset focus ring.
-		pen, _, _ := guiGDI.NewProc("GetStockObject").Call(8) // NULL_PEN
-		oldPen, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC, pen)
-		oldBrush, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC, brush)
-		guiGDI.NewProc("RoundRect").Call(item.DC, uintptr(item.Rect.Left), uintptr(item.Rect.Top), uintptr(item.Rect.Right), uintptr(item.Rect.Bottom), 8, 8)
-		guiGDI.NewProc("SelectObject").Call(item.DC, oldBrush)
-		guiGDI.NewProc("SelectObject").Call(item.DC, oldPen)
-		guiGDI.NewProc("SetTextColor").Call(item.DC, foreground)
-		guiGDI.NewProc("SetBkMode").Call(item.DC, 1)
-		guiGDI.NewProc("SelectObject").Call(item.DC, g.font)
-		rect := item.Rect
-		if item.State&0x0001 != 0 {
-			rect.Top++
-			rect.Left++
-		}
-		guiUser.NewProc("DrawTextW").Call(item.DC, uintptr(unsafe.Pointer(winPtr(guiText(item.Window)))), ^uintptr(0), uintptr(unsafe.Pointer(&rect)), 0x0001|0x0004|0x0020)
-		if item.State&0x0010 != 0 {
-			guiUser.NewProc("DrawFocusRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)))
-		}
+		g.drawSetupButton(item, item.ID == guiIDSave)
 		return 1
 	case guiWMClose:
 		if g.busy {
@@ -1268,6 +1253,7 @@ func runSetupGUI(dir string, smoke bool) error {
 				return fmt.Errorf("GUI bus startup preference does not follow its checkbox independently of multiplayer: %v", err)
 			}
 		}
+		if err := g.smokeSupport(); err != nil { return err }
 		g.results <- guiResult{status: "GUI languages, optional multiplayer and branding smoke completed."}
 		guiUser.NewProc("PostMessageW").Call(g.window, guiWMComplete, 0, 0)
 		guiUser.NewProc("PostMessageW").Call(g.window, guiWMClose, 0, 0)
@@ -1275,6 +1261,7 @@ func runSetupGUI(dir string, smoke bool) error {
 		guiUser.NewProc("ShowWindow").Call(g.window, 1)
 		guiUser.NewProc("UpdateWindow").Call(g.window)
 		guiUser.NewProc("SetFocus").Call(g.root)
+		go playerSupport(g.dir).flushFaults(context.Background())
 		g.showReleaseChangelog(false)
 		g.startServerStatus()
 		if g.autoCheckUpdates {
@@ -1294,13 +1281,15 @@ func runSetupGUI(dir string, smoke bool) error {
 			break
 		}
 		dialog := uintptr(0)
-		if changelogWindow != 0 {
+		if openSupportWindow != nil {
+			dialog, _, _ = guiUser.NewProc("IsDialogMessageW").Call(openSupportWindow.window, uintptr(unsafe.Pointer(&message)))
+		} else if changelogWindow != 0 {
 			dialog, _, _ = guiUser.NewProc("IsDialogMessageW").Call(changelogWindow, uintptr(unsafe.Pointer(&message)))
 		}
-		if dialog == 0 {
+		if dialog == 0 && openSupportWindow == nil {
 			dialog, _, _ = guiUser.NewProc("IsDialogMessageW").Call(g.window, uintptr(unsafe.Pointer(&message)))
 		}
-		if dialog != 0 && changelogWindow == 0 && message.Message == 0x0100 && message.WParam == 9 {
+		if dialog != 0 && openSupportWindow == nil && changelogWindow == 0 && message.Message == 0x0100 && message.WParam == 9 {
 			g.revealFocusedControl()
 		}
 		if dialog == 0 {
@@ -1314,3 +1303,34 @@ func runSetupGUI(dir string, smoke bool) error {
 	return nil
 }
 
+
+func (g *setupGUI) drawSetupButton(item *guiDrawItem, accent bool) {
+	brush, foreground := g.buttonBrush, guiRGB(237, 240, 243)
+	if accent {
+		brush, foreground = g.accentBrush, guiRGB(25, 27, 30)
+	}
+	if item.State&0x0004 != 0 {
+		brush = g.fieldBrush
+		foreground = guiRGB(136, 143, 151)
+	}
+	guiUser.NewProc("FillRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)), g.background)
+	// Owner-drawn buttons with quiet corners and an inset focus ring.
+	pen, _, _ := guiGDI.NewProc("GetStockObject").Call(8) // NULL_PEN
+	oldPen, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC, pen)
+	oldBrush, _, _ := guiGDI.NewProc("SelectObject").Call(item.DC, brush)
+	guiGDI.NewProc("RoundRect").Call(item.DC, uintptr(item.Rect.Left), uintptr(item.Rect.Top), uintptr(item.Rect.Right), uintptr(item.Rect.Bottom), 8, 8)
+	guiGDI.NewProc("SelectObject").Call(item.DC, oldBrush)
+	guiGDI.NewProc("SelectObject").Call(item.DC, oldPen)
+	guiGDI.NewProc("SetTextColor").Call(item.DC, foreground)
+	guiGDI.NewProc("SetBkMode").Call(item.DC, 1)
+	guiGDI.NewProc("SelectObject").Call(item.DC, g.font)
+	rect := item.Rect
+	if item.State&0x0001 != 0 {
+		rect.Top++
+		rect.Left++
+	}
+	guiUser.NewProc("DrawTextW").Call(item.DC, uintptr(unsafe.Pointer(winPtr(guiText(item.Window)))), ^uintptr(0), uintptr(unsafe.Pointer(&rect)), 0x0001|0x0004|0x0020)
+	if item.State&0x0010 != 0 {
+		guiUser.NewProc("DrawFocusRect").Call(item.DC, uintptr(unsafe.Pointer(&item.Rect)))
+	}
+}

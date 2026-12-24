@@ -153,7 +153,7 @@ func (g *setupGUI) updateCommand() {
 	if guiMessageBox(g.window, fmt.Sprintf(g.text("updates_confirm"), r.Version)+"\r\n\r\n"+notes, 0x24) != 6 {
 		return
 	}
-	g.work(g.text("updates_downloading"), func(ctx context.Context) guiResult {
+	g.workFor("update",g.text("updates_downloading"), func(ctx context.Context) guiResult {
 		if err := setupChangesAllowed(g.config.Language); err != nil {
 			return guiResult{err: err}
 		}
@@ -232,7 +232,7 @@ func (g *setupGUI) coopBackupCommand(restore bool) {
 	if restore {
 		work, done = "coop_restore_work", "coop_restore_done"
 	}
-	g.work(g.text(work), func(ctx context.Context) guiResult {
+	g.workFor("backup",g.text(work), func(ctx context.Context) guiResult {
 		if err := setupChangesAllowed(g.config.Language); err != nil {
 			return guiResult{err: err}
 		}

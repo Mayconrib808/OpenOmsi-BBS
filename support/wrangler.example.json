@@ -1,0 +1,38 @@
+{
+  "name": "openomsi-support",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "openomsi-support",
+      "database_id": "REPLACE_WITH_PRIVATE_D1_ID"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "LIMIT",
+      "namespace_id": "223601",
+      "simple": {
+        "limit": 50,
+        "period": 60
+      }
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "25 3 * * *"
+    ]
+  },
+  "observability": {
+    "enabled": false
+  }
+}

@@ -66,6 +66,7 @@ func runPeDePeAdapter() int {
 	logPath := filepath.Join(appDir(packageDir), "pedepe-native-v2.1.log")
 	cfg, configErr := readInstallationSettings(packageDir, false)
 	if configErr != nil {
+		playerSupport(packageDir).fault(cfg.Language, "config", configErr)
 		peDePeAdapterFail(logPath, cfg.Language, configErr.Error())
 		return 2
 	}
@@ -230,6 +231,7 @@ func runPeDePeAdapter() int {
 	}
 	peDePeAdapterLog(logPath, "forwarding to real openOMSI: "+real)
 	if err := confirmCompanyServer(plan); err != nil {
+		playerSupport(packageDir).fault(cfg.Language, "multiplayer", err)
 		peDePeAdapterFail(logPath, cfg.Language, err.Error())
 		return 8
 	}
@@ -307,6 +309,7 @@ func runPeDePeAdapter() int {
 				peDePeAdapterLog(logPath, "company multiplayer world confirmed")
 				err = <-exited
 			case joinErr := <-watch.Errors:
+				playerSupport(packageDir).fault(cfg.Language, "multiplayer", joinErr)
 				peDePeAdapterFail(logPath, cfg.Language, joinErr.Error())
 				err = <-exited
 			}
@@ -319,6 +322,7 @@ func runPeDePeAdapter() int {
 	<-driverStopped
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
+			playerSupport(packageDir).fault(cfg.Language, "game", err)
 			peDePeAdapterLog(logPath, fmt.Sprintf("real openOMSI exit code=%d", exit.ExitCode()))
 			return exit.ExitCode()
 		}
