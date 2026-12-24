@@ -567,10 +567,19 @@ impl PeopleSim {
             Task::ToBus => {
                 let Some(stop) = p.stop else { return };
                 if self.wheelchairs.is_chair(self.people[i].id) {
-                    if let Some(bn)=bn {
-                        if self.in_stop_box(stop,bn.id)||self.can_walk_to_stopped_bus(i,stop,bn) {
-                            self.begin_wheelchair_boarding(i,bn,world);
+                    if let Some(bn) = bn.filter(|b| self.in_stop_box(stop, b.id)
+                        || self.can_walk_to_stopped_bus(i, stop, b)) {
+                        self.begin_wheelchair_boarding(i, bn, world);
+                    } else if p.bus.is_none_or(|id| !self.listed_at(stop, id)) {
+                        // A second chair may still be queued when a full bus
+                        // pulls away. It has no Journey for the controller to clear.
+                        if let Some(pax) = self.pax_mut(i) {
+                            pax.bus = None;
+                            pax.speed = 0.0;
+                            pax.target_bus = false;
+                            pax.target = pax.pos;
                         }
+                        self.set_task(i, Task::WaitingForBus, buses, bus_ix, world);
                     }
                     return;
                 }
@@ -1578,6 +1587,24 @@ mod connection_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn wheelchair_queued_at_a_departed_bus_can_wait_for_the_next_one() {
+        let (root, mut sim, world, i) = fixture("wheelchair-departed");
+        sim.register_wheelchair(i);
+        sim.stops.insert(17, stop(DVec3::ZERO));
+        let id = sim.people[i].id;
+        let pax = sim.pax_mut(i).unwrap();
+        pax.task = Task::ToBus;
+        pax.bus = Some(BusId::Player);
+        pax.stop = Some(17);
+        sim.pax_task(i, 0.05, &world, &[], &HashMap::new(), &HashMap::new(),
+            None, &mut false, &mut Vec::new());
+        assert_eq!(sim.pax(i).unwrap().task, Task::WaitingForBus);
+        assert!(sim.pax(i).unwrap().bus.is_none());
+        assert_eq!(sim.people[i].id, id);
+        assert!(sim.wheelchairs.is_chair(id));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn wheelchair_boarding_starts_a_new_ride_and_alighting_keeps_the_person() {
         use crate::people::wheelchair::{Journey,Profile,Stage};
         let (root,mut h,world,i)=fixture("wheelchair-ride-history");
@@ -1909,3 +1936,4 @@ mod upstream_connection_tests;
 #[cfg(test)]
 #[path = "mirror_boarding_tests.rs"]
 mod mirror_boarding_tests;
+

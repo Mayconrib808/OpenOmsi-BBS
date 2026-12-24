@@ -61,6 +61,23 @@ fn equipment_name(name: &str) -> bool {
         .iter()
         .any(|k| n.contains(k))
 }
+// A moving mesh alone cannot identify an operable lift. Bind only if
+// the same script drives its height (in metres) and all three endpoints.
+fn lift_channels(height: &str, stored: impl Fn(&str) -> bool) -> Option<[String; 4]> {
+    let lower = height.to_lowercase();
+    let (prefix, suffixes) = [
+        ("_height", ["_ground_ready", "_floor_ready", "_stowed"]),
+        ("_altura", ["_no_solo", "_no_piso", "_recolhido"]),
+        ("_hoehe", ["_boden", "_flur", "_eingefahren"]),
+    ].into_iter().find_map(|(suffix, endpoints)| {
+        lower.strip_suffix(suffix).map(|prefix| (prefix, endpoints))
+    })?;
+    if !equipment_name(prefix) || !stored(height) { return None; }
+    let [ground, floor, stowed] = suffixes.map(|s| format!("{prefix}{s}"));
+    if !stored(&ground) || !stored(&floor) || !stored(&stowed) { return None; }
+    Some([ground, floor, height.to_owned(), stowed])
+}
+
 fn reserved_name(name: &str) -> bool {
     let n = name.to_lowercase();
     [
@@ -234,6 +251,10 @@ fn fingerprint(v: &VehicleInstance, c: &Cabin) -> u64 {
         }
         for a in &d.animations {
             a.variable.hash(&mut h);
+            if equipment_name(&d.file) {
+                lift_channels(&a.variable, |s| ty.program.var(s)
+                    .is_some_and(|id| ty.program.stores(id))).hash(&mut h);
+            }
             a.factor.to_bits().hash(&mut h);
             a.offset.to_bits().hash(&mut h);
             format!("{:?}", a.origins).hash(&mut h);
@@ -455,11 +476,27 @@ fn discover(v: &VehicleInstance, c: &Cabin, key: u64) -> Detection {
         access_profiles: Vec::new(),
     };
     let mut natives = Vec::new();
+    let mut lifts = Vec::new();
     let mut reserved = Vec::new();
     let mut static_boxes = Vec::new();
     for (i, m) in ty.meshes.iter().enumerate() {
         let d = &ty.model.meshes[m.def_index];
         let visible = v.mesh_props.get(i).is_some_and(|p| p.visible);
+        if equipment_name(&d.file) {
+            let (lo, hi) = ty.mesh_boxes[i];
+            let length = (hi.x - lo.x).abs();
+            let width = (hi.y - lo.y).abs();
+            if (1.25..=2.2).contains(&length) && (0.78..=1.8).contains(&width) {
+                if let Some(signals) = d.animations.iter()
+                    .filter(|a| a.kind == Some(omsi_model::AnimKind::Trans))
+                    .find_map(|a| lift_channels(&a.variable, |s| ty.program.var(s)
+                        .is_some_and(|id| ty.program.stores(id)))) {
+                    out.native_meshes.push(d.file.clone());
+                    lifts.push(((lo + hi) * 0.5, length, width, signals));
+                    continue;
+                }
+            }
+        }
         // Some original ramps only become visible when extended. A hidden
         // decorative mesh is not evidence of a working ramp.
         if !visible && !(equipment_name(&d.file) && live_animation(ty, i)
@@ -668,7 +705,9 @@ fn discover(v: &VehicleInstance, c: &Cabin, key: u64) -> Detection {
                 .as_ref()
                 .map_or(1.4, |n| (n.corners[2].y - n.corners[0].y).abs() - 0.02),
         );
-        let replacement_meshes = if native.is_none() {
+        let lift = lifts.iter().find(|(at, _, _, _)| native.is_none()
+            && at.x.signum() == d.side && (at.y - threshold.y).abs() < 0.8);
+        let replacement_meshes = if native.is_none() && lift.is_none() {
             out.static_equipment.iter().chain(out.native_meshes.iter())
                 .filter(|name| {
                     ty.meshes
@@ -686,7 +725,7 @@ fn discover(v: &VehicleInstance, c: &Cabin, key: u64) -> Detection {
             Vec::new()
         };
         let deploy_trigger = native.as_ref().and_then(|n| n.trigger.clone());
-        let p = Profile {
+        let mut p = Profile {
             schema: 1,
             name: format!(
                 "Automatic accessibility · {}",
@@ -725,16 +764,26 @@ fn discover(v: &VehicleInstance, c: &Cabin, key: u64) -> Detection {
             replacement_meshes,
             native: native.clone(),
         };
+        if let Some((_, length, width, signals)) = lift {
+            p.equipment = Equipment::NativeLift;
+            p.platform_length = *length;
+            p.clear_width = p.clear_width.min(*width);
+            let [ground, floor, height, stowed] = signals;
+            p.native_ground_var = Some(ground.clone());
+            p.native_floor_var = Some(floor.clone());
+            p.native_height_var = Some(height.clone());
+            p.native_stowed_var = Some(stowed.clone());
+        }
         if let Err(e) = p.validate() {
             out.reasons.push(e);
             continue;
         }
         let area = reserved_area(c, bay, threshold, &reserved).unwrap();
         let score = (bay.truncate() - reserved[area].truncate()).length() * 8.0
-            + (bay - threshold).truncate().length() + if p.native.is_some() { 0.0 } else { 4.0 };
+            + (bay - threshold).truncate().length() + if p.native.is_some() || lift.is_some() { 0.0 } else { 4.0 };
         choices.push((score, p));
         }
-        if !hint && native.is_none() && !choices.is_empty() {
+        if !hint && native.is_none() && !choices.is_empty() && lifts.is_empty() {
             out.reasons.push("Verified wide door and clear floor area; driver-operated auxiliary lift required".into());
         }
         if choices.len()>door_choices{break;}
@@ -1654,6 +1703,14 @@ mod tests {
         }
     }
     #[test]
+    fn wheelchair_lift_binding_needs_a_complete_sensor_set() {
+        assert!(lift_channels("wheelchair_lift_height", |_| true).is_some());
+        assert!(lift_channels("elevador_altura", |_| true).is_some());
+        assert!(lift_channels("wheelchair_lift_height", |s| !s.ends_with("_stowed")).is_none());
+        assert!(lift_channels("panel_height", |_| true).is_none());
+    }
+
+    #[test]
     fn indicators_do_not_certify_accessible_equipment() {
         assert!(!equipment_name("Display/VDV_ramp1.o3d"));
         assert!(!equipment_name("Generic/Rampe_Taster.o3d"));
@@ -1854,6 +1911,10 @@ mod tests {
         assert!(feedback(&v, &p).door_open);
         v.mesh_props[0].visible = false;
         assert!(!feedback(&v, &p).ground_ready);
+        assert!(!feedback(&v, &p).stowed);
+        animate(&mut v, 0.0, 3.0);
+        v.mesh_props[0].visible = false;
+        assert!(feedback(&v, &p).stowed);
         v.mesh_props[0].visible = true;
         animate(&mut v, 0.0, 3.0);
         assert!(feedback(&v, &p).stowed);

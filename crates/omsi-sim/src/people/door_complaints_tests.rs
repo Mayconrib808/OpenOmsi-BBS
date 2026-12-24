@@ -116,3 +116,26 @@ fn a_door_shut_on_somebody_getting_off_gets_an_angry_word_at_once() {
         "{said:?}"
     );
 }
+
+#[test]
+fn an_open_entry_does_not_silence_a_rider_at_a_closed_exit() {
+    let (mut h, mut buses, ix) = standing_shut("closed-assigned-exit", 1.0);
+    let p = h.pax_mut(0).unwrap();
+    p.inside = Some(BusId::Player);
+    p.task = Task::InBusToExit;
+    p.st = 7;
+    p.door = Some(0);
+    buses[0].entry_open = vec![true];
+    buses[0].exit_open = vec![false, true];
+    assert!(!run(&mut h, &buses, &ix, 10.0).is_empty());
+}
+
+#[test]
+fn a_passenger_waiting_for_another_route_does_not_complain() {
+    let (mut h, mut buses, ix) = standing_shut("other-line", 1.0);
+    h.stops.get_mut(&77).unwrap().lines = vec![("Other".into(), std::collections::HashSet::from(["Elsewhere".into()]))];
+    h.pax_mut(0).unwrap().line = Some(0);
+    buses[0].terminus = Some("Unrelated".into());
+    buses[0].route = None;
+    assert!(run(&mut h, &buses, &ix, 20.0).is_empty());
+}

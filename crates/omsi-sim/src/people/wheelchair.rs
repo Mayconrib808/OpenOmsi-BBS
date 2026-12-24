@@ -166,7 +166,11 @@ impl Profile {
             && present(&self.door_var) && self.door_vars.iter().all(present)
             && [&self.native_ground_var, &self.native_floor_var, &self.native_height_var,
                 &self.native_stowed_var].into_iter().flatten().all(present)
-            && self.fold.as_ref().is_none_or(|f| present(&f.variable))
+            && [&self.deploy_trigger, &self.stow_trigger, &self.raise_trigger,
+                &self.lower_trigger, &self.alight_trigger].into_iter().flatten()
+                .all(|s| !s.trim().is_empty() && v.ty.program.trigger(s).is_some())
+            && self.fold.as_ref().is_none_or(|f| present(&f.variable)
+                && v.ty.program.trigger(&f.trigger).is_some())
             && self.native.as_ref().is_none_or(|d| v.ty.meshes.iter().any(|m|
                 v.ty.model.meshes[m.def_index].file.eq_ignore_ascii_case(&d.mesh)))
     }
@@ -561,7 +565,7 @@ impl Journey {
                     else if profile.maneuvers.is_empty() {
                         (profile.route.len() + 1).saturating_sub(self.route_at)
                     } else {
-                        (profile.maneuvers.len() + 1).saturating_sub(self.route_at)
+                        profile.maneuvers.len().saturating_sub(self.route_at)
                     };
                 self.aborted = true;
                 self.returning = true;
@@ -606,6 +610,10 @@ impl Journey {
                     self.hold_reason="Reposicione a porta acessível perto do passageiro";return;
                 }
                 if assist && speed.abs() < 0.025 && feedback.door_open {
+                    if feedback.bay_ready == Some(false) {
+                        self.hold_reason = "Aguardando recolhimento do banco retrátil";
+                        return;
+                    }
                     if ramp && !native
                         && (profile.threshold.z - self.ground_height).abs()
                             / profile.platform_length
@@ -704,7 +712,10 @@ impl Journey {
                         approach(&mut self.deployment, 0.0, dt / 1.8);
                     }
                 }
-                if self.alight_requested && self.deployment <= 0.0001 && assist && speed.abs() < 0.025 && feedback.door_open {
+                // The auxiliary platform can reverse its own stowing movement
+                // at floor height. Native equipment needs fresh endpoint feedback.
+                if self.alight_requested && (!native || self.deployment <= 0.0001)
+                    && assist && speed.abs() < 0.025 && feedback.door_open {
                     self.returning = true;
                     self.pose.secured = false;
                     self.transition(Stage::Unsecuring);
@@ -988,8 +999,7 @@ impl PeopleSim {
     }
 
     fn release_accessible_places(&mut self) {
-        let seats = self.seats.get_mut(&BusId::Player);
-        let mut slots = seats;
+        let mut slots = self.seats.get_mut(&BusId::Player);
         for k in self.wheelchairs.reserved.drain(..) {
             if let Some(slot) = slots.as_mut().and_then(|s| s.get_mut(k)) {
                 *slot = false;
@@ -1539,6 +1549,16 @@ pub(crate) mod tests {
         }
         assert_eq!(j.local,before,"bus motion and shut doors remain hard interlocks");
     }
+    #[test]
+    fn unfolded_seat_does_not_lock_an_undeployed_bus() {
+        let p = profile();
+        let mut j = Journey::new(&p, 0.18, 270.0);
+        let feedback = Feedback { door_open: true, bay_ready: Some(false), ..Default::default() };
+        for _ in 0..1200 { j.advance(&p, 0.1, 0.0, feedback, true, &[]); }
+        assert_eq!(j.stage, Stage::Waiting);
+        assert!(!j.interlocked());
+    }
+
     #[test]
     fn late_bay_obstruction_reverses_and_stows_without_securing() {
         let p = profile();
