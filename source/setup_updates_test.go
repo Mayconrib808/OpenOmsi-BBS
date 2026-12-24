@@ -71,6 +71,10 @@ func TestUpdateDownloadChecksBytesAndCleansPartialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = []byte("MZcorrupted")
+	if _, err = downloadBridgeRelease(context.Background(), server.Client(), asset, dir); err != nil {
+		t.Fatalf("valid cache was not reused: %v", err)
+	}
+	if err = os.Remove(path); err != nil { t.Fatal(err) }
 	if _, err = downloadBridgeRelease(context.Background(), server.Client(), asset, dir); err == nil {
 		t.Fatal("corrupted download accepted")
 	}
@@ -109,5 +113,24 @@ func TestSetupAutomaticUpdatePreferenceSurvivesReopening(t *testing.T) {
 	}
 	if !readSetupAutomaticUpdates(root) {
 		t.Fatal("missing preference silently disabled checks")
+	}
+}
+
+func TestUpdateResumeVerifiesEntireInstaller(t *testing.T) {
+	data := []byte("MZcomplete")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "bytes=2-" { t.Error("missing range") }
+		w.Header().Set("Content-Range", "bytes 2-9/10")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[2:])
+	}))
+	defer server.Close()
+	asset := bridgeReleaseFile{URL: server.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}
+	for _, start := range []string{"MZ", "XX"} {
+		dir := t.TempDir()
+		part := filepath.Join(dir, "Atualizar-Bridge-"+asset.SHA256+".exe.part")
+		if err := os.WriteFile(part, []byte(start), 0600); err != nil { t.Fatal(err) }
+		_, err := downloadBridgeRelease(context.Background(), server.Client(), asset, dir)
+		if (err == nil) != (start == "MZ") { t.Fatalf("prefix %q, result %v", start, err) }
 	}
 }

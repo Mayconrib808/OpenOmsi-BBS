@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,16 +27,34 @@ func managedCompanyCacheDir(packageDir string) string {
 	return filepath.Join(managedDataDir(packageDir), "Companies")
 }
 
+func installationConfigPath(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil { abs = filepath.Clean(dir) }
+	key := sha256.Sum256([]byte(filepath.ToSlash(abs)))
+	return filepath.Join(managedDataDir(dir), "installations", fmt.Sprintf("%x.ini", key))
+}
+
 func readInstalledConfig(packageDir string) Config {
-	local := readConfig(configPath(packageDir))
-	if local.Root != "" && local.OpenOMSI != "" {
-		return local
+	c, _ := readInstalledConfigChecked(packageDir)
+	return c
+}
+
+func readInstalledConfigChecked(dir string) (Config, error) {
+	// Keep migration to a freshly extracted package. Once an installation
+	// has its own settings, never borrow another copy's profile on damage.
+	local := defaultConfig()
+	for i, path := range []string{configPath(dir), installationConfigPath(dir), filepath.Join(managedDataDir(dir), "bridge.ini")} {
+		c, err := readConfigChecked(path)
+		if os.IsNotExist(err) { continue }
+		if err != nil { return local, fmt.Errorf("%s: %w", path, err) }
+		if c.Root != "" && c.OpenOMSI != "" { return c, nil }
+		if i == 0 {
+			local = c
+			if c.Root != "" || c.OpenOMSI != "" || c.Language != "" { return c, nil }
+		}
+		if i == 1 { return local, fmt.Errorf("incomplete installation settings in %s", path) }
 	}
-	saved := readConfig(filepath.Join(managedDataDir(packageDir), "bridge.ini"))
-	if saved.Root != "" && saved.OpenOMSI != "" {
-		return saved
-	}
-	return local
+	return local, nil
 }
 
 func writeManagedFileAtomic(path string, data []byte) error {
@@ -60,17 +81,63 @@ func writeManagedFileAtomic(path string, data []byte) error {
 	return os.Rename(name, path)
 }
 
-func saveInstalledConfig(packageDir string, c Config) error {
-	path := configPath(packageDir)
-	if old, err := os.ReadFile(path); err == nil {
-		if err = writeManagedFileAtomic(path+".backup", old); err != nil {
-			return err
+func saveInstalledConfig(dir string, c Config) error {
+	_, err := beginConfigSave(dir, c)
+	return err
+}
+
+// The elevated helper reads bridge.ini. Stage it with the cache copies and
+// allow the caller to undo the whole save if UAC or activation fails.
+func beginConfigSave(dir string, c Config) (func() error, error) {
+	type change struct {
+		path string
+		before, after []byte
+		existed bool
+	}
+	var changes []change
+	stage := func(path string, data []byte) error {
+		old, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) { return err }
+		if err == nil && bytes.Equal(old, data) { return nil }
+		changes = append(changes, change{path, old, data, err == nil})
+		return nil
+	}
+	local := configPath(dir)
+	if old, err := os.ReadFile(local); err == nil {
+		if err = stage(local+".backup", old); err != nil { return nil, err }
+	} else if !os.IsNotExist(err) { return nil, err }
+	data := encodeConfig(c)
+	for _, p := range []string{local, installationConfigPath(dir), filepath.Join(managedDataDir(dir), "bridge.ini")} {
+		if err := stage(p, data); err != nil { return nil, err }
+	}
+	applied := 0
+	undo := func() error {
+		var result error
+		for applied > 0 {
+			applied--
+			x := changes[applied]
+			current, err := os.ReadFile(x.path)
+			if err == nil && !bytes.Equal(current, x.after) {
+				err = fmt.Errorf("settings changed during activation: %s", x.path)
+			}
+			if err == nil {
+				if x.existed {
+					err = writeManagedFileAtomic(x.path, x.before)
+				} else {
+					err = os.Remove(x.path)
+				}
+			}
+			result = errors.Join(result, err)
 		}
+		return result
 	}
-	if err := writeManagedFileAtomic(path, encodeConfig(c)); err != nil {
-		return err
+	for _, x := range changes {
+		if err := writeManagedFileAtomic(x.path, x.after); err != nil {
+			return nil, errors.Join(err, undo())
+		}
+		applied++
 	}
-	return writeManagedFileAtomic(filepath.Join(managedDataDir(packageDir), "bridge.ini"), encodeConfig(c))
+	return undo, nil
 }
 
 func saveManagedProfile(packageDir string, p CompanyProfile) (string, error) {
@@ -153,3 +220,4 @@ func loadInstalledCompanyProfile(ctx context.Context, c Config, packageDir strin
 	_, err = saveManagedProfile(packageDir, p)
 	return p, err
 }
+

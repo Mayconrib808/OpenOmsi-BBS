@@ -285,6 +285,20 @@ func main() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dir := packageRoot()
+	// This guard must precede log creation, preferences, UAC and registry access.
+	arg := ""
+	if len(os.Args) > 1 {
+		arg = os.Args[1]
+	}
+	switch arg {
+	case "--gui-smoke", "--verify-activation", "--verify", "--collect", "--admin=deactivate", "--deactivate":
+	default:
+		if setupNeedsExtraction(dir, os.TempDir()) {
+			lang := initialSetupLanguage(readInstalledConfig(dir))
+			guiMessageBox(0, setupText(lang, "extract_first"), 0x30)
+			os.Exit(1)
+		}
+	}
 	// The elevated helper performs one fixed operation and exits. The graphical
 	// parent owns the UAC request, completion message and error display.
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "--admin=") {
@@ -405,3 +419,4 @@ func main() {
 		}
 	}
 }
+

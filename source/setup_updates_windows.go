@@ -146,11 +146,7 @@ func (g *setupGUI) updateCommand() {
 		return
 	}
 	// Updating must work before activation has saved the form.
-	root, err := cleanInputPath(guiText(g.root))
-	if err != nil {
-		guiMessageBox(g.window, err.Error(), 0x10)
-		return
-	}
+	root, _ := cleanInputPath(guiText(g.root))
 	r := *g.availableUpdate
 	notes := notesSinceInstalledSequence(g.config.Language, bridgeReleaseSequence(), r)
 	if guiMessageBox(g.window, fmt.Sprintf(g.text("updates_confirm"), r.Version)+"\r\n\r\n"+notes, 0x24) != 6 {
@@ -160,7 +156,9 @@ func (g *setupGUI) updateCommand() {
 		if err := setupChangesAllowed(g.config.Language); err != nil {
 			return guiResult{err: err}
 		}
-		jar, err := installedBCSJar(root)
+		var jar string
+		var err error
+		if filepath.IsAbs(root) { jar, err = installedBCSJar(root) }
 		if err != nil {
 			return guiResult{err: err}
 		}
@@ -192,7 +190,9 @@ func (g *setupGUI) updateCommand() {
 		}
 		path, err := downloadBridgeRelease(ctx, bridgeUpdateClient(), r.Installer, filepath.Join(cache, "OpenOmsi-BBS", "Updates"))
 		if err == nil {
-			err = launchSetupUpdate(g.dir, path, r.Installer.SHA256)
+			if err = ctx.Err(); err == nil {
+				err = launchSetupUpdate(g.dir, path, r.Installer.SHA256)
+			}
 		}
 		return guiResult{err: err, updateInstaller: path, updateHash: r.Installer.SHA256}
 	})
@@ -260,10 +260,11 @@ func (g *setupGUI) coopBackupCommand(restore bool) {
 		}
 		path := filepath.Join(cache, "OpenOmsi-BBS", "Backups", "Coop-"+bridgeVersion+"-"+bundledCoopDistribution.SHA256+".zip")
 		if restore {
-			err = restoreCoopBackup(g.dir, path, bundledCoopDistribution)
+			err = restoreCoopBackupContext(ctx, g.dir, path, bundledCoopDistribution)
 		} else {
-			err = createCoopBackup(g.dir, path, bundledCoopDistribution)
+			err = createCoopBackupContext(ctx, g.dir, path, bundledCoopDistribution)
 		}
 		return guiResult{err: err, status: g.text(done)}
 	})
 }
+

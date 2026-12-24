@@ -47,11 +47,16 @@ type liveLogSelection struct {
 }
 
 func (s *liveLogSelection) accept(line string) {
+	if strings.TrimSpace(line) == "Start" || strings.Contains(line, "Spielmodus:") {
+		*s = liveLogSelection{}
+		return
+	}
 	if i := strings.Index(line, "Zielpfad Hof-Datei:"); i >= 0 {
 		s.hof = strings.TrimSpace(line[i+len("Zielpfad Hof-Datei:"):])
 	}
 	if v := liveShiftRE.FindStringSubmatch(line); len(v) == 2 {
 		s.trip = liveBCSTrip{ID: v[1], Hof: s.hof}
+		s.hof = ""
 		s.wantRoute, s.closed = false, false
 	}
 	if s.trip.ID == "" {
@@ -68,7 +73,8 @@ func (s *liveLogSelection) accept(line string) {
 		}
 	}
 	if i := strings.Index(line, "Karte:"); i >= 0 {
-		s.trip.Map = strings.TrimSpace(line[i+len("Karte:"):])
+		s.trip = liveBCSTrip{ID: s.trip.ID, Hof: s.trip.Hof, Map: strings.TrimSpace(line[i+len("Karte:"):])}
+		s.wantRoute = false
 	}
 	if v := liveTourRE.FindStringSubmatch(line); len(v) == 4 {
 		s.trip.Start, s.trip.End, s.trip.Line = v[1], v[2], strings.TrimSpace(v[3])
@@ -835,3 +841,4 @@ func (m *liveTripMonitor) poll(now time.Time, driver *driverSync) {
 	}
 	m.log(fmt.Sprintf("next BCS shift %s selected: %s / %s / %s; waiting for native preparation", t.ID, t.Line, t.Tour, t.Start))
 }
+

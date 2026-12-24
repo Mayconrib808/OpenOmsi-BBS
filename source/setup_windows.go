@@ -179,7 +179,7 @@ type shellExecuteInfo struct {
 func elevateSetup(action, lang string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if action != "activate" && action != "deactivate" {
+	if action != "activate" && action != "deactivate" && action != "native-prepare" {
 		return fmt.Errorf("invalid elevation action")
 	}
 	exe, e := os.Executable()
@@ -266,4 +266,12 @@ func acquireBridgeUpdateLock(dir string) (func(), error) {
 		return nil, fmt.Errorf("não foi possível obter o bloqueio exclusivo da instalação: %w", err)
 	}
 	return func() { _ = syscall.CloseHandle(h) }, nil
+}
+
+func initialSetupLanguage(c Config) string {
+	if c.Language != "" {
+		return normalizeLanguage(c.Language)
+	}
+	id, _, _ := setupKernel.NewProc("GetUserDefaultUILanguage").Call()
+	return setupDefaultLanguage(id)
 }

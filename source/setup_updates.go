@@ -99,7 +99,7 @@ func decodeBridgeRelease(raw []byte, key ed25519.PublicKey, origin string) (brid
 }
 
 func bridgeUpdateClient() *http.Client {
-	return &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(r *http.Request, previous []*http.Request) error {
+	return &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, previous []*http.Request) error {
 		if len(previous) > 3 || len(previous) == 0 || r.URL.Scheme != "https" || r.URL.Host != previous[0].URL.Host {
 			return fmt.Errorf("update redirect refused")
 		}
@@ -150,20 +150,44 @@ func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridg
 	if asset.Size < 2 || asset.Size > updateDownloadLimit {
 		return "", fmt.Errorf("invalid update size")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
-	if err != nil {
-		return "", err
+	if err = ctx.Err(); err != nil { return "", err }
+	if digest, e := hex.DecodeString(asset.SHA256); e != nil || len(digest) != sha256.Size {
+		return "", fmt.Errorf("invalid installer digest")
 	}
+	if err = os.MkdirAll(directory, 0700); err != nil { return "", err }
+	path = filepath.Join(directory, "Atualizar-Bridge-"+asset.SHA256+".exe")
+	if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() && st.Size() == asset.Size &&
+		verifyDownloadedBridgeRelease(path, asset.SHA256) == nil {
+		return path, ctx.Err()
+	}
+	partial := path + ".part"
+	var offset int64
+	if st, e := os.Lstat(partial); e == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() < asset.Size {
+		offset = st.Size()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	if err != nil { return "", err }
+	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 { req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset)) }
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("update download failed")
+		if ctx.Err() != nil { return "", ctx.Err() }
+		return "", fmt.Errorf("update download failed: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || (resp.ContentLength >= 0 && resp.ContentLength != asset.Size) {
-		return "", fmt.Errorf("update download has an unexpected status or size")
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		offset = 0 // The server ignored Range. Start clean.
+	case resp.StatusCode == http.StatusPartialContent && offset > 0 &&
+		resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", offset, asset.Size-1, asset.Size):
+	default:
+		if offset > 0 && (resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || resp.StatusCode == http.StatusPartialContent) {
+			_ = os.Remove(partial)
+		}
+		return "", fmt.Errorf("update download has an unexpected status or range")
 	}
-	if err = os.MkdirAll(directory, 0700); err != nil {
-		return "", err
+	if resp.ContentLength >= 0 && resp.ContentLength != asset.Size-offset {
+		return "", fmt.Errorf("update download has an unexpected size")
 	}
 	f, err := os.CreateTemp(directory, ".bridge-download-*.tmp")
 	if err != nil {
@@ -172,8 +196,23 @@ func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridg
 	tmp := f.Name()
 	defer func() { f.Close(); os.Remove(tmp) }()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, asset.Size+1))
-	if err != nil || n != asset.Size || fmt.Sprintf("%x", h.Sum(nil)) != asset.SHA256 {
+	dest := io.MultiWriter(f, h)
+	if offset > 0 {
+		prefix, e := os.Open(partial)
+		if e != nil { return "", e }
+		_, e = io.CopyN(dest, prefix, offset)
+		prefix.Close()
+		if e != nil { return "", e }
+	}
+	n, err := io.Copy(dest, io.LimitReader(resp.Body, asset.Size-offset+1))
+	n += offset
+	if err != nil || n < asset.Size {
+		if n > offset && n < asset.Size && f.Close() == nil { _ = os.Rename(tmp, partial) }
+		if ctx.Err() != nil { return "", ctx.Err() }
+		return "", fmt.Errorf("incomplete update download (%d/%d)", n, asset.Size)
+	}
+	_ = os.Remove(partial)
+	if n != asset.Size || fmt.Sprintf("%x", h.Sum(nil)) != asset.SHA256 {
 		return "", fmt.Errorf("update package failed its size or SHA-256 check")
 	}
 	if err = ctx.Err(); err != nil {
@@ -184,17 +223,6 @@ func downloadBridgeRelease(ctx context.Context, client *http.Client, asset bridg
 	}
 	if err = f.Close(); err != nil {
 		return "", err
-	}
-	path = filepath.Join(directory, "Atualizar-Bridge-"+asset.SHA256+".exe")
-	// Never reuse a cached executable without rechecking its bytes.
-	if old, e := os.ReadFile(path); e == nil {
-		if int64(len(old)) != asset.Size || fmt.Sprintf("%x", sha256.Sum256(old)) != asset.SHA256 {
-			if err = os.Remove(path); err != nil {
-				return "", err
-			}
-		} else {
-			return path, nil
-		}
 	}
 	if err = os.Rename(tmp, path); err != nil {
 		return "", err
@@ -244,3 +272,4 @@ func saveSetupAutomaticUpdates(packageDir string, enabled bool) error {
 	}
 	return writeManagedFileAtomic(filepath.Join(managedDataDir(packageDir), "setup-updates.json"), append(raw, '\n'))
 }
+

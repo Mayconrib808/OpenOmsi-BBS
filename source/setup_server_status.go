@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"strings"
 	"time"
 )
@@ -162,6 +163,7 @@ func checkSetupDirectoryStatus(ctx context.Context, client *http.Client, directo
 	failed := false
 	offlineHost := false
 	seen := map[string]bool{}
+	unique := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if seen[id] {
 			continue
@@ -170,9 +172,31 @@ func checkSetupDirectoryStatus(ctx context.Context, client *http.Client, directo
 		if !companyIDPattern.MatchString(id) {
 			return setupServerStatus{Key: "server_unavailable"}
 		}
-		var reply companyDirectoryReply
-		err := companyDirectoryHTTP(ctx, client, http.MethodGet, directory+"/sessions/"+id, "", nil, &reply)
-		if err != nil || reply.Session.SessionID != id {
+		unique = append(unique, id)
+	}
+	// Keep a stable display order even when replies arrive out of order.
+	replies := make([]companyDirectoryReply, len(unique))
+	jobs := make(chan int, len(unique))
+	for i := range unique { jobs <- i }
+	close(jobs)
+	var workers sync.WaitGroup
+	for n := 0; n < min(4, len(unique)); n++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := range jobs {
+				if ctx.Err() != nil { return }
+				var reply companyDirectoryReply
+				if companyDirectoryHTTP(ctx, client, http.MethodGet, directory+"/sessions/"+unique[i], "", nil, &reply) == nil {
+					replies[i] = reply
+				}
+			}
+		}()
+	}
+	workers.Wait()
+	for i, id := range unique {
+		reply := replies[i]
+		if reply.Session.SessionID != id {
 			failed = true
 			continue
 		}
@@ -208,3 +232,4 @@ func checkSetupDirectoryStatus(ctx context.Context, client *http.Client, directo
 	}
 	return result
 }
+

@@ -56,7 +56,9 @@ func peDePeRealExecutable(c Config, packageDir string) (string, error) {
 	return real, nil
 }
 
-func main() {
+func main() { os.Exit(runPeDePeAdapter()) }
+
+func runPeDePeAdapter() int {
 	packageDir := packageRoot()
 	logPath := filepath.Join(appDir(packageDir), "pedepe-native-v2.1.log")
 	cfg := readInstalledConfig(packageDir)
@@ -66,7 +68,7 @@ func main() {
 	real, err := peDePeRealExecutable(cfg, packageDir)
 	if err != nil {
 		peDePeAdapterFail(logPath, cfg.Language, err.Error())
-		os.Exit(2)
+		return 2
 	}
 
 	// The BCS version query precedes the trip. Only answer an exact,
@@ -74,7 +76,7 @@ func main() {
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") && verifiedP18Executable(real) {
 		fmt.Println("openomsi " + p18GameVersion)
 		peDePeAdapterLog(logPath, "verified Coop version: "+p18GameVersion)
-		return
+		return 0
 	}
 
 	weatherArgs, weatherSource, weatherErr := peDePeWeatherArgs(args, cfg.Root, time.Now())
@@ -90,23 +92,23 @@ func main() {
 			"O multiplayer da empresa não ficou pronto. A viagem não será aberta como single-player para evitar um registro incorreto no BBS.\n",
 			"Company multiplayer is not ready. The trip will not be opened as single-player to avoid an incorrect BBS record.\n",
 			"Der Firmen-Multiplayer ist nicht bereit. Die Fahrt wird nicht als Einzelspieler gestartet, damit BBS keinen falschen Datensatz speichert.\n")+companyDirectoryErrorText(err, cfg.Language))
-		os.Exit(3)
+		return 3
 	}
 	freshArgs, err := peDePeFreshTripArgs(weatherArgs, cfg.Root)
 	if err != nil {
 		peDePeAdapterFail(logPath, cfg.Language, "BBS fresh-trip conversion: "+err.Error())
-		os.Exit(6)
+		return 6
 	}
 	launchArgs := peDePeForwardArgs(freshArgs, plan, cfg.AutoStart)
 	adapterExecutable, err := os.Executable()
 	if err != nil {
 		peDePeAdapterFail(logPath, cfg.Language, "BBS adapter path: "+err.Error())
-		os.Exit(7)
+		return 7
 	}
 	launchArgs, err = peDePeDriverArgs(launchArgs, filepath.Dir(adapterExecutable))
 	if err != nil {
 		peDePeAdapterFail(logPath, cfg.Language, "BBS driver path: "+err.Error())
-		os.Exit(7)
+		return 7
 	}
 	var driver *driverSync
 	in := parsePeDePeNativeInvocation(launchArgs)
@@ -116,7 +118,7 @@ func main() {
 			driver, err = prepareDriver(nativePath, filepath.Join(appDir(packageDir), "compat"))
 			if err != nil {
 				peDePeAdapterFail(logPath, cfg.Language, "BBS driver format: "+err.Error())
-				os.Exit(8)
+				return 8
 			}
 			for i := range launchArgs {
 				if launchArgs[i] == "--driver" && i+1 < len(launchArgs) {
@@ -162,7 +164,7 @@ func main() {
 		cmd.Env, host, err = peDePePluginEnvironment(hostConfig, packageDir, cmd.Env)
 		if err != nil {
 			peDePeAdapterFail(logPath, cfg.Language, "BCS 32-bit plugin host: "+err.Error())
-			os.Exit(9)
+			return 9
 		}
 		peDePeAdapterLog(logPath, "BCS 32-bit plugin host: "+host)
 	}
@@ -173,7 +175,7 @@ func main() {
 		contentDir, err = os.MkdirTemp("", "openomsi-bbs-pedepe-")
 		if err != nil {
 			peDePeAdapterFail(logPath, cfg.Language, err.Error())
-			os.Exit(4)
+			return 4
 		}
 		defer os.RemoveAll(contentDir)
 		if nativeTrip {
@@ -183,7 +185,7 @@ func main() {
 					"O plugin de telemetria nativa do BBS não foi preparado. Inicie uma nova viagem pelo BBS usando a pasta PeDePeAdapter deste pacote.\n",
 					"BBS native telemetry plugin was not prepared. Start a new trip in BBS using this package's PeDePeAdapter folder.\n",
 					"Das native BBS-Telemetrieplugin fehlt. Starte eine neue Fahrt in BBS mit dem PeDePeAdapter-Ordner dieses Pakets.\n")+pluginErr.Error())
-				os.Exit(10)
+				return 10
 			}
 			peDePeAdapterLog(logPath, fmt.Sprintf("BBS native Lua telemetry: source=%s destination=%s bytes=%d", source, filepath.Join(contentDir, "plugins", "bbs.lua"), size))
 			vendorSync = &liveVendorPlugin{source: source, destination: filepath.Join(contentDir, "plugins", "bbs.lua")}
@@ -210,7 +212,9 @@ func main() {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	capturing := false
 	if gameOutput, e := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); e == nil {
+		capturing = true
 		defer gameOutput.Close()
 		cmd.Stdout = peDePeGameOutput{parent: os.Stdout, log: gameOutput}
 		cmd.Stderr = peDePeGameOutput{parent: os.Stderr, log: gameOutput}
@@ -218,6 +222,10 @@ func main() {
 		peDePeAdapterLog(logPath, "cannot capture real openOMSI output: "+e.Error())
 	}
 	peDePeAdapterLog(logPath, "forwarding to real openOMSI: "+real)
+	if err := confirmCompanyServer(plan); err != nil {
+		peDePeAdapterFail(logPath, cfg.Language, err.Error())
+		return 8
+	}
 	stopDriver := make(chan struct{})
 	driverStopped := make(chan struct{})
 	go func() {
@@ -227,11 +235,26 @@ func main() {
 		}
 		ticker := time.NewTicker(200 * time.Millisecond)
 		defer ticker.Stop()
-		lastError := ""
+		lastError, telemetryError := "", ""
+		repeats := 0
+		flushTelemetry := func() {
+			if repeats > 0 {
+				peDePeAdapterLog(logPath, fmt.Sprintf("BBS telemetry: %d repeated errors", repeats))
+				repeats = 0
+			}
+		}
+		defer flushTelemetry()
 		poll := func() {
 			if vendorSync != nil {
-				if e := vendorSync.poll(); e != nil {
-					peDePeAdapterLog(logPath, "BBS telemetry update: "+e.Error())
+				if e := vendorSync.poll(); e == nil {
+					flushTelemetry()
+					telemetryError = ""
+				} else if e.Error() == telemetryError {
+					repeats++
+				} else {
+					flushTelemetry()
+					telemetryError = e.Error()
+					peDePeAdapterLog(logPath, "BBS telemetry update: "+telemetryError)
 				}
 			}
 			if live != nil {
@@ -262,16 +285,40 @@ func main() {
 		}
 	}()
 	prepareOpenOMSICommand(cmd, real)
-	err = cmd.Run()
+	// The BCS parent owns trip completion. Report a join failure without
+	// killing the running game or abandoning the final telemetry flush.
+	if st, e := os.Stat(logPath); plan != nil && capturing && e == nil {
+		err = cmd.Start()
+		if err == nil {
+			done := make(chan struct{})
+			watch := watchMultiplayerLaunch(logPath, st.Size(), plan, done)
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			select {
+			case err = <-exited:
+			case <-watch.Ready:
+				peDePeAdapterLog(logPath, "company multiplayer world confirmed")
+				err = <-exited
+			case joinErr := <-watch.Errors:
+				peDePeAdapterFail(logPath, cfg.Language, joinErr.Error())
+				err = <-exited
+			}
+			close(done)
+		}
+	} else {
+		err = cmd.Run()
+	}
 	close(stopDriver)
 	<-driverStopped
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
 			peDePeAdapterLog(logPath, fmt.Sprintf("real openOMSI exit code=%d", exit.ExitCode()))
-			os.Exit(exit.ExitCode())
+			return exit.ExitCode()
 		}
 		peDePeAdapterFail(logPath, cfg.Language, "openOMSI: "+err.Error())
-		os.Exit(5)
+		return 5
 	}
 	peDePeAdapterLog(logPath, "real openOMSI exited normally")
+	return 0
 }
+

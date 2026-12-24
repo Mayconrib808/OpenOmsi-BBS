@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,9 +25,9 @@ func TestSetupListsEveryOnlineMapAndCopiesOnlyTheCurrentJoinAddress(t *testing.T
 		"map-c": {SessionID: "map-c", State: "online", Address: "https://szczecin.trycloudflare.com", Players: 2},
 		"map-d": {SessionID: "map-d", State: "online", Address: "https://admin:secret@example.com"},
 	}
-	calls := 0
+	var calls atomic.Int32
 	client := &http.Client{Transport: setupStatusTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
+		calls.Add(1)
 		if r.Method != "GET" || r.Header.Get("Authorization") != "" {
 			t.Fatal("status changed a server or leaked authentication")
 		}
@@ -36,8 +37,8 @@ func TestSetupListsEveryOnlineMapAndCopiesOnlyTheCurrentJoinAddress(t *testing.T
 	})}
 	ids := []string{"map-a", "map-b", "map-c", "map-d", "map-a"}
 	got := nameSetupServers(checkSetupDirectoryStatus(context.Background(), client, "https://directory.workers.dev/rooms/0123456789abcdef0123456789abcdef", ids), CompanyProfile{Sessions: []CompanySession{{ID: "map-a", Name: "Carrão City"}, {ID: "map-c", Name: "Fikcyjny Szczecin"}}})
-	if !got.Ready || got.Key != "server_online" || calls != 4 || len(got.Maps) != 2 {
-		t.Fatal(got, calls)
+	if !got.Ready || got.Key != "server_online" || calls.Load() != 4 || len(got.Maps) != 2 {
+		t.Fatal(got, calls.Load())
 	}
 	if got.Maps[0].Name != "Carrão City" || got.Maps[0].Address != states["map-a"].Address || got.Maps[1].Name != "Fikcyjny Szczecin" {
 		t.Fatal(got.Maps)
@@ -212,3 +213,4 @@ func TestSetupMixedMapStatesDoNotHideAnOnlineSession(t *testing.T) {
 		t.Fatal("offline map suppressed online map",got)
 	}
 }
+

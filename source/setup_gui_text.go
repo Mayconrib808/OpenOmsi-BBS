@@ -69,6 +69,10 @@ var setupStrings = map[string][3]string{
 	"deactivate":           {"Desativar ponte", "Deactivate bridge", "Bridge deaktivieren"},
 	"status":               {"Conferir estado", "Check status", "Status prüfen"},
 	"cancel":               {"Cancelar", "Cancel", "Abbrechen"},
+	"extract_first": {"Extraia os arquivos antes de continuar!\n\nFeche esta janela. Clique com o botão direito no arquivo compactado e escolha “Extrair tudo” ou “Extrair para…”. Abra o Setup.exe dentro da pasta extraída. Mantenha todos os arquivos juntos.", "Extract all files before continuing!\n\nClose this window. Right-click the archive and select “Extract All” or “Extract to…”. Open Setup.exe in the extracted folder. Keep all files together.", "Entpacke zuerst alle Dateien!\n\nSchließe dieses Fenster. Klicke mit der rechten Maustaste auf das Archiv und wähle „Alle extrahieren“ oder „Entpacken nach…“. Öffne Setup.exe im entpackten Ordner. Lass alle Dateien zusammen."},
+	"repair_needed": {"Faltam arquivos da instalação. Use a opção de reparo.", "Installation files are missing. Use the repair option.", "Installationsdateien fehlen. Verwende die Reparaturfunktion."},
+	"config_error": {"Não foi possível ler as configurações salvas.", "Could not read saved settings.", "Gespeicherte Einstellungen konnten nicht gelesen werden."},
+	"native_manual": {"O BCS ainda usa o adaptador. Selecione o OMSI original nas configurações do BCS.", "BCS is still using the adapter. Select the original OMSI in BCS settings.", "BBS verwendet noch den Adapter. Wähle das ursprüngliche OMSI in den BBS-Einstellungen."},
 	"ready":                {"Escolha os caminhos dos jogos e use Salvar e ativar. O multiplayer é opcional.", "Choose the game paths, then Save and activate. Multiplayer is optional.", "Spielpfade auswählen, dann Speichern / aktivieren. Multiplayer ist optional."},
 	"logs":                 {"Coletar logs", "Collect logs", "Logs sammeln"},
 	"tutorial":             {"Tutorial", "Tutorial", "Anleitung"},
@@ -118,3 +122,4 @@ func setupText(lang, key string) string {
 	// Explicit fallback for older keys, never show the raw map key.
 	return original[1]
 }
+

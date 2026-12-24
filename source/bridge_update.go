@@ -52,7 +52,7 @@ func registeredBridgeUpdateTarget(r registryAPI) (string, Config, error) {
 		found, config = dir, c
 	}
 	if found == "" {
-		return "", config, fmt.Errorf("não encontrei a pasta da Bridge nas configurações do BCS. Envie os logs do BCS ao administrador da empresa")
+		return "", config, fmt.Errorf("não encontrei a pasta da Bridge nas configurações do BCS. Abra o Setup da instalação que deseja atualizar e confira os caminhos")
 	}
 	return found, config, nil
 }
@@ -145,7 +145,7 @@ func previousBridgeChangelogVersion(dir string) string {
 		case "2.2.2", "2.2.2-hotfix.1", "2.2.2-hotfix.2", "2.2.2-hotfix.3", "2.2.2.1", "2.2.2.1-hotfix.1", "2.2.2.1-hotfix.2", "2.2.2.2", "2.2.2.2-hotfix.1", "2.2.2.2-test.1", "2.2.2.2-test.2", "2.2.2.3-test.1", "2.2.2.3", "2.2.2.4", "2.2.2.4-hotfix.1",
 			"2.2.2.4-hotfix.2", "2.2.2.4-hotfix.3", "2.2.2.4-hotfix.4", "2.2.2.4-hotfix.5",
 			"2.2.3", "2.2.3-hotfix.1", "2.2.3-hotfix.2", "2.2.3.1", "2.2.3.1-hotfix.1",
-			"2.2.3.1-hotfix.2", "2.2.3.2", "2.2.3.2-hotfix.1", "2.2.3.3", "2.2.3.3-hotfix.1", "2.2.3.4", "2.2.3.4-hotfix.1", "2.2.3.4-hotfix.2", "2.2.3.5", "2.2.3.5.1":
+			"2.2.3.1-hotfix.2", "2.2.3.2", "2.2.3.2-hotfix.1", "2.2.3.3", "2.2.3.3-hotfix.1", "2.2.3.4", "2.2.3.4-hotfix.1", "2.2.3.4-hotfix.2", "2.2.3.5", "2.2.3.5.1", "2.2.3.6":
 			return seen
 		}
 	}
@@ -326,6 +326,10 @@ func installStagedBridgeUpdate(dir string, c Config, payload map[string]updateDa
 		if prepared, prepErr := prepareBCSNextTrip(c, checkClosed); prepErr == nil {
 			state = prepared
 		} else {
+			state.Warning = localText(c.Language,
+				"Bridge atualizada. Falha ao preparar a próxima viagem no BCS. Abra o Setup e use Salvar e ativar.",
+				"Bridge updated. BCS trip preparation failed. Open Setup and use Save and activate.",
+				"Bridge aktualisiert. Die nächste Fahrt konnte nicht vorbereitet werden. Im Setup Speichern und aktivieren wählen.") + "\r\n" + prepErr.Error()
 			_ = os.MkdirAll(appDir(dir), 0755)
 			if f, e := os.OpenFile(filepath.Join(appDir(dir), "setup-v1.1.3.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); e == nil {
 				fmt.Fprintf(f, "automatic-next-trip-warning result=%v\r\n", prepErr)
@@ -901,3 +905,4 @@ func approvedPassengerVoiceV2File(dir, name string) bool {
 	}
 	return approvedPassengerVoiceV2Digest(name, fmt.Sprintf("%x", fileHash.Sum(nil)))
 }
+

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -124,4 +125,46 @@ func setupNativeActivationState(c Config, prepared bool) string {
 		state += "\r\nMultiplayer: " + c.CompanyID + " / " + c.PlayerName
 	}
 	return state
+}
+
+// Archive managers may unpack an entire tree behind the user's back. Only
+// reject their scratch paths inside TEMP, not ordinary extracted folders.
+func setupNeedsExtraction(dir, temp string) bool {
+	rel, err := filepath.Rel(temp, dir)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		for _, part := range strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/") {
+			if strings.HasPrefix(part, "rar$ex") || strings.HasPrefix(part, "rar$di") ||
+				strings.HasPrefix(part, "7zo") || strings.HasPrefix(part, "7ze") ||
+				(strings.HasPrefix(part, "7z") && strings.HasSuffix(part, ".tmp")) ||
+				(strings.HasPrefix(part, "temp") || strings.Contains(part, "_")) &&
+					(strings.Contains(part, ".zip") || strings.Contains(part, ".rar") || strings.Contains(part, ".7z")) {
+				return true
+			}
+		}
+	}
+	// Keep repair available when only part of an existing install survives.
+	for _, p := range []string{appDir(dir), filepath.Join(dir, "PeDePeAdapter"),
+		filepath.Join(dir, bundledCoopFolder), filepath.Join(dir, "docs", "SHA256.txt")} {
+		if st, e := os.Stat(p); e == nil && (st.IsDir() || st.Mode().IsRegular() && filepath.Base(p) == "SHA256.txt") {
+			return false
+		}
+	}
+	return true
+}
+
+func setupDefaultLanguage(id uintptr) string {
+	switch id & 0x3ff {
+	case 7:
+		return "de"
+	case 9:
+		return "en"
+	case 10:
+		return "es"
+	case 12:
+		return "fr"
+	case 25:
+		return "ru"
+	default:
+		return "pt"
+	}
 }

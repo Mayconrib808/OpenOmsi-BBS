@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,10 @@ import (
 )
 
 func collectLogs(dir string, c Config) (string, error) {
+	return collectLogsContext(context.Background(), dir, c)
+}
+
+func collectLogsContext(ctx context.Context, dir string, c Config) (string, error) {
 	runtimeDir := appDir(dir)
 	outputDir := filepath.Join(dir, "Diagnosticos")
 	if e := os.MkdirAll(outputDir, 0755); e != nil {
@@ -82,10 +87,21 @@ func collectLogs(dir string, c Config) (string, error) {
 			notes = append(notes, label+": not a readable regular file")
 			continue
 		}
-		if st.Size() > 64<<20 || total+st.Size() > 128<<20 {
+		size := min(st.Size(), int64(64<<20), (128<<20)-total)
+		if size <= 0 && st.Size() != 0 {
 			input.Close()
-			notes = append(notes, label+": skipped (size limit) ")
+			notes = append(notes, label+": skipped (archive size limit)")
 			continue
+		}
+		if size < st.Size() {
+			// Preserve the most recent events and leave room for other logs.
+			size = min(size, int64(16<<20))
+			if _, e = input.Seek(st.Size()-size, io.SeekStart); e != nil {
+				input.Close()
+				notes = append(notes, label+": "+e.Error())
+				continue
+			}
+			notes = append(notes, fmt.Sprintf("%s: last %d of %d bytes", label, size, st.Size()))
 		}
 		entry, e := archive.Create(label)
 		if e != nil {
@@ -94,8 +110,9 @@ func collectLogs(dir string, c Config) (string, error) {
 			tmp.Close()
 			return "", e
 		}
-		n, e := io.Copy(entry, io.LimitReader(input, st.Size()))
+		n, e := io.Copy(entry, io.LimitReader(&coopContextReader{ctx, input}, size))
 		input.Close()
+		if ctx.Err() != nil { archive.Close(); tmp.Close(); return "", ctx.Err() }
 		total += n
 		if e != nil {
 			notes = append(notes, label+": "+e.Error())
@@ -135,3 +152,4 @@ func collectLogs(dir string, c Config) (string, error) {
 	}
 	return dest, nil
 }
+

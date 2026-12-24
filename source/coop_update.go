@@ -38,7 +38,7 @@ const coopMaxExpandedBytes = 1024 << 20
 // Only the authenticated cumulative P18 bundle includes four generations
 // of sidecars plus the Windows graphics runtime. Keep older limits unchanged.
 func (spec coopDistribution) budgets() (int64, uint64, int) {
-	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/" || spec.Prefix == "Bridge-2.2.3.5/" || spec.Prefix == "Bridge-2.2.3.5.1/") {
+	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/" || spec.Prefix == "Bridge-2.2.3.5/" || spec.Prefix == "Bridge-2.2.3.5.1/" || spec.Prefix == "Bridge-2.2.3.6/") {
 		return 640 << 20, 1536 << 20, 40
 	}
 	return coopMaxArchiveBytes, coopMaxExpandedBytes, 32
@@ -406,11 +406,15 @@ func coopBackupSpec(spec coopDistribution) coopDistribution {
 	return out
 }
 
-func createCoopBackup(dir, target string, spec coopDistribution) (err error) {
+func createCoopBackup(dir, target string, spec coopDistribution) error {
+	return createCoopBackupContext(context.Background(), dir, target, spec)
+}
+
+func createCoopBackupContext(ctx context.Context, dir, target string, spec coopDistribution) (err error) {
 	spec = coopBackupSpec(spec)
-	if !existingCoopBundle(dir, spec) {
-		return fmt.Errorf("a versão modificada foi alterada; restaure o Cooperativo incluído antes de criar outro backup")
-	}
+	if len(spec.Files) == 0 { return fmt.Errorf("empty Coop manifest") }
+	if validateCoopBackup(ctx, target, spec, "", nil) == nil { return nil }
+	if err := ctx.Err(); err != nil { return err }
 	if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
 	}
@@ -438,7 +442,7 @@ func createCoopBackup(dir, target string, spec coopDistribution) (err error) {
 			return err
 		}
 		h := sha256.New()
-		_, err = io.Copy(io.MultiWriter(w, h), src)
+		_, err = io.Copy(io.MultiWriter(w, h), &coopContextReader{ctx, src})
 		src.Close()
 		if err != nil {
 			return err
@@ -457,16 +461,13 @@ func createCoopBackup(dir, target string, spec coopDistribution) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	// A version's verified backup is immutable; no window without a good snapshot.
-	if _, e := os.Stat(target); e == nil {
-		os.Remove(temporary)
-		return nil
-	}
+	// Only replace a damaged file once the new archive also passes a full read.
+	if err = validateCoopBackup(ctx, temporary, spec, "", nil); err != nil { return err }
+	if err = ctx.Err(); err != nil { return err }
 	return os.Rename(temporary, target)
 }
 
-func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
-	spec = coopBackupSpec(spec)
+func validateCoopBackup(ctx context.Context, backup string, spec coopDistribution, stage string, payload map[string]string) error {
 	z, err := zip.OpenReader(backup)
 	if err != nil {
 		return err
@@ -475,12 +476,7 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 	if len(spec.Files) == 0 || len(z.File) != len(spec.Files) {
 		return fmt.Errorf("backup incompleto")
 	}
-	stage, err := os.MkdirTemp(dir, ".coop-restore-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	payload := map[string]string{}
+	if payload == nil { payload = map[string]string{} }
 	for i, entry := range z.File {
 		digest, ok := spec.Files[entry.Name]
 		if !ok || payload[entry.Name] != "" || entry.UncompressedSize64 > 512<<20 || entry.FileInfo().IsDir() || entry.Mode()&os.ModeSymlink != 0 {
@@ -490,16 +486,21 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 		if e != nil {
 			return e
 		}
-		name := filepath.Join(stage, fmt.Sprintf("new-%d", i))
-		f, e := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			src.Close()
-			return e
+		name := fmt.Sprintf("new-%d", i)
+		var out io.Writer = io.Discard
+		var f *os.File
+		if stage != "" {
+			name = filepath.Join(stage, name)
+			f, e = os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if e != nil { src.Close(); return e }
+			out = f
 		}
 		h := sha256.New()
-		n, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(src, int64(entry.UncompressedSize64)+1))
+		n, e := io.Copy(io.MultiWriter(out, h), io.LimitReader(&coopContextReader{ctx, src}, int64(entry.UncompressedSize64)+1))
 		closeSrc := src.Close()
-		closeDst := f.Close()
+		var closeDst error
+		if f != nil { closeDst = f.Close() }
+		if ctx.Err() != nil { return ctx.Err() }
 		if e != nil || closeSrc != nil || closeDst != nil || n != int64(entry.UncompressedSize64) {
 			return fmt.Errorf("backup ilegível: %s", entry.Name)
 		}
@@ -509,8 +510,23 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 		}
 		payload[entry.Name] = name
 	}
+	return nil
+}
+
+func restoreCoopBackup(dir, backup string, spec coopDistribution) error {
+	return restoreCoopBackupContext(context.Background(), dir, backup, spec)
+}
+
+func restoreCoopBackupContext(ctx context.Context, dir, backup string, spec coopDistribution) (err error) {
+	spec = coopBackupSpec(spec)
+	stage, err := os.MkdirTemp(dir, ".coop-restore-")
+	if err != nil { return err }
+	defer os.RemoveAll(stage)
+	payload := map[string]string{}
+	if err = validateCoopBackup(ctx, backup, spec, stage, payload); err != nil { return err }
 	changes := make(map[string]updateChange, len(payload))
 	for name, path := range payload {
+		if ctx.Err() != nil { return ctx.Err() }
 		st, err := os.Stat(path)
 		if err != nil {
 			return err
@@ -521,6 +537,7 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 		}
 		changes[name] = updateChange{data: updateData{path: path, size: st.Size(), sha: digest}}
 	}
+	if ctx.Err() != nil { return ctx.Err() }
 	tx, err := beginUpdateTransaction(dir, changes)
 	if err != nil {
 		return err
@@ -541,3 +558,4 @@ func restoreCoopBackup(dir, backup string, spec coopDistribution) (err error) {
 	}
 	return tx.commit()
 }
+

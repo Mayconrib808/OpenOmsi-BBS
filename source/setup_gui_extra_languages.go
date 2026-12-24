@@ -57,6 +57,10 @@ var setupExtraStrings = map[string][3]string{
 	"deactivate":            {"Desactivar Bridge", "Désactiver la Bridge", "Отключить Bridge"},
 	"status":                {"Comprobar estado", "Vérifier l'état", "Проверить состояние"},
 	"cancel":                {"Cancelar", "Annuler", "Отмена"},
+	"extract_first": {"¡Extrae todos los archivos antes de continuar!\n\nCierra esta ventana. Haz clic derecho en el archivo comprimido y elige «Extraer todo» o «Extraer en…». Abre Setup.exe en la carpeta extraída. Mantén juntos todos los archivos.", "Extrayez tous les fichiers avant de continuer !\n\nFermez cette fenêtre. Faites un clic droit sur l’archive et choisissez « Extraire tout » ou « Extraire vers… ». Ouvrez Setup.exe dans le dossier extrait. Gardez tous les fichiers ensemble.", "Сначала распакуйте все файлы!\n\nЗакройте это окно. Щёлкните архив правой кнопкой мыши и выберите «Извлечь всё» или «Распаковать в…». Откройте Setup.exe в распакованной папке. Не перемещайте отдельные файлы."},
+	"repair_needed": {"Faltan archivos de instalación. Usa la opción de reparación.", "Des fichiers manquent. Utilisez l’option de réparation.", "Отсутствуют файлы установки. Используйте восстановление."},
+	"config_error": {"No se pudo leer la configuración guardada.", "Impossible de lire les paramètres enregistrés.", "Не удалось прочитать сохранённые настройки."},
+	"native_manual": {"BCS aún usa el adaptador. Selecciona OMSI original en los ajustes de BCS.", "BCS utilise toujours l’adaptateur. Sélectionnez OMSI d’origine dans les paramètres de BCS.", "BCS всё ещё использует адаптер. Выберите оригинальный OMSI в настройках BCS."},
 	"ready":                 {"Selecciona las rutas de los juegos y pulsa Guardar y activar. El multijugador es opcional.", "Choisissez les chemins des jeux, puis Enregistrer et activer. Le multijoueur est facultatif.", "Укажите пути к играм и нажмите «Сохранить и активировать». Мультиплеер необязателен."},
 	"logs":                  {"Recopilar registros", "Collecter les journaux", "Собрать журналы"},
 	"tutorial":              {"Tutorial", "Tutoriel", "Руководство"},
@@ -88,3 +92,4 @@ var setupExtraStrings = map[string][3]string{
 	"local_folder":          {"Selecciona una carpeta local de Windows.", "Choisissez un dossier Windows local.", "Выберите локальную папку Windows."},
 	"busy":                  {"Hay una operación en curso. Espera a que termine o pulsa Cancelar.", "Une opération est en cours. Attendez la fin ou cliquez sur Annuler.", "Операция выполняется. Дождитесь завершения или нажмите «Отмена»."},
 }
+

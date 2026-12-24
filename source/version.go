@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const bridgeVersion = "2.2.3.5.1"
+const bridgeVersion = "2.2.3.6"
 const bridgeAuthor = "Mayconrib808"
 
 // Large maps can take several minutes on first load. All startup watchers share one limit.
@@ -13,17 +13,10 @@ const startupTimeout = 60 * time.Minute
 
 func normalizeLanguage(s string) string {
 	s = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "_", "-")
-	switch s {
-	case "en", "en-us", "en-gb":
-		return "en"
-	case "de", "de-de", "de-at", "de-ch":
-		return "de"
-	case "es", "es-es", "es-uy", "es-ar", "es-mx", "es-419":
-		return "es"
-	case "fr", "fr-fr", "fr-ca", "fr-be", "fr-ch":
-		return "fr"
-	case "ru", "ru-ru", "ru-by", "ru-kz":
-		return "ru"
+	base, _, _ := strings.Cut(s, "-")
+	switch base {
+	case "en", "de", "es", "fr", "ru":
+		return base
 	default:
 		return "pt"
 	}
@@ -46,7 +39,7 @@ func localText(lang, pt, en, de string) string {
 
 func affirmativeAnswer(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "s", "sim", "y", "yes", "j", "ja":
+	case "s", "sim", "y", "yes", "j", "ja", "sí", "si", "oui", "да":
 		return true
 	default:
 		return false
@@ -63,10 +56,17 @@ func usageNotices(lang string) string {
 		"\nEMPFOHLENER BBS-MODUS: Wähle OpenOMSI (Beta) und den Ordner PeDePeAdapter dieses Pakets als OpenOMSI-Pfad. BBS übergibt Karte, Bus, Zeit, Fahrer und Fahrtabschluss direkt; 2.1.0 ergänzt nur bei Bedarf den Firmen-Multiplayer. Im nativen Modus ist F9 zum Beenden nicht erforderlich.\n\nLEGACY-MODUS: Die alte Umleitung über Omsi.exe bleibt nur als Fallback erhalten. Dort \"OMSI schneller starten\" deaktiviert lassen und den alten Abschlussablauf verwenden.\n")
 }
 
-// The public contact is shown in the selected language; no reports are sent automatically.
 func bugReportNotice(lang string) string {
+	switch normalizeLanguage(lang) {
+	case "es":
+		return "\nEl diagnóstico se guarda en tu equipo. Puede contener rutas e identificadores privados. Revisa los archivos antes de compartirlos.\n"
+	case "fr":
+		return "\nLe diagnostic reste sur votre ordinateur. Il peut contenir des chemins et des identifiants privés. Vérifiez les fichiers avant tout partage.\n"
+	case "ru":
+		return "\nДиагностика сохраняется на этом компьютере. Файлы могут содержать личные пути и идентификаторы. Проверьте их перед передачей.\n"
+	}
 	return localText(lang,
-		"\nBUGS — CONTATO NO DISCORD\nQualquer bug deve ser enviado pelo Discord para: .zmaycon.\nATENÇÃO: o ponto (.) no começo e o ponto no final fazem parte do nick. Inclua os dois pontos ao adicionar o contato e enviar uma mensagem. Copie o nick completo exatamente como mostrado: com os pontos nas duas pontas.\nDescreva o que aconteceu e informe o mapa e a linha. Inclua o ZIP de logs criado pela opção 5 do Setup, de preferência enquanto o problema estiver acontecendo.\n",
-		"\nBUG REPORTS — DISCORD CONTACT\nReport any bug on Discord to: .zmaycon.\nIMPORTANT: The dot (.) at the start and the dot at the end are part of the username. Include BOTH dots when adding this contact and sending a message. Copy the complete username exactly as shown, including both dots.\nDescribe what happened and include the map and line. Attach the log ZIP created with Setup option 5, preferably while the issue is happening.\n",
-		"\nFEHLER MELDEN — DISCORD-KONTAKT\nMelde jeden Fehler über Discord an: .zmaycon.\nWICHTIG: Der Punkt (.) am Anfang und der Punkt am Ende gehören zum Benutzernamen. Beide Punkte sind nötig, um den Kontakt hinzuzufügen und eine Nachricht zu senden. Kopiere den vollständigen Namen genau wie angegeben, einschließlich beider Punkte.\nBeschreibe das Problem und gib Karte und Linie an. Füge die mit Setup-Option 5 erstellte Protokoll-ZIP-Datei bei, möglichst während das Problem auftritt.\n")
+		"\nO diagnóstico é salvo apenas no seu computador. Os arquivos podem conter caminhos e identificadores pessoais. Revise o conteúdo antes de compartilhar.\n",
+		"\nDiagnostics stay on your computer. Files may contain local paths and personal identifiers. Review them before sharing.\n",
+		"\nDie Diagnose bleibt auf deinem Computer. Dateien können lokale Pfade und persönliche Kennungen enthalten. Prüfe sie vor der Weitergabe.\n")
 }

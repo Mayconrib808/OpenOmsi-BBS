@@ -46,9 +46,10 @@ func (u *setupUI) busAutoStart(previous bool) (bool, error) {
 			return true, nil
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "n", "no", "nao", "não", "nein":
+		case "n", "no", "nao", "não", "nein", "non", "нет":
 			return false, nil
 		}
 		u.say("Responda sim ou não.", "Answer yes or no.", "Antworte mit ja oder nein.")
 	}
 }
+

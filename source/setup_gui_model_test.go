@@ -310,6 +310,9 @@ func TestNativeBCSAccessDeniedFallbackBacksUpAndRestoresExactSettings(t *testing
 	if !bytes.Equal(updated, []byte(strings.Join(expectedLines, "\r\n"))) {
 		t.Fatal("native fallback altered an unrelated BCS setting")
 	}
+	updated = bytes.Replace(updated, []byte("saved-option-17"), []byte("player-changed-17"), 1)
+	original = bytes.Replace(original, []byte("saved-option-17"), []byte("player-changed-17"), 1)
+	if err := os.WriteFile(config, updated, 0644); err != nil { t.Fatal(err) }
 	restored, err := restoreNativeBCSFallback(dir, c, nil)
 	if err != nil || !restored {
 		t.Fatalf("native deactivation could not restore previous BCS preferences: %v", err)
@@ -349,4 +352,66 @@ func TestSetupCurrentCoopSelectionAndSectionLabels(t *testing.T) {
 			t.Fatal("obsolete numbered section in", lang)
 		}
 	}
+}
+
+func TestExtractionGate(t *testing.T) {
+	temp := t.TempDir()
+	if !setupNeedsExtraction(t.TempDir(), temp) {
+		t.Fatal("accepted a standalone Setup")
+	}
+	for _, name := range []string{"Rar$EXa714", "7zO51C.tmp", "Temp1_bridge.zip", "8901_bridge.zip.fff", "My extracted Bridge"} {
+		dir := filepath.Join(temp, name, "Bridge")
+		if err := os.MkdirAll(appDir(dir), 0700); err != nil { t.Fatal(err) }
+		if setupNeedsExtraction(dir, temp) != (name != "My extracted Bridge") { t.Fatal(name) }
+	}
+	for id, lang := range map[uintptr]string{0x0416:"pt",0x0409:"en",0x0407:"de",0x080a:"es",0x0c0c:"fr",0x0419:"ru"} {
+		if setupDefaultLanguage(id) != lang || !strings.Contains(setupText(lang, "extract_first"), "Setup.exe") { t.Fatal(lang) }
+	}
+}
+
+func TestCancelledActivationRestoresScopedSettings(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	a, b := t.TempDir(), t.TempDir()
+	c := defaultConfig()
+	c.Root, c.OpenOMSI = a, filepath.Join(a, "openomsi.exe")
+	if err := saveInstalledConfig(a, c); err != nil { t.Fatal(err) }
+	c.Root = b
+	if err := saveInstalledConfig(b, c); err != nil { t.Fatal(err) }
+	if err := os.Remove(configPath(a)); err != nil { t.Fatal(err) }
+	if got := readInstalledConfig(a); got.Root != a { t.Fatal("borrowed B's profile") }
+	c.Root = "cancelled"
+	undo, err := beginConfigSave(a, c)
+	if err != nil { t.Fatal(err) }
+	if err := undo(); err != nil { t.Fatal(err) }
+	if readInstalledConfig(a).Root != a || readInstalledConfig(b).Root != b || readInstalledConfig(t.TempDir()).Root != b {
+		t.Fatal("failed activation changed a saved configuration")
+	}
+	if err := os.WriteFile(configPath(a), bytes.Repeat([]byte("x"), 100000), 0600); err != nil { t.Fatal(err) }
+	if _, err := readInstalledConfigChecked(a); err == nil { t.Fatal("scanner error hidden") }
+}
+
+func TestPartialTripDoesNotReusePreviousSelection(t *testing.T) {
+	before := "Schicht ID: 101\nGewählte Hof-Datei: old.hof\nKarte: A\nTour: 08:00 - 08:20 (Linie: 12)\nNorth (Umlauf: 77)\n"
+	if _, err := parseBCSLogText(before); err != nil { t.Fatal(err) }
+	for _, next := range []string{"Start\n", "Spielmodus: BCS\n", "Schicht ID: 102\n", "Karte: B\n", "Tour: 09:00 - 10:00 (Linie: 14)\n"} {
+		if _, err := parseBCSLogText(before+next); err == nil { t.Fatalf("reused old trip after %q", next) }
+	}
+	newTrip := "Schicht ID: 102\nKarte: B\nTour: 09:00 - 10:00 (Linie: 14)\nWest (Umlauf: 84)\n"
+	got, err := parseBCSLogText(before+newTrip)
+	if err != nil || got.Tour != "84" || got.SelectedHof != "" || got.ShiftID != "102" { t.Fatal(got, err) }
+}
+
+func TestLaunchLogSplitAndTruncate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "game.log")
+	write := func(s string) {
+		if err := os.WriteFile(path, []byte(s), 0600); err != nil { t.Fatal(err) }
+	}
+	reader := launchLogReader{offset: 4}
+	write("old\nLAN: can")
+	if got, err := reader.read(path); got != "" || err != nil { t.Fatal(got, err) }
+	write("old\nLAN: cannot join\n")
+	if got, err := reader.read(path); got != "LAN: cannot join\n" || err != nil { t.Fatal(got, err) }
+	if got, err := reader.read(path); got != "" || err != nil { t.Fatal(got, err) }
+	write("new\n")
+	if got, err := reader.read(path); got != "new\n" || err != nil { t.Fatal(got, err) }
 }

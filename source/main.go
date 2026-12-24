@@ -44,6 +44,7 @@ func watchOpenOMSIReady(logPath string, startOffset int64, readyPath string, net
 	go func() {
 		deadline := time.Now().Add(startupTimeout)
 		var puttingSeen time.Time
+		cursor := launchLogReader{offset: startOffset}
 		for time.Now().Before(deadline) {
 			select {
 			case <-done:
@@ -63,9 +64,9 @@ func watchOpenOMSIReady(logPath string, startOffset int64, readyPath string, net
 					continue
 				}
 			}
-			b, err := os.ReadFile(logPath)
-			if err == nil && int64(len(b)) >= startOffset {
-				chunk := strings.ToLower(string(b[startOffset:]))
+			lines, err := cursor.read(logPath)
+			if err == nil {
+				chunk := strings.ToLower(lines)
 				if strings.Contains(chunk, "auto-start finished:") || strings.Contains(chunk, "auto start finished:") {
 					if err := os.WriteFile(readyPath, []byte("ready\r\n"), 0644); err != nil {
 						appendLog(logPath, "WARN: could not publish openOMSI ready flag: "+err.Error()+"\r\n")
@@ -89,7 +90,7 @@ func watchOpenOMSIReady(logPath string, startOffset int64, readyPath string, net
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		appendLog(logPath, "WARN: openOMSI readiness detector timed out after 15 minutes.\r\n")
+		appendLog(logPath, "WARN: openOMSI readiness detector timed out after "+startupTimeout.String()+".\r\n")
 	}()
 }
 
@@ -113,6 +114,41 @@ func afterMarker(line, marker string) (string, bool) {
 	return strings.TrimSpace(line[i+len(marker):]), true
 }
 
+// Completion and shift correlation require the whole history. Keep it in
+// memory and read only appended bytes. Rebuild on rotation or in-place edits.
+type bcsLogHistory struct {
+	file os.FileInfo
+	data []byte
+}
+
+func (h *bcsLogHistory) changed(path string) (string, bool) {
+	st, err := os.Stat(path)
+	if err != nil { return "", false }
+	previous := h.file
+	if previous != nil && os.SameFile(previous, st) && st.Size() == previous.Size() && st.ModTime() == previous.ModTime() {
+		return "", false
+	}
+	f, err := os.Open(path)
+	if err != nil { return "", false }
+	defer f.Close()
+	st, err = f.Stat()
+	if err != nil { return "", false }
+	offset := int64(0)
+	if previous != nil && os.SameFile(previous, st) && st.Size() > int64(len(h.data)) {
+		tail := h.data[max(0, len(h.data)-512):]
+		buf := make([]byte, len(tail))
+		if _, err := f.ReadAt(buf, int64(len(h.data)-len(tail))); err == nil && string(buf) == string(tail) {
+			offset = int64(len(h.data))
+		}
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil { return "", false }
+	b, err := io.ReadAll(io.LimitReader(f, st.Size()-offset))
+	if err != nil || int64(len(b)) != st.Size()-offset { return "", false }
+	h.data = append(h.data[:offset], b...)
+	h.file = st
+	return decodeText(h.data), true
+}
+
 func parseBCSLog(path string) (TripInfo, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -129,9 +165,13 @@ func parseBCSLogText(text string) (TripInfo, error) {
 	for i := 0; i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
 		if strings.Contains(line, "Spielmodus:") || line == "Start" {
-			pendingShiftID = ""
+			cur, last = TripInfo{}, TripInfo{}
+			pendingSelectedHof, pendingTargetHof, pendingShiftID = "", "", ""
 		}
 		if m := shiftIDLine.FindStringSubmatch(line); len(m) == 2 {
+			if m[1] != pendingShiftID {
+				cur, last = TripInfo{}, TripInfo{}
+			}
 			pendingShiftID = m[1]
 		}
 		if v, ok := afterMarker(line, "Gewählte Hof-Datei:"); ok {
@@ -141,13 +181,19 @@ func parseBCSLogText(text string) (TripInfo, error) {
 			pendingTargetHof = v
 		}
 		if v, ok := afterMarker(line, "Karte:"); ok {
+			last = TripInfo{}
 			cur = TripInfo{MapName: v, SelectedHof: pendingSelectedHof, TargetHof: pendingTargetHof, ShiftID: pendingShiftID}
+			pendingSelectedHof, pendingTargetHof = "", ""
 			if m := timePrefixRE.FindStringSubmatch(line); len(m) > 1 {
 				cur.BlockTime = m[1]
 			}
 			continue
 		}
 		if cur.MapName != "" {
+			if strings.Contains(line, "Tour:") {
+				last = TripInfo{}
+				cur.Line, cur.Tour, cur.RouteText, cur.StartPoint = "", "", "", ""
+			}
 			if m := tourRE.FindStringSubmatch(line); len(m) == 4 {
 				cur.TripStart = normalizeTime(m[1])
 				cur.TripEnd = normalizeTime(m[2])
@@ -950,9 +996,7 @@ func main() {
 	args = append(args, multiplayerArguments(multiplayer)...)
 	var multiplayerContent string
 	if multiplayer != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		err = recheckMultiplayer(ctx, multiplayer, companyHTTPClient())
-		cancel()
+		err = confirmCompanyServer(multiplayer)
 		if err != nil {
 			appendLog(logPath, "Multiplayer changed before launch: "+err.Error()+"\r\n")
 			showLaunchError(cfg.Language, err.Error())
@@ -1119,6 +1163,7 @@ func main() {
 	go func() { childDone <- cmd.Wait() }()
 	compatExited := false
 	nextGate := newNextTripGate(trip.ShiftID, decodeText(bcsBeforeLaunch))
+	var bcsHistory bcsLogHistory
 	nextTicker := time.NewTicker(500 * time.Millisecond)
 	defer nextTicker.Stop()
 	var nextTrip *TripInfo
@@ -1128,8 +1173,7 @@ func main() {
 	for waiting {
 		select {
 		case <-nextTicker.C:
-			if current, e := os.ReadFile(bcsLog); e == nil {
-				text := decodeText(current)
+			if text, changed := bcsHistory.changed(bcsLog); changed {
 				if !evaluationFrozen && closureGate.accepts(text) {
 					if e := os.WriteFile(evaluationPath, []byte(trip.ShiftID), 0600); e != nil {
 						appendLog(logPath, "WARN: evaluation freeze marker: "+e.Error()+"\r\n")
@@ -1242,3 +1286,4 @@ func main() {
 		appendLog(logPath, "openOMSI exited normally.\r\n")
 	}
 }
+

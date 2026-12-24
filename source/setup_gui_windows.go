@@ -134,7 +134,7 @@ type setupGUI struct {
 	font, smallFont, titleFont, sectionFont                                      uintptr
 	results                                                                      chan guiResult
 	cancel                                                                       context.CancelFunc
-	busy, smoke, smokeCompleted                                                  bool
+	busy, smoke, smokeCompleted, closePending                                                  bool
 	updateButton, updateStatus, automaticUpdates                                 uintptr
 	backupButton, restoreButton                                                  uintptr
 	autoStart                                                                    uintptr
@@ -152,13 +152,20 @@ type setupGUI struct {
 	serverMapLabels, serverCopyButtons                                           [3]uintptr
 	serverPageLabel, serverPrevious, serverNext                                  uintptr
 	serverPage                                                                   int
-	scrollTop, scrollMax                                                         int
+	scrollLeft, scrollWidth, scrollTop, scrollMax                                                         int
 }
 
 // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME.
 const guiRedrawAll = 0x0585
 
 func (g *setupGUI) scrollTo(top int) {
+	g.scrollViewport(g.scrollLeft, top)
+}
+
+func (g *setupGUI) scrollViewport(left, top int) {
+	left = max(0, min(left, g.scrollWidth))
+	dx := g.scrollLeft - left
+	g.scrollLeft = left
 	if top < 0 {
 		top = 0
 	}
@@ -166,7 +173,7 @@ func (g *setupGUI) scrollTo(top int) {
 		top = g.scrollMax
 	}
 	delta := g.scrollTop - top
-	if delta == 0 {
+	if delta == 0 && dx == 0 {
 		return
 	}
 	g.scrollTop = top
@@ -177,15 +184,16 @@ func (g *setupGUI) scrollTo(top int) {
 		var bounds guiRect
 		guiUser.NewProc("GetWindowRect").Call(child, uintptr(unsafe.Pointer(&bounds)))
 		guiUser.NewProc("MapWindowPoints").Call(0, g.window, uintptr(unsafe.Pointer(&bounds)), 2)
-		guiUser.NewProc("SetWindowPos").Call(child, 0, uintptr(bounds.Left), uintptr(int(bounds.Top)+delta), 0, 0, 0x001D)
+		guiUser.NewProc("SetWindowPos").Call(child, 0, uintptr(int(bounds.Left)+dx), uintptr(int(bounds.Top)+delta), 0, 0, 0x001D)
 		child, _, _ = guiUser.NewProc("GetWindow").Call(child, 2) // GW_HWNDNEXT
 	}
+	guiUser.NewProc("SetScrollPos").Call(g.window, 0, uintptr(left), 1)
 	guiUser.NewProc("SetScrollPos").Call(g.window, 1, uintptr(top), 1)
 	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 }
 
 func (g *setupGUI) revealFocusedControl() {
-	if g.scrollMax == 0 {
+	if g.scrollMax == 0 && g.scrollWidth == 0 {
 		return
 	}
 	focused, _, _ := guiUser.NewProc("GetFocus").Call()
@@ -200,6 +208,11 @@ func (g *setupGUI) revealFocusedControl() {
 	guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
 	guiUser.NewProc("GetWindowRect").Call(focused, uintptr(unsafe.Pointer(&bounds)))
 	guiUser.NewProc("MapWindowPoints").Call(0, g.window, uintptr(unsafe.Pointer(&bounds)), 2)
+	if bounds.Left < 0 {
+		g.scrollViewport(g.scrollLeft+int(bounds.Left)-8, g.scrollTop)
+	} else if bounds.Right > client.Right {
+		g.scrollViewport(g.scrollLeft+int(bounds.Right-client.Right)+8, g.scrollTop)
+	}
 	if bounds.Top < 0 {
 		g.scrollTo(g.scrollTop + int(bounds.Top) - 8)
 	} else if bounds.Bottom > client.Bottom {
@@ -292,7 +305,13 @@ func (g *setupGUI) applyLanguage() {
 	g.updateMultiplayerControls()
 	g.renderUpdateState()
 	g.renderServerStatus()
-	guiSetText(g.status, g.text("ready"))
+	current := guiText(g.status)
+	for _, lang := range setupLanguages {
+		if current == "" || current == setupText(lang, "ready") {
+			guiSetText(g.status, g.text("ready"))
+			break
+		}
+	}
 	guiUser.NewProc("RedrawWindow").Call(g.window, 0, 0, guiRedrawAll)
 }
 func (g *setupGUI) populate() {
@@ -432,6 +451,17 @@ func (g *setupGUI) finish() {
 		g.cancel = nil
 	}
 	g.busyState(false)
+	if g.closePending && result.updateInstaller == "" {
+		g.closePending = false
+		if result.err == nil || errors.Is(result.err, context.Canceled) {
+			guiUser.NewProc("PostMessageW").Call(g.window, guiWMClose, 0, 0)
+			return
+		}
+	}
+	if errors.Is(result.err, context.Canceled) {
+		guiSetText(g.status, g.text("cancelled"))
+		return
+	}
 	if result.err != nil {
 		logSetup(g.dir, "graphical-setup", result.err)
 		detail := companyDirectoryErrorText(result.err, g.config.Language)
@@ -483,7 +513,7 @@ func (g *setupGUI) saveAndActivate() {
 		guiMessageBox(g.window, g.text("need_profile"), 0x10)
 		return
 	}
-	g.work(g.text("checking_games"), func(ctx context.Context) guiResult {
+	g.work(g.text("checking_games"), func(ctx context.Context) (result guiResult) {
 		if err := setupChangesAllowed(g.config.Language); err != nil {
 			return guiResult{err: err}
 		}
@@ -504,14 +534,19 @@ func (g *setupGUI) saveAndActivate() {
 			}
 		}
 		if err := ctx.Err(); err != nil {
-			return guiResult{err: fmt.Errorf("%s", g.text("cancelled"))}
-		}
-		if err := saveInstalledConfig(g.dir, c); err != nil {
 			return guiResult{err: err}
 		}
+		undo, saveErr := beginConfigSave(g.dir, c)
+		if saveErr != nil { return guiResult{err: saveErr} }
+		defer func() {
+			if result.err != nil {
+				result.err = errors.Join(result.err, undo())
+			}
+		}()
+		if err := ctx.Err(); err != nil { return guiResult{err: err} }
 		if setupNativeSelected(g.dir, c) {
 			err := prepareSetupNativeTrip(g.dir, c)
-			if errors.Is(err, os.ErrPermission) && !isElevated() {
+			if errors.Is(err, os.ErrPermission) && !isElevated() && ctx.Err() == nil {
 				err = elevateSetup("native-prepare", c.Language)
 			}
 			return guiResult{config: c, status: setupNativeActivationState(c, true), err: err}
@@ -640,6 +675,7 @@ func (g *setupGUI) command(id int) {
 			if err := setupChangesAllowed(g.config.Language); err != nil {
 				return guiResult{err: err}
 			}
+			if err := ctx.Err(); err != nil { return guiResult{err: err} }
 			var err error
 			if isElevated() {
 				err = adminAction(g.dir, "deactivate")
@@ -652,8 +688,17 @@ func (g *setupGUI) command(id int) {
 		c := readInstalledConfig(g.dir)
 		c.Language = g.config.Language
 		g.work(g.text("checking_status"), func(ctx context.Context) guiResult {
+			if err := ctx.Err(); err != nil { return guiResult{err: err} }
+			needed := bridgePath(g.dir)
+			if setupNativeSelected(g.dir, c) {
+				needed = filepath.Join(g.dir, "PeDePeAdapter", "openomsi.exe")
+			}
+			if !fileExists(needed) || c.OpenOMSI != "" && !fileExists(c.OpenOMSI) ||
+				c.Root != "" && !fileExists(filepath.Join(c.Root, "Omsi.exe")) {
+				return guiResult{status: g.text("repair_needed")}
+			}
 			status, err := setupCurrentState(g.dir, c, newWindowsRegistry())
-			return guiResult{config: c, status: status, err: err}
+			return guiResult{status: status, err: err}
 		})
 	case guiIDLogs:
 		if guiMessageBox(g.window, g.text("confirm_logs"), 0x24) != 6 {
@@ -662,7 +707,7 @@ func (g *setupGUI) command(id int) {
 		c := readInstalledConfig(g.dir)
 		c.Language = g.config.Language
 		g.work(g.text("collecting"), func(ctx context.Context) guiResult {
-			path, err := collectLogs(g.dir, c)
+			path, err := collectLogsContext(ctx, g.dir, c)
 			return guiResult{err: err, status: g.text("zip_created") + path, openPath: filepath.Dir(path)}
 		})
 	case guiIDTutorial:
@@ -712,8 +757,9 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 		return result
 	}
 	switch message {
-	case 0x0115: // WM_VSCROLL
-		top := g.scrollTop
+	case 0x0114, 0x0115: // WM_HSCROLL, WM_VSCROLL
+		top, limit := g.scrollTop, g.scrollMax
+		if message == 0x0114 { top, limit = g.scrollLeft, g.scrollWidth }
 		switch wparam & 0xFFFF {
 		case 0:
 			top -= 28
@@ -728,9 +774,13 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 		case 6:
 			top = 0
 		case 7:
-			top = g.scrollMax
+			top = limit
 		}
-		g.scrollTo(top)
+		if message == 0x0114 {
+			g.scrollViewport(top, g.scrollTop)
+		} else {
+			g.scrollTo(top)
+		}
 		return 0
 	case 0x020A: // WM_MOUSEWHEEL
 		g.scrollTo(g.scrollTop - int(int16(wparam>>16))*84/120)
@@ -800,7 +850,8 @@ func setupWindowProcedure(window uintptr, message uint32, wparam, lparam uintptr
 		return 1
 	case guiWMClose:
 		if g.busy {
-			guiMessageBox(window, g.text("busy"), 0x40)
+			g.closePending = true
+			g.command(guiIDCancel)
 			return 0
 		}
 		guiUser.NewProc("DestroyWindow").Call(window)
@@ -833,7 +884,9 @@ func runSetupGUI(dir string, smoke bool) error {
 	}
 	// Keep the entire form accessible on smaller desktops as well as at high DPI.
 	guiUser.NewProc("SetProcessDPIAware").Call()
-	g := &setupGUI{dir: dir, config: readInstalledConfig(dir), results: make(chan guiResult, 1), updateResults: make(chan setupUpdateResult, 1), serverResults: make(chan setupServerStatus, 1), smoke: smoke}
+	saved, readErr := readInstalledConfigChecked(dir)
+	g := &setupGUI{dir: dir, config: saved, results: make(chan guiResult, 1), updateResults: make(chan setupUpdateResult, 1), serverResults: make(chan setupServerStatus, 1), smoke: smoke}
+	g.config.Language = initialSetupLanguage(g.config)
 	if g.config.OpenOMSI == "" {
 		g.config.OpenOMSI = bundledCoopExecutable(dir)
 	}
@@ -884,7 +937,20 @@ func runSetupGUI(dir string, smoke bool) error {
 		style |= 0x00200000 // WS_VSCROLL
 		width += 18
 	}
-	x, y := (int(screenWidth)-width)/2, int(workArea.Top)+(int(workArea.Bottom-workArea.Top)-height)/2
+	if maxWidth := int(workArea.Right-workArea.Left)-16; width > maxWidth && maxWidth > 300 {
+		style |= 0x00100000 // WS_HSCROLL
+		g.scrollWidth = width - maxWidth
+		width = maxWidth
+		if g.scrollMax == 0 {
+			height += 20
+			if height > available {
+				height = available
+				style |= 0x00200000
+				g.scrollMax = 1
+			}
+		}
+	}
+	x, y := int(workArea.Left)+(int(workArea.Right-workArea.Left)-width)/2, int(workArea.Top)+(int(workArea.Bottom-workArea.Top)-height)/2
 	if x < 0 {
 		x = 0
 	}
@@ -901,6 +967,16 @@ func runSetupGUI(dir string, smoke bool) error {
 	}
 	g.autoCheckUpdates = readSetupAutomaticUpdates(g.dir)
 	g.createControls()
+	if readErr != nil && !smoke {
+		guiSetText(g.status, g.text("config_error")+" "+readErr.Error())
+		guiMessageBox(g.window, guiText(g.status), 0x30)
+	}
+	if g.scrollWidth > 0 {
+		var client guiRect
+		guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
+		g.scrollWidth = max(0, 960-int(client.Right))
+		guiUser.NewProc("SetScrollRange").Call(g.window, 0, 0, uintptr(g.scrollWidth), 1)
+	}
 	if g.scrollMax > 0 {
 		var client guiRect
 		guiUser.NewProc("GetClientRect").Call(g.window, uintptr(unsafe.Pointer(&client)))
@@ -920,13 +996,8 @@ func runSetupGUI(dir string, smoke bool) error {
 				return
 			}
 			backup := filepath.Join(cache, "OpenOmsi-BBS", "Backups", "Coop-"+bridgeVersion+"-"+bundledCoopDistribution.SHA256+".zip")
-			if _, e = os.Stat(backup); e == nil {
-				return
-			}
-			if existingCoopBundle(dir, coopBackupSpec(bundledCoopDistribution)) {
-				if e = createCoopBackup(dir, backup, bundledCoopDistribution); e != nil {
-					logSetup(dir, "coop-backup", e)
-				}
+			if e = createCoopBackup(dir, backup, bundledCoopDistribution); e != nil {
+				logSetup(dir, "coop-backup", e)
 			}
 		}()
 	}
@@ -1217,3 +1288,4 @@ func runSetupGUI(dir string, smoke bool) error {
 	}
 	return nil
 }
+

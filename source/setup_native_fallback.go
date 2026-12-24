@@ -151,6 +151,7 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	backup := filepath.Join(folder, nativeFallbackBackupName)
 	original, err := os.ReadFile(backup)
 	if os.IsNotExist(err) {
+		if setupNativeSelected(dir, c) { return false, fmt.Errorf("%s", setupText(c.Language, "native_manual")) }
 		return false, nil
 	}
 	if err != nil {
@@ -167,7 +168,21 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	if checkClosed != nil {
 		if err = checkClosed(jar); err != nil { return false, err }
 	}
-	if err = writeNativeBCSConfigAtomically(path, original, st.Mode()); err != nil {
+	current, err := readBCSUpdateSettings(path)
+	if err != nil { return false, err }
+	root, adapter, enabled := nativeBCSUpdateSelection(current)
+	if !enabled || !samePath(root, c.Root) || !samePath(adapter, filepath.Join(dir, "PeDePeAdapter")) {
+		return false, fmt.Errorf("native selection changed before restore")
+	}
+	// The player may have edited unrelated preferences since activation.
+	if _, err = nativeBCSFallbackBytes(original, c.Root, adapter); err != nil { return false, err }
+	if _, err = nativeBCSFallbackBytes(current, c.Root, adapter); err != nil { return false, err }
+	prior := bytes.Split(bytes.ReplaceAll(original, []byte("\r\n"), []byte("\n")), []byte("\n"))
+	sep := []byte("\n")
+	if bytes.Contains(current, []byte("\r\n")) { sep = []byte("\r\n") }
+	lines := bytes.Split(current, sep)
+	lines[49], lines[50] = prior[49], prior[50]
+	if err = writeNativeBCSConfigAtomically(path, bytes.Join(lines, sep), st.Mode()); err != nil {
 		return false, err
 	}
 	if err = os.Remove(backup); err != nil {
@@ -175,4 +190,5 @@ func restoreNativeBCSFallback(dir string, c Config, checkClosed func(string) err
 	}
 	return true, nil
 }
+
 

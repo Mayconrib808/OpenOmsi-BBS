@@ -160,7 +160,8 @@ func main() {
 			logAutomaticUpdate(dir, "automatic-update-preflight", preflight)
 		}
 		if preflight != nil {
-			cleanBridgeUpdateHandoff(opts.handoff)
+			// The parent owns the error file until it reads it. os.Exit
+			// deliberately bypasses the deferred success cleanup.
 			os.Exit(1)
 		}
 		if err = awaitBridgeUpdateAcceptance(opts.handoff, 35*time.Second); err != nil {
@@ -297,6 +298,10 @@ func main() {
 		automaticUpdateMessage(localText(c.Language, "Não foi possível concluir a atualização:\r\n", "Could not complete the update:\r\n", "Update fehlgeschlagen:\r\n")+strings.TrimSpace(err.Error()), true)
 		os.Exit(1)
 	}
+	if state.Warning != "" {
+		automaticUpdateMessage(state.Warning, false)
+		if !opts.reopen { return }
+	}
 	if opts.reopen || bridgeVersion == "2.2.2" {
 		if e := startBridgeUpdateProcess(filepath.Join(dir, "Setup.exe"), dir); e != nil {
 			logAutomaticUpdate(dir, "automatic-update-reopen-failed", e)
@@ -332,3 +337,4 @@ func automaticUpdateElevationArguments() string {
 	}
 	return strings.Join(args, " ")
 }
+

@@ -50,9 +50,12 @@ func sameExecutableForUpdate(actual, expected string) bool {
 func checkBCSClosedForUpdate(jar string) error {
 	// Java normally retains an open JAR handle. Require exclusive access; a
 	// busy/mapped vendor archive must never be replaced during a running trip.
-	h, err := syscall.CreateFile(winPtr(jar), syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	h, err := syscall.CreateFile(winPtr(jar), syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		return fmt.Errorf("feche completamente o BCS antes de atualizar: %w", err)
+		if err == syscall.Errno(32) || err == syscall.Errno(33) {
+			return fmt.Errorf("feche completamente o BCS antes de atualizar: %w", err)
+		}
+		return fmt.Errorf("não foi possível acessar %s: %w", jar, err)
 	}
 	syscall.CloseHandle(h)
 	snapshot, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
@@ -155,3 +158,4 @@ func checkUpdateHostClosed(dir string) error {
 	}
 	return nil
 }
+

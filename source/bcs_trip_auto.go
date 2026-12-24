@@ -18,6 +18,7 @@ type bcsNextTripPreparation struct {
 	Path    string
 	Changed bool
 	Note    string
+	Warning string
 }
 
 // These identify our generated observer, never an allowed BCS release/JAR.
@@ -410,3 +411,4 @@ func bcsObserverNativeNote(lang string) string {
 		"BCS accepted. Native integration remains active; the next-trip logging extension was not applied to the installed interface.",
 		"BBS akzeptiert. Die native Integration bleibt aktiv; die Protokollerweiterung für die nächste Fahrt wurde nicht auf die installierte Schnittstelle angewendet.")
 }
+

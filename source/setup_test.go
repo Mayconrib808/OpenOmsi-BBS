@@ -1028,7 +1028,7 @@ func checkPinnedActivation(t *testing.T, prefix string) {
 		"app/server-dinamico-p17/openomsi.exe",
 		"app/hosts-p17/HostAgent.exe",
 	}
-	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" {
+	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" {
 		runtimeFiles[6] = "app/server-dinamico-p18/openomsi.exe"
 		runtimeFiles[7] = "app/hosts-p18/HostAgent.exe"
 	}
@@ -1152,3 +1152,4 @@ func TestPackageDocumentationCanChangeOrBeMissing(t *testing.T) {
 		t.Fatal("missing integrity manifest accepted")
 	}
 }
+

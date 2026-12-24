@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -378,6 +380,49 @@ func checkMultiplayerLogAt(text string, plan *MultiplayerPlan, now time.Time) (b
 	return true, nil
 }
 
+// Track only bytes emitted by the current launch. A partial line stays
+// pending so split readiness and LAN markers are never interpreted early.
+type launchLogReader struct {
+	offset int64
+	pending string
+	file os.FileInfo
+}
+
+func (r *launchLogReader) read(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil { return "", err }
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil { return "", err }
+	if st.Size() < r.offset || r.file != nil && !os.SameFile(st, r.file) {
+		r.offset, r.pending = 0, ""
+	}
+	r.file = st
+	if st.Size() == r.offset { return "", nil }
+	if _, err := f.Seek(r.offset, io.SeekStart); err != nil { return "", err }
+	data, err := io.ReadAll(io.LimitReader(f, 2<<20))
+	if err != nil { return "", err }
+	r.offset += int64(len(data))
+	at := bytes.LastIndexByte(data, '\n') + 1
+	if at == 0 {
+		r.pending += string(data)
+		if len(r.pending) > 64<<10 { r.pending = r.pending[len(r.pending)-(64<<10):] }
+		return "", nil
+	}
+	lines := r.pending + string(data[:at])
+	r.pending = string(data[at:])
+	return lines, nil
+}
+
+func confirmCompanyServer(plan *MultiplayerPlan) error {
+	if plan == nil { return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	client := companyHTTPClient()
+	defer client.CloseIdleConnections()
+	return recheckMultiplayer(ctx, plan, client)
+}
+
 type multiplayerWatch struct {
 	Ready  <-chan struct{}
 	Errors <-chan error
@@ -386,6 +431,7 @@ type multiplayerWatch struct {
 func watchMultiplayerLaunch(logPath string, offset int64, plan *MultiplayerPlan, done <-chan struct{}) multiplayerWatch {
 	ready, failures := make(chan struct{}), make(chan error, 1)
 	go func() {
+		cursor := launchLogReader{offset: offset}
 		deadline := time.NewTimer(startupTimeout)
 		defer deadline.Stop()
 		tick := time.NewTicker(200 * time.Millisecond)
@@ -398,16 +444,9 @@ func watchMultiplayerLaunch(logPath string, offset int64, plan *MultiplayerPlan,
 				failures <- fmt.Errorf("openOMSI did not confirm a compatible multiplayer world within %s", startupTimeout)
 				return
 			case <-tick.C:
-				b, err := os.ReadFile(logPath)
-				if err != nil || offset < 0 || int64(len(b)) < offset {
-					continue
-				}
-				chunk := b[offset:]
-				last := strings.LastIndexByte(string(chunk), '\n')
-				if last < 0 {
-					continue
-				}
-				ok, err := checkMultiplayerLog(string(chunk[:last+1]), plan)
+				lines, err := cursor.read(logPath)
+				if err != nil || lines == "" { continue }
+				ok, err := checkMultiplayerLog(lines, plan)
 				if err != nil {
 					failures <- err
 					return
@@ -421,3 +460,4 @@ func watchMultiplayerLaunch(logPath string, offset int64, plan *MultiplayerPlan,
 	}()
 	return multiplayerWatch{ready, failures}
 }
+
