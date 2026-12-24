@@ -40,7 +40,8 @@ pub struct Detection {
 static CACHE: OnceLock<Mutex<HashMap<u64, Detection>>> = OnceLock::new();
 fn equipment_name(name: &str) -> bool {
     let n = name.to_lowercase();
-    ["ramp", "rampe", "hublift", "elevador", "pandus", "plataforma", "wheelchairlift", "rollstuhllift"]
+    ["ramp", "rampe", "hublift", "elevador", "pandus", "plataforma", "wheelchairlift", "rollstuhllift", "wheelchair_lift", "rollstuhl_lift",
+        "hebelift", "hebebühne", "hubplattform", "elevatoire", "élévateur", "подъемник", "подъёмник", "пандус"]
         .iter()
         .any(|k| n.contains(k))
         && ![
@@ -457,10 +458,14 @@ fn discover(v: &VehicleInstance, c: &Cabin, key: u64) -> Detection {
     let mut reserved = Vec::new();
     let mut static_boxes = Vec::new();
     for (i, m) in ty.meshes.iter().enumerate() {
-        if !v.mesh_props.get(i).is_some_and(|p| p.visible) {
+        let d = &ty.model.meshes[m.def_index];
+        let visible = v.mesh_props.get(i).is_some_and(|p| p.visible);
+        // Some original ramps only become visible when extended. A hidden
+        // decorative mesh is not evidence of a working ramp.
+        if !visible && !(equipment_name(&d.file) && live_animation(ty, i)
+            && v.var("ramp_pos").is_some() && v.var("ramp_soll").is_some()) {
             continue;
         }
-        let d = &ty.model.meshes[m.def_index];
         let (lo, hi) = ty.mesh_boxes[i];
         if equipment_name(&d.file) {
             if live_animation(ty, i) {
@@ -1440,19 +1445,12 @@ pub fn height_on_plane(surface: [Vec3; 3], at: Vec2) -> Option<f32> {
     z.is_finite().then_some(z)
 }
 pub fn doors_ready(v: &VehicleInstance, p: &Profile) -> bool {
-    std::iter::once(&p.door_var)
-        .chain(&p.door_vars)
-        .all(|name| {
-            v.var(name)
-                .is_some_and(|x| x.is_finite() && x >= p.door_open_value)
-                && v.animators.iter().all(|mesh| {
-                    mesh.anims.iter().all(|(a, _, s)| {
-                        !a.variable.eq_ignore_ascii_case(name)
-                            || a.factor.abs() < 1e-6
-                            || (s.value - a.offset) / a.factor >= p.door_open_value
-                    })
-                })
-        })
+    let names = || std::iter::once(&p.door_var).chain(&p.door_vars);
+    names().all(|n| v.var(n).is_some_and(|x| x.is_finite() && x >= p.door_open_value))
+        && v.animators.iter().all(|mesh| mesh.anims.iter().all(|(a, _, state)| {
+            a.factor.abs() < 1e-6 || !names().any(|n| a.variable.eq_ignore_ascii_case(n))
+                || (state.value - a.offset) / a.factor >= p.door_open_value
+        }))
 }
 pub fn fold_ready(v: &VehicleInstance, p: &Profile) -> bool {
     let Some(f) = &p.fold else {
@@ -1498,9 +1496,8 @@ pub fn feedback(v: &VehicleInstance, p: &Profile) -> Feedback {
     let Some(xf) = v.mesh_transforms.get(i) else {
         return Feedback::default();
     };
-    if !v.mesh_props.get(i).is_some_and(|p| p.visible) {
-        return Feedback::default();
-    }
+    let Some(props) = v.mesh_props.get(i) else { return Feedback::default(); };
+    let visible = props.visible;
     let mut corners = n.corners.map(|p| xf.transform_point3(p));
     let under = n
         .corners
@@ -1543,7 +1540,7 @@ pub fn feedback(v: &VehicleInstance, p: &Profile) -> Feedback {
     });
     let extended = n.control_var.as_deref() != Some("ramp_soll")
         || v.var("ramp_pos").is_some_and(|x| x >= 0.995);
-    let ground_ready = extension > 0.45
+    let ground_ready = visible && extension > 0.45
         && contact
         && v.body_rotation().transform_vector3(normal).z.abs() > 0.94
         && settled
@@ -1551,7 +1548,16 @@ pub fn feedback(v: &VehicleInstance, p: &Profile) -> Feedback {
     let floor_ready = ground_ready
         && (inner.z - p.threshold.z).abs() < 0.075
         && (inner.x - p.threshold.x).abs() < 0.15;
-    let stowed = extension < 0.12
+    // Never use invisibility alone as a stow signal. Require the measured
+    // endpoint or a settled, retracted deck with the command at rest.
+    let measured_stow = p.native_stowed_var.as_ref().and_then(|s| v.var(s))
+        .is_some_and(|x| x.is_finite() && x >= 0.95)
+        || (n.control_var.as_deref() == Some("ramp_soll")
+            && v.var("ramp_pos").is_some_and(|x| x.abs() <= 0.005)
+            && v.var("ramp_soll").is_some_and(|x| x.abs() <= 0.005));
+    let stowed = (!visible && measured_stow) || (extension < 0.12
+        && (visible || (settled && n.control_var.as_ref().and_then(|s| v.var(s))
+            .is_some_and(|x| x.abs() <= 0.005)))
         && v.animators.get(i).is_some_and(|m| {
             m.anims.iter().all(|(a, _, s)| {
                 (s.value - a.offset).abs()
@@ -1561,7 +1567,7 @@ pub fn feedback(v: &VehicleInstance, p: &Profile) -> Feedback {
                         1.0
                     }
             })
-        });
+        }));
     Feedback {
         door_open: doors_ready(v, p),
         ground_ready,
@@ -1886,3 +1892,4 @@ mod tests {
         }
     }
 }
+

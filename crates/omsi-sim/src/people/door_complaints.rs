@@ -55,9 +55,8 @@ impl PeopleSim {
             sd.due = Some(sd.stood + again(r));
             return;
         }
-        let open = bn.entry_open.iter().chain(&bn.exit_open).any(|o| *o);
-        let speaker = (!open && bn.speed.abs() < SHUT_STANDING)
-            .then(|| self.wanting_the_doors(bn))
+        let speaker = (bn.speed.abs() < SHUT_STANDING)
+            .then(|| self.wanting_the_doors(bn, buses, bus_ix))
             .flatten();
         let Some(i) = speaker else {
             let exits_were = std::mem::take(&mut self.shut_doors.exits_were);
@@ -100,23 +99,18 @@ impl PeopleSim {
 
     /// Who wants the doors of the player's bus open where it stands: somebody at the stop
     /// waiting for it, or a rider at an exit wanting to get off.
-    fn wanting_the_doors(&self, bn: &BusNow) -> Option<usize> {
-        let stop = self
-            .stops
-            .keys()
-            .copied()
-            .find(|s| self.in_stop_box(*s, bn.id));
+    fn wanting_the_doors(&self, bn: &BusNow, buses: &[BusNow], bus_ix: &HashMap<BusId, usize>) -> Option<usize> {
+        let entry_open = bn.entry_open.iter().any(|open| *open);
+        if entry_open && bn.exit_open.iter().all(|open| *open) { return None; }
         (0..self.people.len()).find(|&i| {
             self.pax(i).is_some_and(|p| match p.inside {
-                Some(b) => b == bn.id && p.task == Task::InBusToExit && p.st == 7,
-                None => {
-                    stop.is_some_and(|s| p.stop == Some(s) && self.listed_at(s, bn.id))
-                        && matches!(
-                            p.task,
-                            Task::WaitingForBus | Task::ToBus | Task::WalkingToBus
-                        )
-                        && p.bus.is_none_or(|b| b == bn.id)
-                }
+                Some(b) => b == bn.id && p.task == Task::InBusToExit && p.st == 7
+                    && p.door.map_or_else(|| !bn.exit_open.iter().any(|o| *o),
+                        |k| bn.exit_open.get(k) == Some(&false)),
+                None => !entry_open && matches!(p.task, Task::WaitingForBus | Task::ToBus | Task::WalkingToBus)
+                    && p.bus.is_none_or(|b| b == bn.id)
+                    && p.stop.is_some_and(|s| self.in_stop_box(s, bn.id)
+                        && self.bus_for(i, s, buses, bus_ix).is_some_and(|(id, _)| id == bn.id)),
             })
         })
     }
@@ -131,3 +125,4 @@ fn first_after(whinge: f32, r: f32) -> f32 {
 fn again(r: f32) -> f32 {
     SHUT_AGAIN.0 + (SHUT_AGAIN.1 - SHUT_AGAIN.0) * r
 }
+

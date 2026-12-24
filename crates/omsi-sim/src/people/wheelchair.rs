@@ -138,7 +138,9 @@ impl Profile {
             }
             previous = *next;
         }
-        if self.door_var.is_empty() {
+        if self.door_var.trim().is_empty() || self.door_vars.iter().any(|s| s.trim().is_empty())
+            || self.door_open_value <= 0.0 || self.bay.y.abs() > 20.0
+            || self.fold.as_ref().is_some_and(|f| !f.folded_value.is_finite() || f.variable.trim().is_empty()) {
             return Err("an actual door animation variable is required".into());
         }
         if matches!(
@@ -158,6 +160,30 @@ impl Profile {
         }
         Ok(())
     }
+    fn bound_to(&self, v: &VehicleInstance, cabin: &Cabin) -> bool {
+        let present = |s: &String| !s.trim().is_empty() && v.var(s).is_some();
+        self.validate().is_ok() && self.exit_index < cabin.exits.len()
+            && present(&self.door_var) && self.door_vars.iter().all(present)
+            && [&self.native_ground_var, &self.native_floor_var, &self.native_height_var,
+                &self.native_stowed_var].into_iter().flatten().all(present)
+            && self.fold.as_ref().is_none_or(|f| present(&f.variable))
+            && self.native.as_ref().is_none_or(|d| v.ty.meshes.iter().any(|m|
+                v.ty.model.meshes[m.def_index].file.eq_ignore_ascii_case(&d.mesh)))
+    }
+
+    fn ready_for(&self, feedback: Feedback, alighting: bool) -> bool {
+        match self.equipment {
+            Equipment::NativeRamp => feedback.ground_ready && feedback.floor_ready,
+            Equipment::NativeLift => feedback.equipment_height.is_some_and(f32::is_finite)
+                && if alighting { feedback.floor_ready } else { feedback.ground_ready },
+            _ => false,
+        }
+    }
+
+    fn same_bay(&self, other: &Self) -> bool {
+        self.bay.distance(other.bay) < 0.005 && angle_delta(self.bay_heading, other.bay_heading).abs() < 0.1
+    }
+
     pub fn side(&self) -> f32 {
         self.threshold.x.signum()
     }
@@ -309,6 +335,8 @@ pub struct Journey {
     // over the bus structure or the equipment's physical interlocks.
     crowd_wait: f32,
     crowd_priority: bool,
+    bay_wait: f32,
+    aborted: bool,
     pub hold_reason: &'static str,
 }
 
@@ -342,6 +370,8 @@ impl Journey {
             returning: false,
             crowd_wait: 0.0,
             crowd_priority: false,
+            bay_wait: 0.0,
+            aborted: false,
             hold_reason: "",
         }
     }
@@ -520,10 +550,27 @@ impl Journey {
         if matches!(self.stage,Stage::ToBay|Stage::Securing)
             && blockers.iter().any(|at| (at.z-profile.bay.z).abs()<0.72
                 && (at.truncate()-profile.bay.truncate()).length()<0.58) {
-            self.timer=0.0;
-            self.hold_reason="Área reservada ocupada: aguardando liberação";
+            self.timer = 0.0;
+            self.hold_reason = "Área reservada ocupada: aguardando liberação";
+            // A late obstruction must never count as a successful boarding.
+            // Back out along the part actually traversed, with the same lift,
+            // door and alignment checks as a normal alighting.
+            self.bay_wait += dt;
+            if self.bay_wait >= 12.0 && self.deployment > 0.0001 && !self.returning {
+                let next = if self.stage == Stage::Securing { 0 }
+                    else if profile.maneuvers.is_empty() {
+                        (profile.route.len() + 1).saturating_sub(self.route_at)
+                    } else {
+                        (profile.maneuvers.len() + 1).saturating_sub(self.route_at)
+                    };
+                self.aborted = true;
+                self.returning = true;
+                self.transition(Stage::ToExit);
+                self.route_at = next;
+            }
             return;
         }
+        self.bay_wait = 0.0;
         if native && !ramp {
             let measured = feedback.equipment_height.filter(|h| h.is_finite()
                 && *h >= self.ground_height.min(profile.threshold.z) - 0.05
@@ -539,6 +586,11 @@ impl Journey {
             }
             if self.stage == Stage::ToPlatform
                 && (!feedback.ground_ready || (self.platform_height-self.ground_height).abs()>0.005) {
+                self.hold_reason = "Elevador ainda não alinhado ao solo";
+                return;
+            }
+            if self.stage == Stage::Leaving && (!feedback.ground_ready
+                || (self.platform_height-self.ground_height).abs()>0.005) {
                 self.hold_reason = "Elevador ainda não alinhado ao solo";
                 return;
             }
@@ -652,7 +704,7 @@ impl Journey {
                         approach(&mut self.deployment, 0.0, dt / 1.8);
                     }
                 }
-                if self.alight_requested && assist && speed.abs() < 0.025 && feedback.door_open {
+                if self.alight_requested && self.deployment <= 0.0001 && assist && speed.abs() < 0.025 && feedback.door_open {
                     self.returning = true;
                     self.pose.secured = false;
                     self.transition(Stage::Unsecuring);
@@ -726,6 +778,9 @@ impl Journey {
                 }
             }
             Stage::Finished => {
+                if !native && !approach(&mut self.bridge_deployment, 0.0, dt / 1.2) {
+                    return;
+                }
                 if !native || feedback.stowed {
                     approach(&mut self.deployment, 0.0, dt / 1.8);
                 } else {
@@ -838,6 +893,9 @@ impl Wheelchairs {
         }
     }
     pub fn feedback_from(&self, v: &VehicleInstance) -> Feedback {
+        if self.journey.is_none() && !self.wants_alight() {
+            return Feedback::default();
+        }
         let Some(p) = self.profile.as_ref() else {
             return Feedback::default();
         };
@@ -867,12 +925,11 @@ impl PeopleSim {
             return;
         }
         INTERLOCK.store(false, Ordering::Release);
-        if let Some(seats) = self.seats.get_mut(&BusId::Player) {
-            for k in self.wheelchairs.reserved.drain(..) {
-                if let Some(s) = seats.get_mut(k) {
-                    *s = false;
-                }
-            }
+        self.release_accessible_places();
+        let parked = std::mem::take(&mut self.wheelchairs.riders);
+        for (_, rider) in parked {
+            self.wheelchairs.reserved = rider.reserved;
+            self.release_accessible_places();
         }
         if let Some(id) = self.wheelchairs.person.take() {
             if let Some(i) = self.people.iter().position(|p| p.id == id) {
@@ -893,7 +950,7 @@ impl PeopleSim {
         self.wheelchairs.special_stop_signal = !self.wheelchairs.stop_signal_variables.is_empty();
         self.wheelchairs.profile = match Profile::load(&v.ty.def.path) {
             Ok(Some(profile))
-                if profile.exit_index < cabin.exits.len() && v.var(&profile.door_var).is_some() =>
+                if profile.bound_to(v, cabin) =>
             {
                 log::info!(
                     "WHEELCHAIR profile={} bus={} door={} threshold={:?} bay={:?}",
@@ -930,6 +987,45 @@ impl PeopleSim {
         self.wheelchairs.floor_surface=self.wheelchairs.profile.as_ref().map(|_|discovery::FloorSurface::load(v));
     }
 
+    fn release_accessible_places(&mut self) {
+        let seats = self.seats.get_mut(&BusId::Player);
+        let mut slots = seats;
+        for k in self.wheelchairs.reserved.drain(..) {
+            if let Some(slot) = slots.as_mut().and_then(|s| s.get_mut(k)) {
+                *slot = false;
+            }
+        }
+    }
+
+    fn clear_accessible_service(&mut self) {
+        self.release_accessible_places();
+        let wc = &mut self.wheelchairs;
+        wc.person = None;
+        wc.journey = None;
+        wc.assisted = false;
+        wc.bay_occupied = false;
+        wc.equipment = None;
+        wc.crowd_targets.clear();
+        wc.status.clear();
+        INTERLOCK.store(false, Ordering::Release);
+    }
+
+    fn wait_at_curb(&mut self, i: usize) {
+        self.people[i].puppet = None;
+        if let Some(p) = self.pax_mut(i) {
+            p.task = Task::WaitingForBus;
+            p.st = 0;
+            p.bus = None;
+            p.inside = None;
+            p.seat = None;
+            p.speed = 0.0;
+            p.target = p.pos;
+            p.target_bus = false;
+            p.pax_state = 0.0;
+        }
+        self.clear_accessible_service();
+    }
+
     pub(super) fn tick_wheelchairs(
         &mut self,
         dt: f32,
@@ -941,8 +1037,13 @@ impl PeopleSim {
             return;
         }
         self.tick_wheelchair_mobility(dt);
+        let previous = self.wheelchairs.person;
         self.schedule_wheelchair_journeys(world, bus, buses);
         let commands = COMMAND.swap(0, Ordering::AcqRel);
+        if self.wheelchairs.journey.is_none() { return; }
+        if commands & ASSIST != 0 { self.wheelchairs.assisted = true; }
+        // Feedback in this frame belongs to the previous door/profile.
+        if self.wheelchairs.person != previous { return; }
         let (Some(profile), Some(bus), Some(bn)) = (
             self.wheelchairs.profile.clone(),
             bus,
@@ -952,15 +1053,53 @@ impl PeopleSim {
         };
         self.wheelchairs.feedback = bus.wheelchair_feedback;
         let stop = self.player_next_stop.as_ref().map(|s| s.id);
-        let (Some(id), Some(mut journey)) =
-            (self.wheelchairs.person, self.wheelchairs.journey.take())
-        else {
+        let Some(mut journey) = self.wheelchairs.journey.take() else { return; };
+        let Some((id, i)) = self.wheelchairs.person.and_then(|id|
+            self.people.iter().position(|p| p.id == id).map(|i| (id, i))) else {
+            // An empty deployed platform still needs to retract. Leave the
+            // native stow trigger active until real feedback confirms it.
+            self.release_accessible_places();
+            if journey.interlocked() {
+                journey.transition(Stage::Finished);
+                journey.boarded = false;
+                if matches!(profile.equipment, Equipment::NativeRamp | Equipment::NativeLift)
+                    && !bus.wheelchair_feedback.stowed {
+                    journey.deployment = journey.deployment.max(0.001);
+                }
+                journey.advance(&profile, dt, bus.speed, bus.wheelchair_feedback, false, &[]);
+                if journey.interlocked() {
+                    if let Some(e) = self.wheelchairs.equipment.as_mut() {
+                        e.deployment = journey.deployment;
+                        e.bridge_deployment = journey.bridge_deployment;
+                    }
+                    self.wheelchairs.journey = Some(journey);
+                    INTERLOCK.store(true, Ordering::Release);
+                    return;
+                }
+            }
+            self.clear_accessible_service();
             return;
         };
-        let Some(i) = self.people.iter().position(|p| p.id == id) else {
-            self.wheelchairs.person = None;
-            return;
-        };
+        if journey.stage == Stage::Waiting && !journey.interlocked() && !journey.boarded {
+            if let Some(at) = journey.outside_world {
+                let distance = (bn.to_local(at) - profile.outside(journey.ground_height)).truncate().length();
+                if distance > 8.0 || (bus.speed.abs() > 0.5 && distance > 3.0) {
+                    self.wait_at_curb(i);
+                    return;
+                }
+            }
+        }
+        if journey.stage == Stage::Riding && journey.alight_requested && !journey.interlocked()
+            && bus.speed.abs() < 0.025 && !self.wheelchairs.feedback.door_open
+            && bn.exit_open.get(profile.exit_index) != Some(&true) {
+            if let Some(other) = self.wheelchairs.profiles.iter().chain(&self.wheelchairs.access_profiles)
+                .find(|p| p.same_bay(&profile) && p.side() != profile.side()
+                    && bn.exit_open.get(p.exit_index) == Some(&true)) {
+                self.wheelchairs.profile = Some(other.clone());
+                self.wheelchairs.journey = Some(journey);
+                return;
+            }
+        }
         if matches!(journey.stage,Stage::Waiting|Stage::Deploying|Stage::Finished) {
             if let Some(at) = journey.outside_world {
                 journey.local = bn.to_local(at);
@@ -1002,16 +1141,19 @@ impl PeopleSim {
             }
         }
         self.clear_wheelchair_corridor(id,&profile,&journey,bn,world,dt);
-        let blockers: Vec<Vec3> = self
-            .people
-            .iter()
-            .filter(|p| p.id != id)
-            .filter(|p| (p.position - bn.world(journey.local)).length_squared() < 16.0)
-            .map(|p| bn.to_local(p.position))
-            .collect();
-        self.wheelchairs.bay_occupied=self.people.iter().any(|p|p.id!=id&&matches!(p.place,Place::Bus(BusId::Player,_))
-            &&(bn.to_local(p.position).truncate()-profile.bay.truncate()).length()<0.85);
-        let bay_blocked=journey.stage==Stage::Waiting&&self.wheelchairs.bay_occupied;
+        let mut blockers = Vec::new();
+        let mut occupied = false;
+        let position = bn.world(journey.local);
+        for p in self.people.iter().filter(|p| p.id != id) {
+            let near = (p.position - position).length_squared() < 16.0;
+            if !near && !matches!(p.place, Place::Bus(BusId::Player, _)) { continue; }
+            let at = bn.to_local(p.position);
+            let in_bay = (at.z-profile.bay.z).abs() < 0.72
+                && (at-profile.bay).truncate().length() < 0.58;
+            occupied |= in_bay;
+            if near || in_bay { blockers.push(at); }
+        }
+        self.wheelchairs.bay_occupied = occupied;
         if journey.stage==Stage::Waiting && bus.speed.abs()<0.025 {
             let target=profile.outside(journey.ground_height);
             let at=bn.world(journey.local);
@@ -1027,14 +1169,9 @@ impl PeopleSim {
                 journey.outside_world=Some(bn.world(journey.local));
             }
         }
-        let native=matches!(profile.equipment,Equipment::NativeRamp|Equipment::NativeLift);
-        let ready_to_board=native && self.wheelchairs.feedback.ground_ready
-            && self.wheelchairs.feedback.floor_ready;
-        // The initial bay check must use the same short crowd yield as motion.
-        // Otherwise a full standing area blocks before drive() can resolve it.
-        let occupied_before_assist=bay_blocked
-            &&(!(self.wheelchairs.assisted||ready_to_board)
-                ||!journey.crowd_allows_motion(true,dt));
+        let ready_to_board = profile.ready_for(self.wheelchairs.feedback, journey.stage == Stage::Riding);
+        // Let people yield before deploying. A full bus can still depart.
+        let occupied_before_assist = journey.stage == Stage::Waiting && occupied;
         journey.advance(
             &profile,
             dt,
@@ -1065,13 +1202,7 @@ impl PeopleSim {
             if journey.outside_world.is_none() {
                 journey.outside_world = Some(bn.world(journey.local));
             }
-            if let Some(seats) = self.seats.get_mut(&BusId::Player) {
-                for k in self.wheelchairs.reserved.drain(..) {
-                    if let Some(s) = seats.get_mut(k) {
-                        *s = false;
-                    }
-                }
-            }
+            self.release_accessible_places();
         }
         INTERLOCK.store(journey.interlocked(), Ordering::Release);
         if journey.stage == Stage::ToBay
@@ -1146,6 +1277,10 @@ impl PeopleSim {
                 format!(" · {}", journey.hold_reason)
             }
         );
+        if journey.aborted && journey.stage == Stage::Finished && !journey.interlocked() {
+            self.wait_at_curb(i);
+            return;
+        }
         self.wheelchairs.journey = Some(journey);
         self.finish_wheelchair_service(i, bn, buses, world);
     }
@@ -1405,7 +1540,44 @@ pub(crate) mod tests {
         assert_eq!(j.local,before,"bus motion and shut doors remain hard interlocks");
     }
     #[test]
+    fn late_bay_obstruction_reverses_and_stows_without_securing() {
+        let p = profile();
+        let mut j = Journey::new(&p, 0.18, 270.0);
+        j.stage = Stage::ToBay;
+        j.local = p.threshold;
+        j.route_at = 1;
+        j.deployment = 1.0;
+        j.bridge_deployment = 1.0;
+        j.platform_height = p.threshold.z;
+        let open = Feedback { door_open: true, ..Default::default() };
+        for _ in 0..5000 {
+            j.advance(&p, 0.05, 0.0, open, true, &[p.bay]);
+            assert!(!j.pose.secured);
+            if j.stage == Stage::Finished && !j.interlocked() { break; }
+        }
+        assert!(j.aborted && !j.boarded && !j.interlocked());
+        assert_eq!(j.stage, Stage::Finished);
+        assert_eq!(j.bridge_deployment, 0.0);
+    }
+
+    #[test]
+    fn lift_alignment_is_directional_and_requires_measurement() {
+        let mut p = profile();
+        p.equipment = Equipment::NativeLift;
+        let ground = Feedback { ground_ready: true, equipment_height: Some(0.0), ..Default::default() };
+        let floor = Feedback { floor_ready: true, equipment_height: Some(p.threshold.z), ..Default::default() };
+        assert!(p.ready_for(ground, false) && !p.ready_for(ground, true));
+        assert!(!p.ready_for(floor, false) && p.ready_for(floor, true));
+        assert!(!p.ready_for(Feedback { equipment_height: None, ..ground }, false));
+        p.equipment = Equipment::NativeRamp;
+        assert!(!p.ready_for(ground, false) && !p.ready_for(floor, true));
+    }
+
+    #[test]
     fn invalid_profiles_and_nan_are_rejected() {
+        let mut blank = profile();
+        blank.door_var.clear();
+        assert!(blank.validate().is_err());
         let mut p = profile();
         p.route[0].z += 0.3;
         assert!(p.validate().is_err());
@@ -1550,3 +1722,4 @@ pub(crate) mod tests {
     }
 
 }
+

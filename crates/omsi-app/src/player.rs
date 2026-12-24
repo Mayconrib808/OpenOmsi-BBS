@@ -1408,8 +1408,8 @@ impl Player {
             None
         };
         let mut controls = omsi_sim::Controls {
-            throttle: if accessibility_hold {0.0} else {throttle},
-            brake: if accessibility_hold {1.0} else {brake},
+            throttle,
+            brake,
             clutch: a.clutch.unwrap_or(self.axes.clutch).max(self.axes.clutch),
             // (a wheel at rest does not hold against the keys)
             steering: analog_steering.unwrap_or(self.axes.steering),
@@ -1427,6 +1427,12 @@ impl Player {
             if *left <= 0.0 {
                 self.plugin_hold = None;
             }
+        }
+        // All driver inputs, including temporary plugin overrides, are
+        // subordinate to the physical accessibility interlock.
+        if accessibility_hold {
+            controls.throttle = 0.0;
+            controls.brake = 1.0;
         }
         self.vehicle.set_controls(controls);
         let (lever, mark) = (
@@ -1968,3 +1974,4 @@ mod brake_intensity_tests {
 fn analog_steers(analog: f32, keyboard: f32) -> bool {
     analog.abs() > 0.02 || keyboard == 0.0
 }
+
