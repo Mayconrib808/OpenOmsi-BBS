@@ -28,7 +28,8 @@ jobs:
           node --test support/worker.test.mjs
           npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund wrangler@4.177.0
           echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
-          PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH" python support/test_local_worker.py
+          export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
+          python support/test_local_worker.py --dedicated
       - name: Create only the new inbox and dedicated Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -5,6 +5,8 @@ a production support endpoint, even when a real wrangler.json is present.
 """
 from contextlib import closing
 import json
+import hashlib
+import sys
 import os
 from pathlib import Path
 import secrets
@@ -26,17 +28,23 @@ def local_check():
         raise RuntimeError('Missing Wrangler 4 in PATH')
     with tempfile.TemporaryDirectory() as tmp:
         work=Path(tmp)
-        shutil.copytree(ROOT/'public',work/'public')
-        for name in ['schema.sql','worker.mjs']:
-            shutil.copyfile(ROOT/name,work/name)
-        config=json.loads((ROOT/'wrangler.example.json').read_text())
-        config['d1_databases'][0]['database_id']='00000000-0000-4000-8000-000000000001'
-        (work/'wrangler.json').write_text(json.dumps(config))
         key=secrets.token_hex(32)
-        (work/'.dev.vars').write_text('ADMIN_KEY='+key+'\n')
+        dedicated='--dedicated' in sys.argv
+        if dedicated:
+            from provision import prepare
+            prepare(work,hashlib.sha256(key.encode()).hexdigest())
+        else:
+            shutil.copytree(ROOT/'public',work/'public')
+            for name in ['schema.sql','worker.mjs']:
+                shutil.copyfile(ROOT/name,work/name)
+            config=json.loads((ROOT/'wrangler.example.json').read_text())
+            config['d1_databases'][0]['database_id']='00000000-0000-4000-8000-000000000001'
+            (work/'wrangler.json').write_text(json.dumps(config))
+            (work/'.dev.vars').write_text('ADMIN_KEY='+key+'\n')
         env={k:v for k,v in os.environ.items() if k in ('PATH','LANG','SYSTEMROOT','TMPDIR','TEMP','TMP')}
         env.update(HOME=tmp,CI='true',WRANGLER_SEND_METRICS='false')
-        subprocess.run([cli,'d1','execute','DB','--local','--file=schema.sql'],
+        if not dedicated:
+            subprocess.run([cli,'d1','execute','DB','--local','--file=schema.sql'],
                        cwd=work,env=env,timeout=45,check=True)
         with closing(socket.socket()) as sock:
             sock.bind(('127.0.0.1',0))
@@ -69,15 +77,18 @@ def local_check():
                     if proc.poll() is not None:
                         raise RuntimeError('The local Worker stopped during startup')
                     try:
-                        html=api('/')
+                        html=api('/',expected=404 if dedicated else 200)
                         break
                     except urllib.error.URLError:
                         time.sleep(0.2)
                 else:
                     raise TimeoutError('The local Worker did not start')
-                assert b'Central do jogador' in html
-                assert b'Exportar' in html and b'openomsi.support.v1' in api('/admin.js')
-                assert b'--amber:' in api('/admin.css')
+                if dedicated:
+                    api('/admin.js',expected=404)
+                else:
+                    assert b'Central do jogador' in html
+                    assert b'Exportar' in html and b'openomsi.support.v1' in api('/admin.js')
+                    assert b'--amber:' in api('/admin.css')
                 api('/v1/admin',expected=401)
                 assert api('/v1/admin',key)['totals']['total']==0
                 owner=secrets.token_hex(32)
@@ -93,7 +104,7 @@ def local_check():
                 assert api(path,owner)['response']==change['response']
                 api(path,owner,method='DELETE')
                 assert api('/v1/admin',key)['totals']['total']==0
-                print('Local Worker passed: static assets, authentication, D1, receipt, decision and deletion')
+                print('Local Worker passed', 'private SQLite' if dedicated else 'D1', 'authentication, receipt, decision and deletion')
             except Exception:
                 log.flush()
                 print((work/'dev.log').read_text(errors='replace').replace(key,'<redacted>')[-1800:])
