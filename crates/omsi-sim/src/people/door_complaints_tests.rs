@@ -133,7 +133,7 @@ fn an_open_entry_does_not_silence_a_rider_at_a_closed_exit() {
 #[test]
 fn a_passenger_waiting_for_another_route_does_not_complain() {
     let (mut h, mut buses, ix) = standing_shut("other-line", 1.0);
-    h.stops.get_mut(&77).unwrap().lines = vec![("Other".into(), std::collections::HashSet::from(["Elsewhere".into()]))];
+    h.stops.get_mut(&77).unwrap().lines = vec![("Other".into(), ["Elsewhere".to_owned()].into_iter().collect())];
     h.pax_mut(0).unwrap().line = Some(0);
     buses[0].terminus = Some("Unrelated".into());
     buses[0].route = None;
