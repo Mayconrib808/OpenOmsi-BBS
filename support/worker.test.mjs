@@ -80,3 +80,16 @@ test('disabled without credentials, bounded by the rate limiter',async t=>{
   env.ADMIN_KEY=''
   await call('GET','admin',admin,null,503)
 })
+
+test('service-only endpoints require the original key, never the verifier',async t=>{
+  const {env,call}=fixture(t)
+  const {createHash}=await import('node:crypto')
+  env.ADMIN_KEY_SHA256=createHash('sha256').update(admin).digest('hex')
+  await call('GET','admin',admin,null,503)
+  delete env.ADMIN_KEY
+  await call('GET','admin',env.ADMIN_KEY_SHA256,null,401)
+  await call('GET','admin',admin)
+  assert.equal((await app.fetch(new Request('https://test.invalid/'),env)).status,404)
+  env.ADMIN_KEY_SHA256='bad'
+  await call('POST','items',owner,ticket,503)
+})

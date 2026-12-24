@@ -48,12 +48,18 @@ async function route(req,env) {
   const path=url.pathname
   if (!path.startsWith('/v1/')) {
     if (req.method!=='GET' || !['/','/admin.js','/admin.css'].includes(path)) return fail(404)
+    if (!env.ASSETS) return fail(404)
     const asset=await env.ASSETS.fetch(req)
     const result=new Response(asset.body,asset)
     for (const [k,v] of Object.entries(security)) result.headers.set(k,v)
     return result
   }
-  if (!env.DB || !env.LIMIT || !env.ADMIN_KEY || enc.encode(env.ADMIN_KEY).length<32) return fail(503)
+  // A private console can hold the service secret. That deployment receives
+  // only its verifier and serves no public console assets.
+  const verifier=env.ADMIN_KEY_SHA256
+  if (!env.DB || !env.LIMIT || (verifier
+      ? !/^[0-9a-f]{64}$/.test(verifier) || env.ADMIN_KEY
+      : !env.ADMIN_KEY || enc.encode(env.ADMIN_KEY).length<32)) return fail(503)
   const auth=req.headers.get('authorization')||''
   const key=auth.startsWith('Bearer ')? auth.slice(7) : ''
   const admin=path==='/v1/admin'||path.startsWith('/v1/admin/')
@@ -62,7 +68,7 @@ async function route(req,env) {
   const db=env.DB
   const now=Math.floor(Date.now()/1000)
   if (admin) {
-    if (!key || key.length>256 || !timingSafeEqual(enc.encode(await digest(key)),enc.encode(await digest(env.ADMIN_KEY)))) return fail(401)
+    if (!key || key.length>256 || !timingSafeEqual(enc.encode(await digest(key)),enc.encode(verifier||await digest(env.ADMIN_KEY)))) return fail(401)
     if (path==='/v1/admin' && req.method==='GET') {
       const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER)
       const status=url.searchParams.get('status')||''

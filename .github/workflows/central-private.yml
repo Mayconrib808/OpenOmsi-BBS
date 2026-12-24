@@ -1,0 +1,36 @@
+name: Provision the separate OpenOmsi support service
+on:
+  push:
+    branches: [ops/central-openomsi]
+    paths:
+      - .github/workflows/central-private.yml
+      - support/**
+permissions:
+  contents: read
+concurrency:
+  group: openomsi-private-support
+  cancel-in-progress: false
+jobs:
+  central:
+    if: github.repository == 'Mayconrib808/OpenOmsi-BBS' && github.ref == 'refs/heads/ops/central-openomsi' && contains(github.event.head_commit.message, '[first-install]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: support
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test the contract and local Workers runtime without account access
+        run: |
+          node --test support/worker.test.mjs
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund wrangler@4.177.0
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH" python support/test_local_worker.py
+      - name: Create only the new inbox and dedicated Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python support/provision.py
