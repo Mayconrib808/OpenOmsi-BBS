@@ -1,0 +1,31 @@
+name: Integrate openOMSI 0.3.64 for 2.2.3.6.1
+on:
+  push:
+    branches: [build/coop-22361]
+permissions:
+  contents: read
+jobs:
+  integrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare both source trees at the exact common ancestor
+        run: |
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.64
+          test "$(git rev-parse FETCH_HEAD^{commit})" = 4bddcf56df08bd199c616ae46aaee86933abdfba
+          test "$(git merge-base HEAD FETCH_HEAD)" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
+          git -c user.name="BBS integration" -c user.email="build@localhost" -c merge.conflictstyle=diff3 merge --no-commit --no-ff FETCH_HEAD || test -f .git/MERGE_HEAD
+          git diff --name-only --diff-filter=U > /tmp/overlap.txt
+          cp /tmp/overlap.txt overlap.txt
+          git grep -l '^<<<<<<< ' -- crates launcher || true
+          tar -czf ../merge-064.tar.gz --exclude=target --exclude='*.dll' --exclude='*.exe' --exclude='*.wav' --exclude='*.ogg' --exclude='*.mp3' --exclude='*.png' --exclude='*.ico' --exclude='*.webp' --exclude='*.jpg' crates launcher Cargo.toml Cargo.lock overlap.txt
+          mv ../merge-064.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-comparison
+          path: merge-064.tar.gz
+          retention-days: 3
