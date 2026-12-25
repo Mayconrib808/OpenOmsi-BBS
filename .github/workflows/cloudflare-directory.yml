@@ -1,7 +1,7 @@
 name: Deploy Cloudflare directory
 on:
   push:
-    branches: [main, deploy/bridge-directory-p18-2234]
+    branches: [deploy/bridge-directory-p20-22361]
     paths: [.github/workflows/cloudflare-directory.yml]
   workflow_dispatch:
 permissions:
@@ -14,18 +14,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout validated P18 and v3 directory
+      - name: Checkout validated P20 and v3 directory
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 4
       - name: Require the reviewed directory tree, including its bindings and migration
-        run: test "$(git rev-parse HEAD:relay)" = f3ae76760dcaea99c441ea8b21971658c05199c2
+        run: test "$(git rev-parse HEAD:relay)" = cb89f49e4bf10870fd6950ad703a2ff570674483
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Test directory protocols
         working-directory: relay
         run: npm test
+      - name: Require the deployed P18 capabilities and the previous v3 contract
+        working-directory: relay
+        run: |
+          git show 634c01dff0cf7cdd59417b6ce353c1320c29b5ae:relay/verify-live.mjs > "$RUNNER_TEMP/before.mjs"
+          node "$RUNNER_TEMP/before.mjs"
       - name: Check Cloudflare secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -41,6 +47,6 @@ jobs:
           workingDirectory: relay
           wranglerVersion: '4.149.0'
           command: deploy --config wrangler.jsonc
-      - name: Verify live P18 and existing v3 routes
+      - name: Verify live P20 and existing v3 routes
         working-directory: relay
         run: node verify-live.mjs
