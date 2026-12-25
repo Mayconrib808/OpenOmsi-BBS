@@ -38,7 +38,7 @@ const coopMaxExpandedBytes = 1024 << 20
 // Only the authenticated cumulative P18 bundle includes four generations
 // of sidecars plus the Windows graphics runtime. Keep older limits unchanged.
 func (spec coopDistribution) budgets() (int64, uint64, int) {
-	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/" || spec.Prefix == "Bridge-2.2.3.5/" || spec.Prefix == "Bridge-2.2.3.5.1/" || spec.Prefix == "Bridge-2.2.3.6/") {
+	if spec.FullPaths && (spec.Prefix == "Bridge-2.2.3.4/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.1/" || spec.Prefix == "Bridge-2.2.3.4-hotfix.2/" || spec.Prefix == "Bridge-2.2.3.5/" || spec.Prefix == "Bridge-2.2.3.5.1/" || spec.Prefix == "Bridge-2.2.3.6/" || spec.Prefix == "Bridge-2.2.3.6.1/") {
 		return 640 << 20, 1536 << 20, 40
 	}
 	return coopMaxArchiveBytes, coopMaxExpandedBytes, 32

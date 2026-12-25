@@ -125,7 +125,7 @@ func activationRuntimeFiles(prefix string) ([]string, []string) {
 		"app/compat/omsi-plugin-host32.exe",
 	}
 	protocol := 17
-	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" {
+	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" || prefix == "Bridge-2.2.3.6.1/" {
 		protocol = 18
 	}
 	coopNames := []string{
@@ -390,7 +390,7 @@ func packageOptionalDocumentation(rel string) bool {
 func signedCumulativePrefix(prefix string) bool {
 	switch prefix {
 	case "Bridge-2.2.3.1/", "Bridge-2.2.3.2/", "Bridge-2.2.3.2-hotfix.1/",
-		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-2.2.3.4/", "Bridge-2.2.3.4-hotfix.1/", "Bridge-2.2.3.4-hotfix.2/", "Bridge-2.2.3.5/", "Bridge-2.2.3.5.1/", "Bridge-2.2.3.6/":
+		"Bridge-2.2.3.3/", "Bridge-2.2.3.3-hotfix.1/", "Bridge-2.2.3.4/", "Bridge-2.2.3.4-hotfix.1/", "Bridge-2.2.3.4-hotfix.2/", "Bridge-2.2.3.5/", "Bridge-2.2.3.5.1/", "Bridge-2.2.3.6/", "Bridge-2.2.3.6.1/":
 		return true
 	default:
 		return false
