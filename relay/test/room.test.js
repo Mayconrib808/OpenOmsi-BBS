@@ -16,7 +16,7 @@ test('all Bridge protocols publish, heartbeat, wake and rotate tunnels without r
  const {call}=fixture();
  for(const [protocol,openomsi_version] of [
   [6,'0.3.46'],[7,'0.3.46'],[14,'0.3.46'],[15,'0.3.46'],
-  [16,'0.3.47'],[17,'0.3.49'],[17,'0.3.52'],[18,'0.3.60'],[18,'0.3.60.1']
+  [16,'0.3.47'],[17,'0.3.49'],[17,'0.3.52'],[18,'0.3.60'],[18,'0.3.60.1'],[20,'0.3.64']
  ]){
   const p={...profile(),protocol,openomsi_version};
   assert.equal((await call('/publish','POST',p,true)).status,200,`publish P${protocol}`);
@@ -35,7 +35,7 @@ test('all Bridge protocols publish, heartbeat, wake and rotate tunnels without r
 test('unsupported or malformed protocols are rejected without replacing the existing company',async()=>{
  const {call}=fixture();const p={...profile(),protocol:16};
  assert.equal((await call('/publish','POST',p,true)).status,200);
- for(const protocol of [null,'16',16.1,'17',17.1,0,5,8,13,'18',18.1,19,{},[]]){
+ for(const protocol of [null,'16',16.1,'17',17.1,0,5,8,13,'18',18.1,19,'20',20.1,21,{},[]]){
   assert.equal((await call('/publish','POST',{...p,protocol},true)).status,400);
   assert.deepEqual(await(await call('/profile')).json(),p);
  }
@@ -44,7 +44,7 @@ test('unsupported or malformed protocols are rejected without replacing the exis
 test('capabilities are read-only and expose no stored profile or private credentials',async()=>{
  const{call,room}=fixture();const r=await call('/capabilities');
  assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
- assert.deepEqual(await r.json(),{release:'directory-p18.1',supported_protocols:[6,7,14,15,16,17,18]});
+ assert.deepEqual(await r.json(),{release:'directory-p20.1',supported_protocols:[6,7,14,15,16,17,18,20]});
  assert.equal((await call('/capabilities','POST',profile())).status,405);
  assert.equal(room.storage.data.size,0);
 });
