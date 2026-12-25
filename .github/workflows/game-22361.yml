@@ -34,7 +34,8 @@ jobs:
           cp /tmp/overlap.txt overlap.txt
           python scripts/merge_064.py
           git add crates launcher Cargo.toml Cargo.lock
-          git restore --source HEAD --staged --worktree -- .github CHANGELOG.md UPSTREAM-REVIEW
+          git reset HEAD -- .github CHANGELOG.md UPSTREAM-REVIEW
+          git restore --worktree -- .github CHANGELOG.md UPSTREAM-REVIEW
           test -z "$(git ls-files -u)"
           git diff --cached --stat | tail -2
           node --test launcher/ui/js/pages/pedal-response.test.mjs
