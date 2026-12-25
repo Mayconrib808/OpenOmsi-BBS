@@ -6,8 +6,18 @@ permissions:
   contents: read
 jobs:
   integrate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      OPENOMSI_VERSION: 0.3.64-coop.20-candidate
+      OPENOMSI_COOP_GAME_ONLY: '1'
+      OMSI_NO_UPDATE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,17 +25,31 @@ jobs:
           persist-credentials: false
       - name: Compare both source trees at the exact common ancestor
         run: |
+          git config core.autocrlf false
           git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.64
           test "$(git rev-parse FETCH_HEAD^{commit})" = 4bddcf56df08bd199c616ae46aaee86933abdfba
           test "$(git merge-base HEAD FETCH_HEAD)" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
           git -c user.name="BBS integration" -c user.email="build@localhost" -c merge.conflictstyle=diff3 merge --no-commit --no-ff FETCH_HEAD || test -f .git/MERGE_HEAD
           git diff --name-only --diff-filter=U > /tmp/overlap.txt
           cp /tmp/overlap.txt overlap.txt
-          git grep -l '^<<<<<<< ' -- crates launcher || true
-          tar -czf ../merge-064.tar.gz --exclude=target --exclude='*.dll' --exclude='*.exe' --exclude='*.wav' --exclude='*.ogg' --exclude='*.mp3' --exclude='*.png' --exclude='*.ico' --exclude='*.webp' --exclude='*.jpg' crates launcher Cargo.toml Cargo.lock overlap.txt
-          mv ../merge-064.tar.gz .
-      - uses: actions/upload-artifact@v4
+          python scripts/merge_064.py
+          git add crates launcher Cargo.toml Cargo.lock
+          git restore --source HEAD --staged --worktree -- .github CHANGELOG.md UPSTREAM-REVIEW
+          test -z "$(git ls-files -u)"
+          git diff --cached --stat | tail -2
+          node --test launcher/ui/js/pages/pedal-response.test.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          name: source-comparison
-          path: merge-064.tar.gz
-          retention-days: 3
+          key: bbs-064-p20-checks
+          cache-on-failure: true
+      - name: Check Windows game, server, network, tests and desktop launcher core
+        run: |
+          set -o pipefail
+          cargo check --keep-going --locked --tests -p omsi-app -p omsi-sim -p omsi-net -p omsi-launcher-core --message-format short 2>&1 | tee errors.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-check
+          path: errors.log
+          retention-days: 7

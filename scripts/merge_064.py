@@ -1,0 +1,142 @@
+"""Port the BBS additions at the pinned v0.3.64 merge. Fail closed on source drift."""
+from pathlib import Path
+import re
+
+RX = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|{7} [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M|re.S)
+files = [Path(f) for f in Path("overlap.txt").read_text().splitlines() if f.startswith(("crates/", "launcher/"))]
+hunks = [(path,*h) for path in files for h in RX.findall(path.read_text(encoding="utf8"))]
+assert len(hunks) == 72, len(hunks)
+
+def lines(text, start=0, end=None):
+    return ''.join(text.splitlines(keepends=True)[start:end])
+
+def port(i,a,c):
+    if i in (0,1,2,7,12,13,24,36,37,46,50,51,56,60,71):
+        return a+c
+    if i in (4,6,18,19,20,21,22,28,29,32,33,45,47,57,58,59,63,68):
+        return a
+    if i in (9,10,11,26,43,44,61,65):
+        return c
+    if i == 3: return c+a
+    if i == 5: return lines(a,0,2)+lines(c,-1)
+    if i == 8:
+        return lines(c,0,2)+'''                match name {
+                    "view_set_driver" => self.select_cabin_view(true),
+                    "view_set_passenger" => self.select_cabin_view(false),
+                    _ => self.view = "outside".into(),
+                }
+            }
+'''+c[c.index('            "view_cinema"'):]
+    if i == 14: return c+lines(a,-2)
+    if i == 15: return lines(c,0,1)+a
+    if i == 16: return a+lines(c,2,3)
+    if i == 17: return c+lines(a,1,2)
+    if i == 23:
+        return lines(a,0,1)+lines(c,1,11)+lines(a,11,12)+lines(c,11,15)+lines(a,16,18)+lines(c,-1)
+    if i == 25: return lines(c,0,-1)+a
+    if i == 27:
+        for key in ('passenger_connections','passenger_full_bus_reaction','passenger_hailing'):
+            c=c.replace(key+': false',key+': true')
+        c=c.replace('passenger_animation: "original".into()', 'passenger_animation: "enhanced".into()')
+        return c.rstrip().removesuffix(' }')+', brake_intensity: 1.0, pedal_clutch: 1.0, '+a[a.index("optional_features: "):]
+    if i == 30: return lines(a,0,2)+lines(c,-1)
+    if i == 31: return '        text.push_str(&format!("passenger_hailing_requests={}\\n", self.passenger_hailing_requests as u8));\n'
+    if i == 34: return a+lines(c,1)
+    if i == 35: return lines(a,0,2)+lines(c,1)
+    if i == 38: return lines(c,0,-1)+a
+    if i == 39:
+        return (a.split("// an avatar's face")[0]+lines(c,1,3)+lines(a,-2,-1)+
+                lines(c,3).replace("skin_bones,","skin_bones, extra, wheelchair_hand_rest,"))
+    if i == 40: return c.replace("if !face_now", "if extra.arm < 0.001 && !hail_active && !face_now")
+    if i == 41: return a.split('        check_tpose')[0]+c
+    if i == 42: return a+c.replace("if waved.", "if self.optional_features.ai_driver_wave && waved.")
+    if i == 48: return a.replace("let open", "let mut open")+lines(c,-2)
+    if i == 49: return lines(a,0,-1)+lines(c,1).replace('..SERVE_BEHIND_REACH)', '..SERVE_BEHIND_REACH.max(reach))')
+    if i == 52: return c.replace("let stop_at = [","let response = self.response_stop(i);\n        let stop_at = [response,")
+    if i == 53: return c.replace('("light", light),','("light", light), ("response",response),')
+    if i == 54: return c+lines(a,1,6)
+    if i == 55: return a+lines(c,0,1)
+    if i == 62: return a+lines(c,3)
+    if i == 64: return lines(a,0,-1)+c
+    if i == 66: return a.replace("spawn_as(world, position, heading, state, chair)","spawn_dressed(world, position, heading, state, chair, true)")
+    if i == 67: return c+lines(a,1)
+    if i == 69: return a
+    if i == 70: return a+lines(c,1)
+    raise AssertionError(i)
+
+for i,(path,a,base,c) in enumerate(hunks):
+    text=path.read_text(encoding="utf8")
+    m=RX.search(text)
+    assert m and m.groups()==(a,base,c), (i,path)
+    path.write_text(text[:m.start()]+port(i,a,c)+text[m.end():],encoding="utf8")
+
+def edit(name,before,after):
+    path=Path("crates")/name
+    text=path.read_text(encoding='utf8')
+    assert text.count(before)==1, (path,before,text.count(before))
+    path.write_text(text.replace(before,after),encoding='utf8')
+
+app="omsi-app/src/"
+core="omsi-launcher-core/src/"
+sim="omsi-sim/src/"
+edit(app+"app_impl/click.rs",'''        // in another player's bus: a passenger, whose clicks work nothing of it (they
+        // went to the driver's game, which worked its switches for them)
+        if self.view == "foot" && self.net.inside_remote.is_some() {
+            return;
+        }''','''        if self.coop_mouse(pressed) || self.net.coop.drive.owner_active() {
+            return;
+        }''')
+edit(app+"on_foot.rs",lines(hunks[26][2],0,1),lines(hunks[26][1],0,3))
+edit(app+"app_events/frame/driving.rs",'    p.sync_driver_hands(r, scene, dt, show_driver,', '''    if let Some(d) = p.driver.as_mut() {
+        d.show_body_in_cab = cx.common.settings.body_in_cab;
+    }
+    p.sync_driver_hands(r, scene, dt, show_driver,''')
+edit(app+"view_sync/people.rs","enhanced&&extra_config.umbrellas","self.enhanced_poses && self.extra_config.umbrellas")
+edit(sim+"view_events.rs","hail_signal_enabled: self.visual_hailing,",'''hail_signal_enabled: self.visual_hailing && hail.is_none_or(|(bus, _, _, _)| {
+                !self.resting_buses.contains(&bus) && self.signals_to(i, bus)
+            }),''')
+
+# The launcher moved its read/write contract from lib.rs into a typed table.
+table=core+"settings/table.rs"
+edit(table,'    loose_number("pedal_throttle", 1.0, 0.25, 4.0),','''    number("brake_intensity", 1.0, 0.25, 2.0),
+    loose_number("pedal_clutch", 1.0, 0.25, 4.0),
+    loose_number("pedal_throttle", 1.0, 0.25, 4.0),''')
+edit(table,'    switch("passenger_connections", false),','''    number("wheelchair_spawn_percent", 3.0, 0.0, 100.0),
+    switch("ticket_chance_enabled", false),
+    number("ticket_chance_percent", -1.0, -1.0, 100.0),
+    number("illegal_parking_frequency", 0.8, 0.0, 5.0),
+    switch("passenger_umbrellas", true),
+    text("passenger_hailing_maps", crate::passenger_defaults::MAPS),
+    switch("passenger_connections", true),''')
+for key in ('passenger_hailing','passenger_full_bus_reaction'):
+    edit(table, f'switch("{key}", false)',f'switch("{key}", true)')
+settings=core+"settings.rs"
+edit(settings,'    let Some(text) = text else { return v };','''    v["passenger_animation"] = json!("enhanced");
+    for feature in omsi_cfg::optional_features::FEATURES {
+        v[feature.key] = json!(true);
+    }
+    let Some(text) = text else { return v };''')
+edit(settings,'        let (key, x) = (setting_key(key), x.trim());','''        let (key, x) = (setting_key(key), x.trim());
+        if omsi_cfg::optional_features::is_key(&key) {
+            v[&key] = json!(words::on(x));
+            continue;
+        }''')
+edit(settings,'    migrate(&mut v, version, phone);','''    migrate(&mut v, version, phone);
+    if !text.lines().any(|s| s.trim()=="passenger_effects_221=1") {
+        v["passenger_hailing_maps"] = json!(crate::passenger_defaults::migrate_maps(
+            v["passenger_hailing_maps"].as_str().unwrap_or("")));
+    }
+    if !text.lines().any(|s| s.trim()=="passenger_features_0347=1") {
+        v["passenger_animation"] = json!("enhanced");
+    }''')
+edit(settings,'    for line in old.unwrap_or("").lines() {','''    for feature in omsi_cfg::optional_features::FEATURES {
+        let enabled = v[feature.key].as_bool().unwrap_or(true);
+        let _ = writeln!(text, "{}={}", feature.key, u8::from(enabled));
+    }
+    let _ = writeln!(text, "passenger_effects_221=1\\npassenger_features_0347=1");
+    if v["language"].as_str().is_some_and(|l|l.eq_ignore_ascii_case("PTB")) {
+        let _ = writeln!(text, "ptbr_passenger_audio=1");
+    }
+    for line in old.unwrap_or("").lines() {''')
+edit(settings,'let written = key == "version" || table::find(&key).is_some();','''let written = matches!(key.as_str(), "version"|"passenger_effects_221"|"passenger_features_0347"|"ptbr_passenger_audio")
+            || table::find(&key).is_some() || omsi_cfg::optional_features::is_key(&key);''')
