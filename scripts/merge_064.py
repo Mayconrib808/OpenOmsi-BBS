@@ -140,3 +140,40 @@ edit(settings,'    for line in old.unwrap_or("").lines() {','''    for feature i
     for line in old.unwrap_or("").lines() {''')
 edit(settings,'let written = key == "version" || table::find(&key).is_some();','''let written = matches!(key.as_str(), "version"|"passenger_effects_221"|"passenger_features_0347"|"ptbr_passenger_audio")
             || table::find(&key).is_some() || omsi_cfg::optional_features::is_key(&key);''')
+
+edit(app+'lib.rs','mod bcs_events;', 'mod bcs_events;\nmod bbs_session;')
+edit(app+'offscreen.rs','    bcs_responses: crate::bcs_events::HostResponses,','    bbs_session: crate::bbs_session::Managed,\n    bcs_responses: crate::bcs_events::HostResponses,')
+edit(app+'offscreen/setup.rs','            bcs_responses:crate::','            bbs_session: crate::bbs_session::Managed::new(),\n            bcs_responses:crate::')
+edit(app+'offscreen/step.rs','            let mut commands=l.take_commands();','            self.bbs_session.update(l);\n            let mut commands=l.take_commands();')
+edit(app+'offscreen/step.rs','                if bcs_responses.receive(l,from,&text)', '                if self.bbs_session.receive(l,from,&text) { continue; }\n                if bcs_responses.receive(l,from,&text)')
+
+# Serialize the public top-to-bottom ordering independently of the ring's offset.
+edit("omsi-script/src/vm.rs","self.stacks.st,self.stacks.reg","self.stacks.floats(),self.stacks.reg")
+edit("omsi-script/src/vm.rs","self.stacks.st=data.0;", "self.stacks.ring=data.0; self.stacks.top=0;")
+edit("omsi-script/src/vm.rs","impl Vm {\n    /// A handover",'''#[test]
+fn coop_handover_preserves_ring_order() {
+    let mut before = Vm::new();
+    for n in 0..13 { before.stacks.push(n as f32); }
+    let snapshot = before.export_handover();
+    let mut after = Vm::new();
+    after.stacks.push(-1.0);
+    after.import_handover(&snapshot);
+    assert_eq!(before.export_handover(), after.export_handover());
+    for _ in 0..8 {assert_eq!(before.stacks.pop(), after.stacks.pop());}
+}
+
+impl Vm {
+    /// A handover''')
+
+# Update the build-time guard only after the pinned merge and wire revision checks.
+import json
+assert "pub const PROTOCOL: u32 = 20;" in Path("crates/omsi-net/src/lib.rs").read_text(encoding="utf8")
+manifest = Path("ENGINE_BASE.json")
+base = json.loads(manifest.read_text())
+assert base["upstream_commit"] == "426053f53d7eee6cd670a175e8507aa4b2b0b5a4"
+base.update(version="0.3.64",upstream_commit="4bddcf56df08bd199c616ae46aaee86933abdfba",upstream_tag="v0.3.64",protocol=20)
+manifest.write_text(json.dumps(base,indent=2)+"\n")
+build = Path("crates/omsi-platform/build.rs")
+guard = build.read_text(encoding="utf8").replace("0.3.60.1","0.3.64").replace("P18","P20").replace("coop.18","coop.20").replace("protocol 18","protocol 20").replace('protocol\\": 18','protocol\\": 20')
+assert 'protocol\\": 20' in guard
+build.write_text(guard,encoding="utf8")
