@@ -19,13 +19,13 @@ jobs:
       run:
         shell: bash
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Compare both source trees at the exact common ancestor
         run: |
-          git config core.autocrlf false
           git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.64
           test "$(git rev-parse FETCH_HEAD^{commit})" = 4bddcf56df08bd199c616ae46aaee86933abdfba
           test "$(git merge-base HEAD FETCH_HEAD)" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
