@@ -752,3 +752,38 @@ func TestGatewayStreamQuotaAndProxyIdentity(t *testing.T) {
 		t.Fatal("loopback tunnel address ignored")
 	}
 }
+
+func TestP20OpaqueTransportAndAdmission(t *testing.T) {
+	g := &companyGateway{peers: map[string]*companyGatewayPeer{}}
+	g.protocol.Store(20)
+	udp, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 27015})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	now := time.Now()
+	p := &companyGatewayPeer{g: g, upstream: udp, createdAt: now}
+	g.peers["test"] = p
+	for _, v := range []string{"HELLO|20|KEYS|test|padding", "WELCOME|20|33|untrusted", "INFO|7|data|vehicle", "CMD|9|1|plugin bbs_next_trip_aaaaaaaaaaaaaaaa hello", "\x00\x80\xff|sample"} {
+		packet, err := g.incoming(p, []byte(v))
+		if err != nil || string(packet) != v || string(g.outgoing(p, packet)) != v || p.id != 0 || p.admitted {
+			t.Fatalf("transport changed data or trusted a client claim: %v", err)
+		}
+	}
+	port := udp.LocalAddr().(*net.UDPAddr).Port
+	record := []byte(fmt.Sprintf("123 %d", port))
+	deadline := now.Add(gatewayPendingLifetime + time.Second)
+	if g.applyAdmissions(record, 124, now) || g.applyAdmissions([]byte("123 65536"), 123, now) || !p.expiredPending(deadline) {
+		t.Fatal("invalid server record trusted")
+	}
+	g.applyAdmissions(record, 123, now.Add(-time.Minute))
+	if p.admitted {
+		t.Fatal("stale lease reused")
+	}
+	if !g.applyAdmissions(record, 123, now) || p.expiredPending(deadline) {
+		t.Fatal("admitted transport lost")
+	}
+	if !g.applyAdmissions([]byte("123"), 123, now) || !p.expiredPending(deadline) {
+		t.Fatal("departed peer retained")
+	}
+}

@@ -163,7 +163,7 @@ func (g *companyGateway) serveWS(w http.ResponseWriter, r *http.Request) {
 	fragmenting := false
 	for {
 		g.mu.Lock()
-		authenticated := p.id != 0
+		authenticated := p.id != 0 || p.admitted
 		g.mu.Unlock()
 		deadline := time.Now().Add(120 * time.Second)
 		if !authenticated {

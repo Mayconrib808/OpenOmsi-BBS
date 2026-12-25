@@ -815,6 +815,13 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 				return err
 			}
 			if synced && monitor.pending && !ready {
+				if gateway.networkProtocol() == 20 {
+					if !compatibility.ManagedPorts {
+						return fmt.Errorf("protocol 20 requires the managed openOMSI server")
+					}
+					gateway.wg.Add(1)
+					go gateway.watchAdmissions(portRecord+".peers", child.Process.Pid)
+				}
 				ready = true
 				gateway.ready.Store(true)
 				if options.onReady != nil {

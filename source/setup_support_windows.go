@@ -101,6 +101,15 @@ func (s *supportWindow) refresh() {
 	guiSetText(s.controls[hubAction], s.label(action))
 	if history {
 		p := e.Payload
+		// Reserve the second line only for titles that actually wrap.
+		dc, _, _ := guiUser.NewProc("GetDC").Call(s.window)
+		height := logMeasure(dc, s.title(e), hubBox(0, 0, s.w-96, 44), s.g.sectionFont)
+		guiUser.NewProc("ReleaseDC").Call(s.window, dc)
+		y := 265
+		if height > 25 {
+			y = 286
+		}
+		guiUser.NewProc("MoveWindow").Call(s.controls[hubRead], 48, uintptr(y), uintptr(s.w-96), uintptr(max(20, s.split()-y-18)), 1)
 		body := p.Body
 		if p.Kind == "fault" {
 			body = fmt.Sprintf("%s   /   %s   ·   v%s   ·   %s", p.Stage, p.Code, p.Version, p.Locale)
@@ -465,9 +474,7 @@ func (s *supportWindow) paint() {
 		line(fmt.Sprintf("v%s    ·    %s    ·    multiplayer    /    connection", bridgeVersion, s.g.config.Language), 46, 334, w-46, 361, g.font, hubWhite)
 		logTextDraw(dc, s.label("retention"), hubBox(30, 391, w-30, h-116), g.font, hubGrey, 0x0010)
 		origin := s.desk.origin
-		if origin == "" {
-			origin = s.label("offline")
-		}
+
 		line(origin, 30, h-113, w-30, h-81, g.smallFont, hubGrey)
 	case hubHistory:
 		e := s.selected()
@@ -480,9 +487,9 @@ func (s *supportWindow) paint() {
 		if status == "" {
 			status = "pending"
 		}
-		s.badge(dc, status, e.Reply.Release, 28, 143, w-374)
+		s.badge(dc, status, e.Reply.Release, 28, 143, w-405)
 		n := fmt.Sprintf("%d / %d", s.index+1, len(s.rows))
-		logTextDraw(dc, n, hubBox(w-111, 139, w-65, 181), s.strong, hubWhite, 0x0025)
+		logTextDraw(dc, n, hubBox(w-140, 139, w-65, 181), g.smallFont, hubWhite, 0x0025)
 		split := s.split()
 		hubRound(dc, 28, 194, w-28, split-6, 20, hubCard)
 		line(s.label("yours"), 48, 202, w-295, 232, s.strong, hubGrey)
@@ -635,8 +642,8 @@ func (g *setupGUI) openSupport() error {
 	}
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubSubject], 0x00C5, 80, 0)
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubBody], 0x00C5, 2000, 0)
-	s.controls[hubClear] = host.button(s.label("clear"), w-356, 142, 198, 36, hubClear)
-	s.controls[hubPrevious] = host.button("‹", w-148, 142, 37, 36, hubPrevious)
+	s.controls[hubClear] = host.button(s.label("clear"), w-386, 142, 198, 36, hubClear)
+	s.controls[hubPrevious] = host.button("‹", w-177, 142, 37, 36, hubPrevious)
 	s.controls[hubNext] = host.button("›", w-65, 142, 37, 36, hubNext)
 	s.controls[hubDelete] = host.button(s.label("forget"), w-356, h-54, 116, 42, hubDelete)
 	s.controls[hubAction] = host.button(s.label("send"), w-228, h-54, 200, 42, hubAction)
@@ -664,6 +671,8 @@ func (g *setupGUI) smokeSupport() error {
 			return err
 		}
 		s := openSupportWindow
+		// Smoke previews only use local, synthetic requests.
+		s.desk.dir = filepath.Join(g.dir, "preview-support")
 		for key := range supportCopy {
 			if s.label(key) == "" {
 				return fmt.Errorf("missing support translation %s/%s", lang, key)
@@ -673,6 +682,7 @@ func (g *setupGUI) smokeSupport() error {
 			s.command(hubCompose + i)
 			if s.tab == hubHistory {
 				s.rows = []supportEntry{{Payload: supportPayload{ID: "41ce9468a3c347c1945d801712744f15", Kind: "idea", Title: "Aviso de rampa no painel", Body: "Seria possível mostrar no painel quando a rampa do MAN NL/NG ainda estiver aberta?"}, Reply: supportReply{Status: "planned", Response: "Gostamos da ideia! Vamos incluir um aviso no painel para o motorista saber quando já pode sair do ponto."}, Created: 1798070400}}
+				s.note = "good"
 				switch lang {
 				case "fr":
 					s.rows[0].Reply = supportReply{Status: "review"}
@@ -684,12 +694,37 @@ func (g *setupGUI) smokeSupport() error {
 					s.rows[0].Reply.Status = "declined"
 				case "en":
 					s.rows[0].Reply = supportReply{}
+					s.note = ""
 				}
 				s.refresh()
 			}
 			if folder := os.Getenv("BRIDGE_SETUP_PREVIEWS"); folder != "" {
 				if err := captureSetupPreview(s.window, filepath.Join(folder, "support-"+lang+"-"+name+".png")); err != nil {
 					return err
+				}
+				if s.tab == hubHistory && lang == "pt" {
+					for _, key := range []string{"doing", "review"} {
+						e := &s.rows[0]
+						e.Reply.Status = key
+						if key == "review" {
+							e.Reply.Response = ""
+						}
+						s.refresh()
+						if err := captureSetupPreview(s.window, filepath.Join(folder, "support-pt-"+key+".png")); err != nil {
+							return err
+						}
+					}
+					e := &s.rows[0]
+					e.Payload.Title = strings.Repeat("W", 80)
+					e.Payload.Body = strings.Repeat("Descrição longa. ", 112)
+					e.Reply.Response = strings.Repeat("Resposta longa. ", 90)
+					s.refresh()
+					for _, id := range []int{hubRead, hubAnswer} {
+						style, _, _ := guiUser.NewProc("GetWindowLongW").Call(s.controls[id], ^uintptr(15))
+						if style&0x00200000 == 0 {
+							return fmt.Errorf("long support message without scrollbar: %d", id)
+						}
+					}
 				}
 			}
 		}

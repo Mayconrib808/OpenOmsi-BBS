@@ -28,6 +28,7 @@ type companyGatewayPeer struct {
 	createdAt time.Time
 	// id and bus belong to g.mu; connection lifetime belongs to mu/closed.
 	id            uint32
+	admitted      bool // native loopback admission, protected by g.mu
 	bus           string
 	mu            sync.Mutex
 	ws            *companyGatewayWS
@@ -346,7 +347,7 @@ func (g *companyGateway) newPeer(key string, remote *net.UDPAddr, source ...stri
 	}
 	pending := 0
 	for _, peer := range g.peers {
-		if peer.clientIP == ip && peer.id == 0 {
+		if peer.clientIP == ip && peer.id == 0 && !peer.admitted {
 			pending++
 		}
 	}
@@ -391,10 +392,64 @@ func (p *companyGatewayPeer) close() {
 	})
 }
 
+// The native child publishes only admitted loopback UDP ports. They govern
+// transport timeouts, never player actions. The game validates every command.
+func (g *companyGateway) watchAdmissions(path string, pid int) {
+	defer g.wg.Done()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	var last time.Time
+	for {
+		select {
+		case <-g.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 || info.ModTime() == last {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, 4097))
+		f.Close()
+		if err == nil && len(data) <= 4096 && g.applyAdmissions(data, pid, info.ModTime()) {
+			last = info.ModTime()
+		}
+	}
+}
+
+func (g *companyGateway) applyAdmissions(data []byte, pid int, written time.Time) bool {
+	fields := strings.Fields(string(data))
+	if len(fields) < 1 || len(fields) > 65 || fields[0] != strconv.Itoa(pid) {
+		return false
+	}
+	ports := map[int]bool{}
+	for _, s := range fields[1:] {
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 || n > 65535 || ports[n] {
+			return false
+		}
+		ports[n] = true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, p := range g.peers {
+		if p.closed.Load() || p.createdAt.After(written) {
+			continue
+		}
+		addr, ok := p.upstream.LocalAddr().(*net.UDPAddr)
+		p.admitted = ok && addr.IP.IsLoopback() && ports[addr.Port]
+	}
+	return true
+}
+
 func (p *companyGatewayPeer) expiredPending(now time.Time) bool {
 	p.g.mu.Lock()
 	defer p.g.mu.Unlock()
-	return p.id == 0 && now.Sub(p.createdAt) >= gatewayPendingLifetime
+	return p.id == 0 && !p.admitted && now.Sub(p.createdAt) >= gatewayPendingLifetime
 }
 
 func (p *companyGatewayPeer) send(packet []byte) error {
@@ -402,8 +457,10 @@ func (p *companyGatewayPeer) send(packet []byte) error {
 		return net.ErrClosed
 	}
 	p.lastAt.Store(time.Now().UnixNano())
-	if handled, err := p.liveTripRequest(packet); handled {
-		return err
+	if p.g.networkProtocol() != 20 {
+		if handled, err := p.liveTripRequest(packet); handled {
+			return err
+		}
 	}
 	p.g.mu.Lock()
 	data, err := p.g.incoming(p, packet)

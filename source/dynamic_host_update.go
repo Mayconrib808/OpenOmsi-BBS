@@ -168,6 +168,9 @@ func migrateDynamicHostSettings(data []byte, dir string, standalone bool, availa
 // The staged paths are streamed when validating legacy runtime identities;
 // no protocol needs to materialize an executable or the expanded Coop archive.
 func activateStagedDynamicHost(dir string, payload map[string]updateData) (err error) {
+	if _, ok := payload["app/server-dinamico-p20/openomsi.exe"]; ok {
+		return activateStagedHostSidecar(dir, payload, 20)
+	}
 	if _, ok := payload["app/server-dinamico-p18/openomsi.exe"]; ok {
 		return activateStagedHostSidecar(dir, payload, 18)
 	}

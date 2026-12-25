@@ -132,20 +132,20 @@ func checkUpdateHostClosed(dir string) error {
 			if strings.HasPrefix(strings.ToLower(name), "openomsi_bbs_dedicated_") {
 				// The dedicated process has an isolated filename; do not ignore
 				// a leftover child even after its HostAgent has closed.
-				for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18"} {
+				for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18", "server-dinamico-p20"} {
 					if sameExecutableForUpdate(actual, filepath.Join(dir, "app", folder, name)) {
 						return fmt.Errorf("feche o servidor dedicado desta instalação antes de atualizar")
 					}
 				}
 			}
-			for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18"} {
+			for _, folder := range []string{"server", "server-dinamico-p14", "server-dinamico-p15", "server-dinamico-p16", "server-dinamico-p17", "server-dinamico-p18", "server-dinamico-p20"} {
 				if sameExecutableForUpdate(actual, filepath.Join(dir, "app", folder, "openomsi.exe")) {
 					return fmt.Errorf("feche o servidor dinâmico desta instalação antes de atualizar")
 				}
 			}
 		}
 		if strings.EqualFold(name, "HostAgent.exe") || strings.EqualFold(name, "CompanyHost.exe") {
-			for _, folder := range []string{"", "app/hosts-p16", "app/hosts-p17", "app/hosts-p18"} {
+			for _, folder := range []string{"", "app/hosts-p16", "app/hosts-p17", "app/hosts-p18", "app/hosts-p20"} {
 				if sameExecutableForUpdate(actual, filepath.Join(dir, filepath.FromSlash(folder), name)) {
 					return fmt.Errorf("feche o HostAgent e o servidor da empresa antes de atualizar")
 				}
@@ -158,4 +158,3 @@ func checkUpdateHostClosed(dir string) error {
 	}
 	return nil
 }
-

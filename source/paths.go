@@ -58,6 +58,10 @@ func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), fi
 func fileExists(p string) bool  { fi, e := os.Stat(p); return e == nil && !fi.IsDir() }
 
 func preferredHostAgentExecutable(dir string) string {
+	path20 := filepath.Join(dir, "app", "hosts-p20", "HostAgent.exe")
+	if fileExists(path20) {
+		return path20
+	}
 	path18 := filepath.Join(dir, "app", "hosts-p18", "HostAgent.exe")
 	if fileExists(path18) {
 		return path18

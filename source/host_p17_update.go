@@ -20,6 +20,10 @@ func activateStagedHostSidecar(dir string, payload map[string]updateData, target
 	suffixes := []string{"-P16.local.json", ".local.json"}
 	previous := []string{"app/server/openomsi.exe", managedDynamicServer, managedDynamicP15Server, "app/server-dinamico-p16/openomsi.exe"}
 	switch targetProtocol {
+	case 20:
+		version = "0.3.64"
+		suffixes = append([]string{"-P18.local.json", "-P17.local.json"}, suffixes...)
+		previous = append(previous, "app/server-dinamico-p17/openomsi.exe", "app/server-dinamico-p18/openomsi.exe")
 	case 18:
 		version = "0.3.60.1"
 		suffixes = append([]string{"-P17.local.json"}, suffixes...)

@@ -8,3 +8,41 @@ permissions:
 jobs:
   integrated:
     uses: ./.github/workflows/support-2236.yml
+  host-controls:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: '1'
+      GO111MODULE: 'off'
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Build the P20 companions and exercise both maps with a large private configuration
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os,subprocess,sys
+          sys.path.insert(0,'scripts')
+          import build
+          folder=Path.cwd()/'verify/app/hosts-p20'
+          folder.mkdir(parents=True)
+          for name in ('HostAgent.exe','CompanyHost.exe'):
+              opts='-s -w' + (' -H=windowsgui' if name=='HostAgent.exe' else '')
+              subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags='+opts,'-o',str(folder/name),*build.PROGRAMS[name]],cwd=build.SOURCE,check=True)
+          # GUI fixture only. The dedicated-server launch has its own integration test.
+          subprocess.run([sys.executable,'scripts/test_complete_host_ui.py',str(folder),'--protocol','20','--large-inventory','--server',str(folder/'CompanyHost.exe')],check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: host-p20-ui-validation
+          path: verify/app/hosts-p20/native-p20-controls.json
+          if-no-files-found: error

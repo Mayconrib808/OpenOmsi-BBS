@@ -167,6 +167,11 @@ func (g *companyGateway) incoming(p *companyGatewayPeer, packet []byte) ([]byte,
 	if len(packet) > companyGatewayPacketLimit {
 		return nil, fmt.Errorf("datagrama muito grande")
 	}
+	// P20 admission and bus selection are owned by the native server.
+	// The gateway carries complete datagrams, including the initial negotiation.
+	if g.networkProtocol() == 20 {
+		return packet, nil
+	}
 	index, isHello := -1, bytes.HasPrefix(packet, []byte("HELLO|"))
 	if isHello {
 		index = 4
@@ -227,6 +232,9 @@ func (g *companyGateway) incoming(p *companyGatewayPeer, packet []byte) ([]byte,
 
 // Called with gateway.mu held, before forwarding even the first WELCOME.
 func (g *companyGateway) outgoing(p *companyGatewayPeer, packet []byte) []byte {
+	if g.networkProtocol() == 20 {
+		return packet
+	}
 	if bytes.HasPrefix(packet, []byte("WELCOME|")) {
 		parts := strings.Split(string(packet), "|")
 		if len(parts) > 3 && parts[1] == fmt.Sprint(g.networkProtocol()) {
