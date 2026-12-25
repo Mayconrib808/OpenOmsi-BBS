@@ -1,4 +1,4 @@
-name: Full ZIP of the published Bridge 2.2.3.6
+name: Verified full ZIP of the published Bridge 2.2.3.6
 on:
   push:
     branches: [package/2.2.3.6-zip]
@@ -7,7 +7,7 @@ on:
       - .github/workflows/package-2236-zip.yml
 permissions:
   actions: read
-  contents: write
+  contents: read
 concurrency:
   group: bridge-2236-complete-zip
   cancel-in-progress: false
@@ -46,27 +46,17 @@ jobs:
           path: approved-2236
       - name: Create full ZIP and validate extracted Setup and six-language extraction gate
         run: python scripts/package_published_2236.py approved-2236 distribution extracted
-      - name: Make the verified public ZIP available as a release asset
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=v2.2.3.6
-          zip=distribution/OpenOmsi-BBS-2.2.3.6.zip
-          sha=$(cut -d' ' -f1 "$zip.sha256")
-          size=$(wc -c < "$zip" | tr -d '[:space:]')
-          if gh release view "$tag" --json tagName,isDraft > /dev/null 2>&1; then
-            test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
-          else
-            gh release create "$tag" --target f019e9c41ebdf9babe3229cbbd40d728d045f19d --title "OpenOmsi BBS 2.2.3.6 — Pacote completo" --draft --latest=false --notes-file docs/releases/2.2.3.6.md
-          fi
-          gh release upload "$tag" "$zip" "$zip.sha256"
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name=="v2.2.3.6")' | python -c 'import json,sys; a={x["name"]:x for x in json.load(sys.stdin)["assets"]}; z=a["OpenOmsi-BBS-2.2.3.6.zip"]; assert z["size"]==int(sys.argv[1]) and z.get("digest")=="sha256:"+sys.argv[2]; assert "OpenOmsi-BBS-2.2.3.6.zip.sha256" in a' "$size" "$sha"
-          gh release edit "$tag" --draft=false --latest=false
-          gh release view "$tag" --json url,isDraft,assets
-      - uses: actions/upload-artifact@v4
-        if: success()
+      - name: Upload the complete ZIP directly (no nested artifact archive)
+        uses: actions/upload-artifact@v7
         with:
-          name: Bridge-2.2.3.6-ZIP-checksum
-          path: distribution/*.sha256
+          path: distribution/OpenOmsi-BBS-2.2.3.6.zip
+          archive: false
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
+      - name: Upload the ZIP checksum
+        uses: actions/upload-artifact@v7
+        with:
+          path: distribution/OpenOmsi-BBS-2.2.3.6.zip.sha256
+          archive: false
+          if-no-files-found: error
+          retention-days: 90

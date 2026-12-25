@@ -108,7 +108,9 @@ def package(approved, out, extracted):
         assert len(z.namelist()) == len(spec['files'])
         assert set(z.namelist()) == {PREFIX+n for n in spec['files']}
         for name, data in sorted({**payload, **extras}.items()):
-            z.writestr(PREFIX + name, data)
+            entry = zipfile.ZipInfo(PREFIX + name, date_time=(2026, 12, 24, 0, 0, 0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(entry, data, compresslevel=6)
     expected = {PREFIX+n: sha for n, sha in managed.items()}
     expected.update({PREFIX+n: digest(v) for n, v in extras.items()})
     with zipfile.ZipFile(target) as z:
