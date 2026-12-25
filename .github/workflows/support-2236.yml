@@ -87,7 +87,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         with:
           name: Support-Windows-previews
           path: support-previews/*.png
