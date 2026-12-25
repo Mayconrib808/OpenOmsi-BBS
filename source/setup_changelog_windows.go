@@ -1257,6 +1257,25 @@ func select2233LogSections(from string) []logSection {
 }
 
 func selectLogSections(from string) []logSection {
+    from = strings.TrimSpace(from)
+    result := []logSection{{
+        label: logT6("2.2.3.6.1","2.2.3.6.1","2.2.3.6.1","2.2.3.6.1","2.2.3.6.1","2.2.3.6.1"),
+        accent: logAccent(117,193,255),
+        entries: []logEntry{
+            {logT6("Central do jogador", "Player hub", "Spielerbereich", "Centro del jugador", "Espace joueur", "Центр игрока"),
+                logT6("Agora a resposta da equipe tem um espaço próprio. Um ponto colorido acompanha cada status. Azul indica uma ideia aprovada e violeta indica que ela está em desenvolvimento.",
+                    "Team replies have their own space. A colored dot marks each status. Blue means approved and violet means in development.",
+                    "Teamantworten stehen separat. Ein farbiger Punkt zeigt den Status an. Blau bedeutet angenommen, Violett in Entwicklung.",
+                    "La respuesta del equipo tiene su propio espacio. Un punto azul indica que la idea fue aprobada y uno violeta que está en desarrollo.",
+                    "La réponse de l’équipe a son propre espace. Un point bleu indique une idée approuvée, un point violet une idée en développement.",
+                    "Ответ команды теперь выделен отдельно. Синяя точка означает одобрение, фиолетовая — разработку.")},
+        },
+    }}
+    if from == changelogSeenVersion || from == "2.2.3.6" {return result}
+    return append(result, select2236LogSections(from)...)
+}
+
+func select2236LogSections(from string) []logSection {
 	from = strings.TrimSpace(from)
 	newest := logSection{
 		label: logT6("2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6", "2.2.3.6"),

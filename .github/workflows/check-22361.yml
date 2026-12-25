@@ -1,0 +1,10 @@
+name: Bridge 2.2.3.6.1 checks
+on:
+  push:
+    branches: [build/bridge-22361]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrated:
+    uses: ./.github/workflows/support-2236.yml

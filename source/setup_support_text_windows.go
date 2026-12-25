@@ -3,7 +3,9 @@
 package main
 
 var supportCopy = map[string]logString{
-	"clear":        logT6("Limpar concluídos", "Clear closed requests", "Erledigte löschen", "Borrar finalizadas", "Effacer les demandes closes", "Удалить закрытые"),
+	"yours":        logT6("Seu pedido", "Your request", "Deine Anfrage", "Tu solicitud", "Votre demande", "Ваше обращение"),
+	"unanswered":   logT6("Se a equipe responder, a mensagem aparecerá aqui.", "Any reply from the team will appear here.", "Eine Antwort des Teams erscheint hier.", "Aquí verás la respuesta del equipo.", "La réponse de l’équipe apparaîtra ici.", "Ответ команды появится здесь."),
+	"clear":        logT6("Limpar concluídos", "Clear closed requests", "Erledigte löschen", "Borrar finalizadas", "Effacer les clôturées", "Удалить закрытые"),
 	"clearConfirm": logT6("Excluir %d pedido(s) concluído(s) ou recusado(s) deste computador e da Central? Os pedidos em andamento e rascunhos serão mantidos.", "Remove %d delivered or declined request(s) from this computer and the service? Drafts and ongoing requests will be kept.", "%d erledigte oder abgelehnte Anfragen auf diesem PC und beim Dienst löschen? Entwürfe und offene Anfragen bleiben erhalten.", "¿Eliminar %d solicitudes incluidas o rechazadas de este equipo y del servicio? Se conservarán los borradores y las solicitudes en curso.", "Supprimer %d demandes réalisées ou refusées sur cet ordinateur et sur le serveur ? Les brouillons et demandes en cours seront conservés.", "Удалить выполненные и отклонённые заявки (%d) с компьютера и сервера? Черновики и активные заявки сохранятся."),
 	"cleared":      logT6("Histórico atualizado.", "History updated.", "Verlauf aktualisiert.", "Historial actualizado.", "Historique mis à jour.", "История обновлена."),
 	"partial":      logT6("Limpeza incompleta. Tente novamente.", "Cleanup incomplete. Try again.", "Nicht alle gelöscht. Erneut versuchen.", "Borrado incompleto. Inténtalo de nuevo.", "Suppression incomplète. Réessayez.", "Удалены не все заявки. Повторите попытку."),
@@ -18,7 +20,7 @@ var supportCopy = map[string]logString{
 	"save":         logT6("Salvar rascunho", "Save draft", "Entwurf speichern", "Guardar borrador", "Enregistrer", "Сохранить"),
 	"pending":      logT6("Aguardando envio", "Not sent yet", "Noch nicht gesendet", "Envío pendiente", "En attente d’envoi", "Ожидает отправки"),
 	"review":       logT6("Em análise", "Under review", "In Prüfung", "En revisión", "À l’étude", "На рассмотрении"),
-	"planned":      logT6("Planejada", "Planned", "Geplant", "Planificada", "Planifiée", "Запланировано"),
+	"planned":      logT6("Aprovada", "Approved", "Angenommen", "Aprobada", "Approuvée", "Одобрено"),
 	"doing":        logT6("Em desenvolvimento", "In development", "In Entwicklung", "En desarrollo", "En développement", "В разработке"),
 	"shipped":      logT6("Incluída na versão", "Included in version", "Enthalten in Version", "Incluida en la versión", "Incluse dans la version", "Добавлено в версию"),
 	"declined":     logT6("Recusada", "Declined", "Abgelehnt", "Rechazada", "Refusée", "Отклонено"),
@@ -27,7 +29,7 @@ var supportCopy = map[string]logString{
 	"refresh":      logT6("Atualizar status", "Check status", "Status prüfen", "Actualizar estado", "Actualiser le statut", "Обновить статус"),
 	"retry":        logT6("Enviar agora", "Send now", "Jetzt senden", "Enviar ahora", "Envoyer maintenant", "Отправить"),
 	"busy":         logT6("Aguarde…", "Please wait…", "Bitte warten…", "Espera…", "Patientez…", "Подождите…"),
-	"good":         logT6("Resposta recebida do servidor.", "Server response received.", "Serverantwort erhalten.", "Respuesta recibida.", "Réponse reçue du serveur.", "Получен ответ сервера."),
+	"good":         logT6("Status atualizado.", "Status updated.", "Status aktualisiert.", "Estado actualizado.", "Statut mis à jour.", "Статус обновлён."),
 	"offline":      logT6("Serviço ainda não conectado. Os rascunhos ficam neste computador.", "Service not connected yet. Drafts stay on this computer.", "Dienst noch nicht verbunden. Entwürfe bleiben lokal.", "Servicio aún sin conectar. Los borradores se guardan aquí.", "Service non connecté. Les brouillons restent sur cet ordinateur.", "Сервис ещё не подключён. Черновики остаются на компьютере."),
 	"error":        logT6("Sem confirmação. O pedido está salvo neste computador.", "No confirmation. The request is saved locally.", "Keine Bestätigung. Die Anfrage ist lokal gespeichert.", "Sin confirmar. La solicitud se ha guardado aquí.", "Sans confirmation. La demande reste sur cet ordinateur.", "Нет подтверждения. Обращение сохранено на компьютере."),
 	"invalid":      logT6("Use 3 a 80 caracteres no título e 8 a 2.000 na descrição.", "Use 3–80 characters for the title and 8–2,000 for the description.", "Titel mit 3–80 und Beschreibung mit 8–2.000 Zeichen eingeben.", "Usa 3–80 caracteres en el título y 8–2000 en la descripción.", "Titre de 3 à 80 caractères et description de 8 à 2 000 caractères.", "Заголовок от 3 до 80 символов, описание от 8 до 2000."),

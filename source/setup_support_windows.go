@@ -26,6 +26,7 @@ const (
 	hubBody
 	hubRead
 	hubClear
+	hubAnswer
 )
 const hubComplete = 0x8051
 
@@ -36,6 +37,7 @@ type supportWindow struct {
 	g          *setupGUI
 	desk       supportDesk
 	window     uintptr
+	strong     uintptr
 	w, h       int
 	tab, index int
 	controls   map[int]uintptr
@@ -99,22 +101,14 @@ func (s *supportWindow) refresh() {
 	guiSetText(s.controls[hubAction], s.label(action))
 	if history {
 		p := e.Payload
-		content := p.Title + "\r\n\r\n" + p.Body
+		body := p.Body
 		if p.Kind == "fault" {
-			content = fmt.Sprintf("%s   ·   %s\r\n\r\n%s  /  %s   ·   v%s   ·   %s", s.label("fault"), p.ID[:8], p.Stage, p.Code, p.Version, p.Locale)
+			body = fmt.Sprintf("%s   /   %s   ·   v%s   ·   %s", p.Stage, p.Code, p.Version, p.Locale)
 		}
-		if e.Reply.Response != "" {
-			content += "\r\n\r\n" + strings.ToUpper(s.label("answer")) + "\r\n" + e.Reply.Response
+		for id, value := range map[int]string{hubRead: body, hubAnswer: e.Reply.Response} {
+			guiSetText(s.controls[id], strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\n", "\r\n"))
+			s.fit(id)
 		}
-		guiSetText(s.controls[hubRead], strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\n", "\r\n"))
-	} else if s.tab == hubPrivacy {
-		origin := s.desk.origin
-		if origin == "" {
-			origin = s.label("offline")
-		}
-		guiSetText(s.controls[hubRead], s.label("privacyText")+"\r\n\r\n"+s.label("example")+
-			"\r\n"+fmt.Sprintf("v%s   ·   %s   ·   multiplayer   /   connection", bridgeVersion, s.g.config.Language)+
-			"\r\n\r\n"+s.label("retention")+"\r\n\r\n"+origin)
 	}
 	for id, hwnd := range s.controls {
 		visible, enabled := true, !s.busy
@@ -122,7 +116,9 @@ func (s *supportWindow) refresh() {
 		case hubSubject, hubBody:
 			visible = compose
 		case hubRead:
-			visible = s.tab == hubPrivacy || history
+			visible = history
+		case hubAnswer:
+			visible = history && strings.TrimSpace(e.Reply.Response) != ""
 		case hubPrevious:
 			visible = history
 			enabled = enabled && s.index > 0
@@ -186,6 +182,9 @@ func (s *supportWindow) command(id int) {
 	}
 	if id == hubBody || id == hubSubject {
 		if s.tab == hubCompose {
+			if id == hubBody {
+				s.fit(id)
+			}
 			guiUser.NewProc("InvalidateRect").Call(s.window, 0, 0)
 		}
 		return
@@ -282,6 +281,128 @@ func (s *supportWindow) command(id int) {
 	}
 }
 
+var (
+	hubBase  = guiRGB(22, 25, 30)
+	hubField = guiRGB(35, 40, 48)
+	hubCard  = guiRGB(32, 38, 47)
+	hubReply = guiRGB(42, 38, 35)
+	hubGold  = guiRGB(255, 191, 109)
+	hubWhite = guiRGB(243, 246, 252)
+	hubGrey  = guiRGB(169, 182, 200)
+	hubMint  = guiRGB(98, 222, 170)
+	hubRose  = guiRGB(255, 139, 152)
+)
+
+func hubBox(x, y, r, b int) guiRect {
+	return guiRect{Left: int32(x), Top: int32(y), Right: int32(r), Bottom: int32(b)}
+}
+
+// Use stock GDI objects so repainting on each keystroke never allocates a handle.
+func hubRound(dc uintptr, x, y, r, b, radius int, fill uintptr) {
+	brush, _, _ := guiGDI.NewProc("GetStockObject").Call(18)
+	pen, _, _ := guiGDI.NewProc("GetStockObject").Call(8)
+	selectObj := guiGDI.NewProc("SelectObject")
+	oldPen, _, _ := selectObj.Call(dc, pen)
+	oldBrush, _, _ := selectObj.Call(dc, brush)
+	oldColor, _, _ := guiGDI.NewProc("SetDCBrushColor").Call(dc, fill)
+	guiGDI.NewProc("RoundRect").Call(dc, uintptr(x), uintptr(y), uintptr(r), uintptr(b), uintptr(radius), uintptr(radius))
+	guiGDI.NewProc("SetDCBrushColor").Call(dc, oldColor)
+	selectObj.Call(dc, oldBrush)
+	selectObj.Call(dc, oldPen)
+}
+
+func hubWidth(dc, font uintptr, text string) int {
+	var r guiRect
+	old, _, _ := guiGDI.NewProc("SelectObject").Call(dc, font)
+	guiUser.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(winPtr(text))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x0420|0x0800)
+	guiGDI.NewProc("SelectObject").Call(dc, old)
+	return int(r.Right)
+}
+
+func hubTint(c uintptr) uintptr {
+	return guiRGB(22+byte(c)/8, 25+byte(c>>8)/8, 30+byte(c>>16)/8)
+}
+
+func hubState(label string) uintptr {
+	switch label {
+	case "planned":
+		return guiRGB(117, 193, 255)
+	case "doing":
+		return guiRGB(197, 160, 255)
+	case "shipped", "on":
+		return hubMint
+	case "declined":
+		return hubRose
+	case "review":
+		return hubGold
+	default:
+		return hubGrey
+	}
+}
+
+func (s *supportWindow) badge(dc uintptr, key, version string, x, y, limit int) {
+	text := strings.TrimSpace(s.label(key) + " " + version)
+	color := hubState(key)
+	font := s.strong
+	if hubWidth(dc, font, text)+44 > limit {
+		font = s.g.smallFont
+	}
+	width := min(limit, hubWidth(dc, font, text)+44)
+	if x < 0 {
+		x = s.w - 28 - width
+	}
+	hubRound(dc, x, y, x+width, y+34, 34, hubTint(color))
+	hubRound(dc, x+10, y+9, x+26, y+25, 16, guiRGB(34+byte(color)/4, 37+byte(color>>8)/4, 42+byte(color>>16)/4))
+	hubRound(dc, x+14, y+13, x+22, y+21, 8, color)
+	logTextDraw(dc, text, hubBox(x+31, y, x+width-8, y+33), font, color, 0x8024)
+}
+
+func (s *supportWindow) drawTab(item *guiDrawItem) {
+	r, dc := item.Rect, item.DC
+	active := int(item.ID) == s.tab
+	color := hubGrey
+	logFill(dc, r, hubBase)
+	if active || item.State&1 != 0 {
+		color = hubGold
+		hubRound(dc, 2, 0, int(r.Right)-2, int(r.Bottom)-4, 13, guiRGB(46, 39, 33))
+		logFill(dc, hubBox(16, int(r.Bottom)-3, int(r.Right)-16, int(r.Bottom)), color)
+	}
+	r.Bottom -= 4
+	logTextDraw(dc, guiText(item.Window), r, s.strong, color, 0x8025)
+	if item.State&16 != 0 {
+		guiUser.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&r)))
+	}
+}
+
+func (s *supportWindow) title(e *supportEntry) string {
+	if e.Payload.Kind == "fault" {
+		return s.label("fault")
+	}
+	return e.Payload.Title
+}
+
+func (s *supportWindow) split() int {
+	return (194 + s.h - 82) / 2
+}
+
+// Keep text selectable. A vertical scrollbar appears only when the text overflows.
+func (s *supportWindow) fit(id int) {
+	hwnd := s.controls[id]
+	show := guiUser.NewProc("ShowScrollBar")
+	show.Call(hwnd, 1, 0)
+	var r guiRect
+	guiUser.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	lines, _, _ := guiUser.NewProc("SendMessageW").Call(hwnd, 0xba, 0, 0)
+	dc, _, _ := guiUser.NewProc("GetDC").Call(hwnd)
+	if dc != 0 {
+		height := logMeasure(dc, "Ag", r, s.g.font)
+		guiUser.NewProc("ReleaseDC").Call(hwnd, dc)
+		if int32(lines)*height > r.Bottom {
+			show.Call(hwnd, 1, 1)
+		}
+	}
+}
+
 func (s *supportWindow) paint() {
 	var ps logPaintStruct
 	dc, _, _ := guiUser.NewProc("BeginPaint").Call(s.window, uintptr(unsafe.Pointer(&ps)))
@@ -290,72 +411,113 @@ func (s *supportWindow) paint() {
 		return
 	}
 	w, h, g := s.w, s.h, s.g
-	amber, white, muted := guiRGB(239, 179, 99), guiRGB(239, 242, 247), guiRGB(175, 184, 198)
-	mint, rose, slate := guiRGB(112, 219, 164), guiRGB(255, 153, 149), guiRGB(35, 40, 48)
-	rect := func(x, y, r, b int) guiRect {
-		return guiRect{Left: int32(x), Top: int32(y), Right: int32(r), Bottom: int32(b)}
-	}
 	line := func(str string, x, y, r, b int, font, color uintptr) {
-		logTextDraw(dc, str, rect(x, y, r, b), font, color, 0x0020|0x0004|0x8000)
+		logTextDraw(dc, str, hubBox(x, y, r, b), font, color, 0x8024)
 	}
-	logFill(dc, rect(0, 0, w, h), guiRGB(22, 25, 30))
-	logFill(dc, rect(0, 0, w, 3), amber)
-	line("OPENOMSI   /   BBS     ·     "+bridgeVersion, 28, 15, w-28, 34, g.smallFont, amber)
-	line(s.label("title"), 26, 34, w-28, 74, g.titleFont, white)
-	logFill(dc, rect(28, 137, w-28, 138), guiRGB(60, 66, 76))
+	right := func(str string, y, b int, font, color uintptr) {
+		logTextDraw(dc, str, hubBox(28, y, w-28, b), font, color, 0x8026)
+	}
+	logFill(dc, hubBox(0, 0, w, h), hubBase)
+	// A pair of route markers ties the header to the simulator.
+	hubRound(dc, 28, 21, 72, 65, 14, guiRGB(58, 46, 35))
+	logFill(dc, hubBox(39, 33, 61, 47), hubGold)
+	logFill(dc, hubBox(42, 36, 58, 43), guiRGB(58, 46, 35))
+	hubRound(dc, 39, 46, 61, 53, 5, hubGold)
+	for _, x := range []int{42, 54} {
+		logFill(dc, hubBox(x, 51, x+4, 56), hubGold)
+		logFill(dc, hubBox(x, 47, x+4, 50), hubBase)
+	}
+	line(s.label("title"), 86, 17, w-194, 67, g.titleFont, hubWhite)
+	right("OpenOmsi  /  BBS", 18, 42, s.strong, hubGold)
+	right("v"+bridgeVersion, 42, 64, g.smallFont, hubGrey)
+	logFill(dc, hubBox(28, 124, w-28, 125), guiRGB(58, 64, 74))
+	logFill(dc, hubBox(28, h-65, w-28, h-64), guiRGB(53, 60, 70))
 	note := s.note
-	if s.tab == hubCompose {
-		line(s.label("subject"), 28, 146, w-116, 175, g.sectionFont, white)
-		line(fmt.Sprintf("%d / 80", utf8.RuneCountInString(guiText(s.controls[hubSubject]))), w-104, 146, w-25, 175, g.smallFont, muted)
-		logFill(dc, rect(28, 180, w-28, 220), slate)
-		line(s.label("detail"), 28, 230, w-140, 260, g.sectionFont, white)
-		line(fmt.Sprintf("%d / 2000", utf8.RuneCountInString(guiText(s.controls[hubBody]))), w-124, 230, w-25, 260, g.smallFont, muted)
-		logFill(dc, rect(28, 266, w-28, h-98), slate)
+	switch s.tab {
+	case hubCompose:
+		focus, _, _ := guiUser.NewProc("GetFocus").Call()
+		field := func(id, y, b, limit int, key string) {
+			line(s.label(key), 28, y, w-148, y+30, g.sectionFont, hubWhite)
+			right(fmt.Sprintf("%d / %d", utf8.RuneCountInString(guiText(s.controls[id])), limit), y, y+30, g.smallFont, hubGrey)
+			edge := guiRGB(64, 73, 85)
+			if focus == s.controls[id] {
+				edge = hubGold
+			}
+			hubRound(dc, 28, y+36, w-28, b, 16, edge)
+			hubRound(dc, 29, y+37, w-29, b-1, 15, hubField)
+		}
+		field(hubSubject, 141, 225, 80, "subject")
+		field(hubBody, 240, h-83, 2000, "detail")
 		if note == "" {
 			note = "hint"
 		}
-	} else if s.tab == hubPrivacy {
-		line(s.label("auto"), 28, 151, w-172, 189, g.sectionFont, white)
-		state, color := "off", muted
+	case hubPrivacy:
+		state := "off"
 		if s.desk.enabled() {
-			state, color = "on", mint
+			state = "on"
 		}
-		line(s.label(state), w-158, 151, w-25, 189, g.sectionFont, color)
-		logFill(dc, rect(28, 202, w-28, h-98), slate)
-	} else if e := s.selected(); e != nil {
-		label := e.Reply.Status
-		if label == "" {
-			label = "pending"
+		line(s.label("auto"), 28, 138, w-190, 178, g.sectionFont, hubWhite)
+		s.badge(dc, state, "", -1, 141, 170)
+		hubRound(dc, 28, 190, w-28, 284, 18, hubCard)
+		logTextDraw(dc, s.label("privacyText"), hubBox(46, 202, w-46, 279), g.font, hubWhite, 0x0010)
+		hubRound(dc, 28, 296, w-28, 374, 18, hubTint(hubGold))
+		line(s.label("example"), 46, 305, w-46, 333, s.strong, hubGold)
+		line(fmt.Sprintf("v%s    ·    %s    ·    multiplayer    /    connection", bridgeVersion, s.g.config.Language), 46, 334, w-46, 361, g.font, hubWhite)
+		logTextDraw(dc, s.label("retention"), hubBox(30, 391, w-30, h-116), g.font, hubGrey, 0x0010)
+		origin := s.desk.origin
+		if origin == "" {
+			origin = s.label("offline")
 		}
-		color := amber
-		if label == "shipped" || label == "planned" {
-			color = mint
+		line(origin, 30, h-113, w-30, h-81, g.smallFont, hubGrey)
+	case hubHistory:
+		e := s.selected()
+		if e == nil {
+			hubRound(dc, 28, 154, w-28, h-90, 20, hubCard)
+			logTextDraw(dc, s.label("empty"), hubBox(40, 154, w-40, h-90), g.sectionFont, hubGrey, 0x8025)
+			break
 		}
-		if label == "declined" {
-			color = rose
+		status := e.Reply.Status
+		if status == "" {
+			status = "pending"
 		}
-		line(s.label(label)+"  "+e.Reply.Release, 28, 146, w-368, 177, g.sectionFont, color)
-		line(fmt.Sprintf("#%s   ·   %s   ·   %d / %d", strings.ToUpper(e.Payload.ID[:8]), time.Unix(e.Created, 0).Format("02/01/2006"), s.index+1, len(s.rows)), 28, 177, w-368, 199, g.smallFont, muted)
-		logFill(dc, rect(28, 202, w-28, h-98), slate)
-	} else {
-		line(s.label("empty"), 28, 155, w-28, 206, g.sectionFont, muted)
+		s.badge(dc, status, e.Reply.Release, 28, 143, w-374)
+		n := fmt.Sprintf("%d / %d", s.index+1, len(s.rows))
+		logTextDraw(dc, n, hubBox(w-111, 139, w-65, 181), s.strong, hubWhite, 0x0025)
+		split := s.split()
+		hubRound(dc, 28, 194, w-28, split-6, 20, hubCard)
+		line(s.label("yours"), 48, 202, w-295, 232, s.strong, hubGrey)
+		meta := fmt.Sprintf("#%.8s    ·    %s", strings.ToUpper(e.Payload.ID), time.Unix(e.Created, 0).Format("02/01/2006"))
+		logTextDraw(dc, meta, hubBox(w-295, 202, w-48, 232), g.smallFont, hubGrey, 0x8026)
+		logTextDraw(dc, s.title(e), hubBox(48, 235, w-48, 279), g.sectionFont, hubWhite, 0x8010)
+		hubRound(dc, 28, split+6, w-28, h-81, 20, hubReply)
+		hubRound(dc, 28, split+23, 32, h-98, 4, hubGold)
+		hubRound(dc, 49, split+24, 68, split+37, 6, hubGold)
+		logFill(dc, hubBox(52, split+35, 56, split+40), hubGold)
+		logFill(dc, hubBox(53, split+29, 64, split+31), hubReply)
+		line(s.label("answer"), 79, split+13, w-48, split+48, g.sectionFont, hubGold)
+		if strings.TrimSpace(e.Reply.Response) == "" {
+			logTextDraw(dc, s.label("unanswered"), hubBox(49, split+56, w-48, h-90), g.font, hubGrey, 0x0010)
+		}
 	}
 	if !s.desk.configured() && (note == "" || note == "hint") {
 		note = "offline"
 	}
 	if note != "" {
-		color := muted
-		if note == "received" || note == "good" || note == "cleared" {
-			color = mint
-		}
-		if note == "partial" || note == "error" || note == "storage" || note == "invalid" {
-			color = rose
+		color := hubGrey
+		switch note {
+		case "good", "cleared", "received":
+			color = hubMint
+		case "error", "partial", "invalid", "storage":
+			color = hubRose
 		}
 		r := w - 246
 		if s.tab == hubHistory && s.selected() != nil {
 			r -= 130
 		}
-		logTextDraw(dc, s.label(note), rect(28, h-79, r, h-7), g.smallFont, color, 0x0010|0x8000)
+		rect := hubBox(28, h-62, r, h-2)
+		dy := max(0, (60-int(logMeasure(dc, s.label(note), rect, g.smallFont)))/2)
+		rect.Top += int32(dy)
+		logTextDraw(dc, s.label(note), rect, g.smallFont, color, 0x8010)
 	}
 }
 
@@ -368,12 +530,25 @@ func supportProc(window uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		case guiWMDrawItem:
 			item := (*guiDrawItem)(unsafe.Pointer(l))
-			s.g.drawSetupButton(item, int(item.ID) == s.tab || int(item.ID) == hubAction)
+			if int(item.ID) >= hubCompose && int(item.ID) <= hubPrivacy {
+				s.drawTab(item)
+			} else {
+				s.g.drawSetupButton(item, int(item.ID) == hubAction)
+			}
 			return 1
 		case guiWMColorEdit, guiWMColorStatic:
-			guiGDI.NewProc("SetTextColor").Call(w, guiRGB(237, 240, 243))
-			guiGDI.NewProc("SetBkColor").Call(w, guiRGB(35, 40, 48))
-			return s.g.fieldBrush
+			fill := hubField
+			if l == s.controls[hubRead] {
+				fill = hubCard
+			}
+			if l == s.controls[hubAnswer] {
+				fill = hubReply
+			}
+			guiGDI.NewProc("SetTextColor").Call(w, hubWhite)
+			guiGDI.NewProc("SetBkColor").Call(w, fill)
+			guiGDI.NewProc("SetDCBrushColor").Call(w, fill)
+			brush, _, _ := guiGDI.NewProc("GetStockObject").Call(18)
+			return brush
 		case guiWMCommand:
 			s.command(int(w & 0xffff))
 			return 0
@@ -403,6 +578,7 @@ func supportProc(window uintptr, message uint32, w, l uintptr) uintptr {
 			if s.cancel != nil {
 				s.cancel()
 			}
+			guiGDI.NewProc("DeleteObject").Call(s.strong)
 			openSupportWindow = nil
 			return 0
 		}
@@ -426,7 +602,7 @@ func (g *setupGUI) openSupport() error {
 	if sw <= 0 || sh <= 0 {
 		sw, sh = 800, 600
 	}
-	width, height := min(788, sw), min(610, sh)
+	width, height := min(832, sw), min(674, sh)
 	s := &supportWindow{g: g, desk: playerSupport(g.dir), controls: map[int]uintptr{}, tab: hubCompose, result: make(chan string, 1)}
 	window, _, err := guiUser.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(winPtr(s.label("title")+" · OpenOmsi"))), 0x02C80000,
 		uintptr(int(work.Left)+(sw-width)/2), uintptr(int(work.Top)+(sh-height)/2), uintptr(width), uintptr(height), g.window, 0, instance, 0)
@@ -439,26 +615,38 @@ func (g *setupGUI) openSupport() error {
 	w, h := int(client.Right), int(client.Bottom)
 	s.w, s.h = w, h
 	host := &setupGUI{window: window, font: g.font}
-	tabWidth := (w - 76) / 3
-	for i, name := range []string{"compose", "history", "privacy"} {
-		s.controls[hubCompose+i] = host.button(s.label(name), 28+i*(tabWidth+10), 85, tabWidth, 39, hubCompose+i)
+	if proc := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute"); proc.Find() == nil {
+		dark := int32(1)
+		proc.Call(window, 20, uintptr(unsafe.Pointer(&dark)), 4)
 	}
-	s.controls[hubSubject] = host.edit("", 40, 188, w-80, hubSubject)
-	s.controls[hubBody] = host.control("EDIT", "", 40, 278, w-80, max(30, h-388), guiWSTabStop|0x00200000|0x0004|0x0040|0x1000, hubBody)
-	s.controls[hubRead] = host.control("EDIT", "", 40, 214, w-80, max(30, h-324), guiWSTabStop|0x00200000|0x0004|0x0040|0x0800, hubRead)
+	tabWidth := (w - 56) / 3
+	for i, name := range []string{"compose", "history", "privacy"} {
+		s.controls[hubCompose+i] = host.button(s.label(name), 28+i*tabWidth, 80, tabWidth, 44, hubCompose+i)
+	}
+	s.controls[hubSubject] = host.control("EDIT", "", 44, 191, w-88, 23, guiWSTabStop|0x80, hubSubject)
+	multi := uintptr(guiWSTabStop | 0x00200000 | 0x0004 | 0x0040)
+	s.controls[hubBody] = host.control("EDIT", "", 44, 290, w-88, max(30, h-386), multi|0x1000, hubBody)
+	split := s.split()
+	s.controls[hubRead] = host.control("EDIT", "", 48, 286, w-96, max(20, split-304), multi|0x0800, hubRead)
+	s.controls[hubAnswer] = host.control("EDIT", "", 49, split+56, w-97, max(20, h-split-151), multi|0x0800, hubAnswer)
+	for _, id := range []int{hubBody, hubRead, hubAnswer} {
+		syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(s.controls[id], uintptr(unsafe.Pointer(winPtr("DarkMode_Explorer"))), 0)
+		guiUser.NewProc("ShowScrollBar").Call(s.controls[id], 1, 0)
+	}
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubSubject], 0x00C5, 80, 0)
 	guiUser.NewProc("SendMessageW").Call(s.controls[hubBody], 0x00C5, 2000, 0)
-	s.controls[hubClear] = host.button(s.label("clear"), w-356, 150, 192, 38, hubClear)
-	s.controls[hubPrevious] = host.button("‹", w-152, 150, 56, 38, hubPrevious)
-	s.controls[hubNext] = host.button("›", w-84, 150, 56, 38, hubNext)
-	s.controls[hubDelete] = host.button(s.label("forget"), w-356, h-74, 116, 44, hubDelete)
-	s.controls[hubAction] = host.button(s.label("send"), w-228, h-74, 200, 44, hubAction)
+	s.controls[hubClear] = host.button(s.label("clear"), w-356, 142, 198, 36, hubClear)
+	s.controls[hubPrevious] = host.button("‹", w-148, 142, 37, 36, hubPrevious)
+	s.controls[hubNext] = host.button("›", w-65, 142, 37, 36, hubNext)
+	s.controls[hubDelete] = host.button(s.label("forget"), w-356, h-54, 116, 42, hubDelete)
+	s.controls[hubAction] = host.button(s.label("send"), w-228, h-54, 200, 42, hubAction)
 	for _, ctrl := range s.controls {
 		if ctrl == 0 {
 			guiUser.NewProc("DestroyWindow").Call(window)
 			return fmt.Errorf("support controls unavailable")
 		}
 	}
+	s.strong = guiFont(18, 600)
 	openSupportWindow = s
 	guiUser.NewProc("EnableWindow").Call(g.window, 0)
 	s.refresh()
@@ -484,7 +672,19 @@ func (g *setupGUI) smokeSupport() error {
 		for i, name := range []string{"compose", "history", "privacy"} {
 			s.command(hubCompose + i)
 			if s.tab == hubHistory {
-				s.rows = []supportEntry{{Payload: supportPayload{ID: "41ce9468a3c347c1945d801712744f15", Kind: "idea", Title: "MAN NL/NG", Body: "Rampa / Rampe / Ramp"}, Reply: supportReply{Status: "shipped", Release: "2.2.3.6", Response: "MAN NL/NG"}, Created: 1798070400}}
+				s.rows = []supportEntry{{Payload: supportPayload{ID: "41ce9468a3c347c1945d801712744f15", Kind: "idea", Title: "Aviso de rampa no painel", Body: "Seria possível mostrar no painel quando a rampa do MAN NL/NG ainda estiver aberta?"}, Reply: supportReply{Status: "planned", Response: "Gostamos da ideia! Vamos incluir um aviso no painel para o motorista saber quando já pode sair do ponto."}, Created: 1798070400}}
+				switch lang {
+				case "fr":
+					s.rows[0].Reply = supportReply{Status: "review"}
+				case "de":
+					s.rows[0].Reply.Status = "doing"
+				case "es":
+					s.rows[0].Reply = supportReply{Status: "shipped", Release: bridgeVersion, Response: "¡Gracias!"}
+				case "ru":
+					s.rows[0].Reply.Status = "declined"
+				case "en":
+					s.rows[0].Reply = supportReply{}
+				}
 				s.refresh()
 			}
 			if folder := os.Getenv("BRIDGE_SETUP_PREVIEWS"); folder != "" {
