@@ -13,9 +13,9 @@ def lines(text, start=0, end=None):
 def port(i,a,c):
     if i in (0,1,2,7,12,13,24,36,37,46,50,51,56,60,71):
         return a+c
-    if i in (4,6,18,19,20,21,22,28,29,32,33,45,47,57,58,59,63,68):
+    if i in (4,6,18,19,20,21,22,28,29,32,33,45,47,57,58,59,63):
         return a
-    if i in (9,10,11,26,43,44,61,65):
+    if i in (9,10,11,26,43,44,61,65,68):
         return c
     if i == 3: return c+a
     if i == 5: return lines(a,0,2)+lines(c,-1)
@@ -177,3 +177,11 @@ build = Path("crates/omsi-platform/build.rs")
 guard = build.read_text(encoding="utf8").replace("0.3.60.1","0.3.64").replace("P18","P20").replace("coop.18","coop.20").replace("protocol 18","protocol 20").replace('protocol\\": 18','protocol\\": 20')
 assert 'protocol\\": 20' in guard
 build.write_text(guard,encoding="utf8")
+
+edit(sim+"ai_traffic/planning.rs", "ghost_blocked(i,&path,total,&ts.feet", "ghost_blocked(i,&path,(total,1.0),&ts.feet")
+edit(sim+"people/pax/tests.rs","\n        base_variant: 0,\n","\n        base_variant: 0,\n        remote_seat: None,\n")
+edit(sim+"people/bodies.rs","            base_variant: 1,", "            base_variant: 1,\n            remote_seat: None,")
+edit(sim+"people/pax_task.rs", "was_near:false,near:true,clock_ms:", "was_near:false,near:true,out_of_reach:0.0,clock_ms:")
+edit(sim+"people/mirror_boarding_tests.rs", "trip: Arc::new(DutyTrip {", "trip: Arc::new(DutyTrip {\n            previous_end: None, previous_terminus: None,")
+for name in ("glazed_box","wiper_blades"):
+    edit(sim+"vehicle/"+name+".rs","crate::vehicle::VehicleMesh {","crate::vehicle::VehicleMesh {\n                pick_geometry: Default::default(),")

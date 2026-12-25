@@ -1,0 +1,71 @@
+name: Build the desktop Launcher 0.3.64 for 2.2.3.6.1
+on:
+  push:
+    branches: [build/coop-22361]
+    paths: [.github/workflows/launcher-22361.yml]
+permissions:
+  contents: read
+jobs:
+  integrate:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      OPENOMSI_VERSION: 0.3.64-coop.20-candidate
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      OMSI_NO_UPDATE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare both source trees at the exact common ancestor
+        run: |
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.64
+          test "$(git rev-parse FETCH_HEAD^{commit})" = 4bddcf56df08bd199c616ae46aaee86933abdfba
+          test "$(git merge-base HEAD FETCH_HEAD)" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
+          git -c user.name="BBS integration" -c user.email="build@localhost" -c merge.conflictstyle=diff3 merge --no-commit --no-ff FETCH_HEAD || test -f .git/MERGE_HEAD
+          git diff --name-only --diff-filter=U > /tmp/overlap.txt
+          cp /tmp/overlap.txt overlap.txt
+          python scripts/merge_064.py
+          git add crates launcher Cargo.toml Cargo.lock ENGINE_BASE.json
+          git reset HEAD -- .github CHANGELOG.md UPSTREAM-REVIEW
+          git restore --worktree -- .github CHANGELOG.md UPSTREAM-REVIEW
+          test -z "$(git ls-files -u)"
+          git diff --cached --stat | tail -2
+          node --test launcher/ui/js/pages/pedal-response.test.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri -> target
+          key: 22361-064-launcher
+          cache-on-failure: true
+      - name: Test controller settings and pedal preview
+        shell: pwsh
+        run: |
+          node --test launcher/ui/js/pages/pedal-response.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p omsi-launcher-core --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build desktop launcher
+        shell: pwsh
+        run: |
+          cargo build --locked --release --manifest-path launcher/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item launcher/src-tauri/target/release/openomsi-launcher-app.exe candidate/
+          Get-FileHash candidate/openomsi-launcher-app.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P20-22361-Launcher
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 90
