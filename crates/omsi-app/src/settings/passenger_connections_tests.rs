@@ -2,13 +2,30 @@
 use super::Settings;
 
 #[test]
-fn defaults_enabled_for_requested_bridge_migration() {
+fn defaults_enabled_but_legacy_and_current_opt_outs_are_preserved() {
     assert!(Settings::phone().passenger_connections);
     assert!(Settings::desktop().passenger_connections);
-    for src in ["", "version=1\n", "passenger_connections=0\n"] {
-        let s = Settings::from_text(src);
-        assert!(s.passenger_connections);
-        assert_eq!(s.passenger_transfer_percent, 20.0);
+    for (src, expected) in [
+        ("", true),
+        ("version=1\n", true),
+        ("passenger_connections=0\n", false),
+        ("version=4\npassenger_connections=0\n", false),
+        ("passenger_features_0347=1\npassenger_connections=0\n", false),
+        ("passenger_features_0347=1\npassenger_connections=1\n", true),
+    ] {
+        let settings = Settings::from_text(src);
+        assert_eq!(settings.passenger_connections, expected, "native {src:?}");
+        assert_eq!(settings.passenger_transfer_percent, 20.0);
+        for phone in [false, true] {
+            let launcher = omsi_launcher_lib::settings_from_text_on(Some(src), phone);
+            assert_eq!(launcher["passenger_connections"], expected, "launcher {src:?}");
+            let saved = omsi_launcher_lib::settings_to_text(&launcher, Some(src));
+            assert_eq!(
+                Settings::from_text(&saved).passenger_connections,
+                expected,
+                "launcher save {src:?}"
+            );
+        }
     }
 }
 
@@ -34,7 +51,7 @@ fn both_settings_writers_preserve_optional_preference_and_chance() {
     for phone in [false, true] {
         assert_eq!(
             omsi_launcher_lib::settings_from_text_on(None, phone)[key],
-            false
+            true
         );
         for on in [false, true, false] {
             let mut settings = Settings::default();

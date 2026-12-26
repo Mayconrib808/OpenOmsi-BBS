@@ -64,7 +64,7 @@ jobs:
       - name: Test and compile the actual native game and dedicated server
         shell: pwsh
         run: |
-          foreach ($filter in @('brake_intensity','clock_jump','content_report_tests','bbs_next_trip_is_scoped_to_the_sender','passenger_connections')) {
+          foreach ($filter in @('brake_intensity','clock_jump','content_report_tests','bbs_next_trip_is_scoped_to_the_sender','passenger_connections','upstream_passengers_start_enabled_and_preserve_later_opt_out')) {
             cargo test --locked --release -p omsi-app --lib $filter
             if ($LASTEXITCODE -ne 0) { throw "Game regression failed: $filter" }
           }
