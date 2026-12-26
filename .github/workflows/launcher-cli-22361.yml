@@ -1,0 +1,82 @@
+name: Build the complete command-line launcher 0.3.64
+on:
+  push:
+    branches: [build/coop-22361-cli]
+    paths: [.github/workflows/launcher-cli-22361.yml]
+permissions:
+  contents: read
+jobs:
+  integrate:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      OPENOMSI_VERSION: 0.3.64-coop.20-candidate
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      OMSI_NO_UPDATE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare both source trees at the exact common ancestor
+        run: |
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git refs/tags/v0.3.64
+          test "$(git rev-parse FETCH_HEAD^{commit})" = 4bddcf56df08bd199c616ae46aaee86933abdfba
+          test "$(git merge-base HEAD FETCH_HEAD)" = 426053f53d7eee6cd670a175e8507aa4b2b0b5a4
+          git -c user.name="BBS integration" -c user.email="build@localhost" -c merge.conflictstyle=diff3 merge --no-commit --no-ff FETCH_HEAD || test -f .git/MERGE_HEAD
+          git diff --name-only --diff-filter=U > /tmp/overlap.txt
+          cp /tmp/overlap.txt overlap.txt
+          python scripts/merge_064.py
+          cp scripts/launcher-064-contract.txt crates/omsi-launcher-core/src/settings/contract.txt
+          git add crates launcher Cargo.toml Cargo.lock ENGINE_BASE.json
+          git reset HEAD -- .github CHANGELOG.md UPSTREAM-REVIEW
+          git restore --worktree -- .github CHANGELOG.md UPSTREAM-REVIEW
+          test -z "$(git ls-files -u)"
+          git diff --cached --stat | tail -2
+          node --test launcher/ui/js/pages/pedal-response.test.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: 22361-064-launcher-cli
+          cache-on-failure: true
+      - name: Verify frozen, reviewed settings contract and build command-line launcher
+        run: |
+          cargo test --locked -p omsi-launcher-core --lib
+          cargo build --locked --release -p omsi-launcher-core --bin openomsi-launcher
+          mkdir candidate
+          cp target/release/openomsi-launcher.exe candidate/
+          python - <<'PYTEST'
+          import json,os,subprocess,tempfile
+          from pathlib import Path
+          binary=Path.cwd()/'candidate/openomsi-launcher.exe'
+          with tempfile.TemporaryDirectory() as d:
+              home=Path(d)
+              env=dict(os.environ,HOME=d,USERPROFILE=d,APPDATA=d,LOCALAPPDATA=d)
+              cfg=home/'.openomsi/settings.cfg'
+              # The launcher supports the same user preference file as the game.
+              cfg.parent.mkdir()
+              cfg.write_text('version=7\npassenger_features_0347=1\nwheelchair_passengers=0\npedal_clutch=0.75\n')
+              result=subprocess.check_output([str(binary),'--cli','settings'],env=env,text=True)
+              v=json.loads(result)
+              assert v['wheelchair_passengers'] is False and v['pedal_clutch']==0.75,v
+              result=subprocess.check_output([str(binary),'--cli','save_settings','{"brake_intensity":0.6}'],env=env,text=True)
+              v=json.loads(result)
+              assert v['brake_intensity']==0.6 and v['wheelchair_passengers'] is False and v['pedal_clutch']==0.75,v
+          PYTEST
+          sha256sum candidate/openomsi-launcher.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P20-22361-Launcher-CLI
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 90
