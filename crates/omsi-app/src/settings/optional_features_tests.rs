@@ -69,7 +69,11 @@ fn upstream_passengers_start_enabled_and_preserve_later_opt_out() {
         assert!(!native.optional_features.weather_clothing);
         for key in ["passenger_hailing","passenger_full_bus_reaction","passenger_connections"] {assert_eq!(launcher[key],true);}
         assert_eq!(launcher["passenger_animation"],"enhanced");
-        assert_eq!(launcher["weather_clothing"],false);
+        // The retired feature is deliberately absent from the launcher's
+        // public contract. Legacy file lines are harmless, never re-enabled.
+        assert!(launcher.get("weather_clothing").is_none());
+        let saved = omsi_launcher_lib::settings_to_text(&launcher, Some(text));
+        assert!(!Settings::from_text(&saved).optional_features.weather_clothing);
         for feature in FEATURES {
             assert_eq!(native.optional_features.get(feature.key),Some(true));
             assert_eq!(launcher[feature.key],true);
@@ -93,7 +97,10 @@ fn upstream_passengers_start_enabled_and_preserve_later_opt_out() {
     let restored=Settings::from_text(&omsi_launcher_lib::settings_to_text(&launcher,Some(text)));
     assert_eq!(restored.passenger_animation,"original");
     assert!(!restored.passenger_hailing&&!restored.passenger_connections&&!restored.passenger_full_bus_reaction);
-    let empty=Settings::from_text(&omsi_launcher_lib::settings_to_text(&serde_json::json!({}),None));
+    // The writer receives the complete settings snapshot from the Launcher;
+    // missing page fields use the underlying upstream file defaults.
+    let fresh_page=omsi_launcher_lib::settings_from_text_on(None,false);
+    let empty=Settings::from_text(&omsi_launcher_lib::settings_to_text(&fresh_page,None));
     assert!(empty.passenger_hailing&&empty.passenger_connections&&empty.passenger_full_bus_reaction);
     assert_eq!(empty.passenger_animation,"enhanced");
 }
