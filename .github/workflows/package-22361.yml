@@ -2,14 +2,14 @@ name: Assemble and validate Bridge 2.2.3.6.1
 on:
   push:
     branches: [build/bridge-22361]
-    paths: [build-support/release22361/candidate.json]
+    paths: [build-support/release22361/native-plan.json]
 permissions:
   contents: read
   actions: read
 jobs:
   package:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       PYTHONUTF8: '1'
       OPENOMSI_SUPPORT_ORIGIN: https://openomsi-bbs-central.maycongamesmaximo.workers.dev
@@ -25,15 +25,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify exact successful build artifacts
+      - name: Wait for the exact native build and verify both artifacts
         id: verified
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node - <<'NODE'
-          const fs=require('fs'), {execFileSync}=require('child_process')
-          const p=require('./build-support/release22361/candidate.json')
+          node --input-type=module - <<'NODE'
+          import fs from 'node:fs'; import {execFileSync} from 'node:child_process'
+          const root='./build-support/release22361/';
+          const p={...JSON.parse(fs.readFileSync(root+'native-plan.json','utf8')),...JSON.parse(fs.readFileSync(root+'launcher.json','utf8'))}
           const api=path=>JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+path],{encoding:'utf8'}))
           const check=(ok,msg)=>{if(!ok)throw Error(msg)}
           function pinned(runID,commit,workflow,artifactID,digest,name) {
@@ -43,8 +44,23 @@ jobs:
             check(!a.expired && a.workflow_run.id===runID && a.digest==='sha256:'+digest && a.name===name,'Unexpected artifact '+artifactID)
           }
           pinned(51683419378,'f082f2986b9e3083667ba9159772bfb55f5fae73','.github/workflows/check-2236.yml',17807824978,'d646a343b86bc775d9520a907737eaadfda73f8dd07333f494f5ece075e87519','Bridge-2.2.3.6-FULL-CANDIDATE')
+          // Never follow a moving branch or a different run: wait only for this pinned build.
+          for (let i=0;;i++) {
+            const native=api('actions/runs/'+p.native_run_id)
+            check(native.head_sha===p.native_source_commit && native.path==='.github/workflows/game-22361.yml','Native build identity changed')
+            if(native.status==='completed') {check(native.conclusion==='success','Native regression/build failed');break}
+            check(i<140,'Native build did not complete in 70 minutes')
+            await new Promise(resolve=>setTimeout(resolve,30000))
+          }
+          const artifacts=api('actions/runs/'+p.native_run_id+'/artifacts').artifacts
+          const candidates=artifacts.filter(a=>a.name==='P20-22361-Windows'&&!a.expired)
+          check(candidates.length===1,'Missing or ambiguous native build artifact')
+          const a=candidates[0]
+          check(/^sha256:[a-f0-9]{64}$/.test(a.digest),'Native artifact digest missing')
+          p.native_artifact_id=a.id; p.native_artifact_sha256=a.digest.slice(7)
           pinned(p.native_run_id,p.native_source_commit,'.github/workflows/game-22361.yml',p.native_artifact_id,p.native_artifact_sha256,'P20-22361-Windows')
           pinned(p.launcher_run_id,p.launcher_source_commit,'.github/workflows/launcher-22361.yml',p.launcher_artifact_id,p.launcher_artifact_sha256,'P20-22361-Launcher')
+          fs.writeFileSync(root+'candidate.json',JSON.stringify(p,null,2)+'\n')
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'native='+p.native_run_id+'\nlauncher='+p.launcher_run_id+'\n')
           NODE
       - uses: actions/download-artifact@v4
@@ -65,6 +81,8 @@ jobs:
           run-id: ${{ steps.verified.outputs.launcher }}
           github-token: ${{ github.token }}
           path: launcher-candidate
+      - name: Pin exact executable identities from approved native artifact
+        run: python scripts/pin_22361_native.py
       - name: Assemble exact Windows binaries and run actual installation tests
         shell: bash
         run: |
@@ -79,6 +97,7 @@ jobs:
         with:
           name: Bridge-2.2.3.6.1-FULL-CANDIDATE
           path: |
+            candidate-22361/candidate.json
             candidate-22361/Atualizar-Bridge.exe
             candidate-22361/coop-assets/
             candidate-22361/coop-spec.json

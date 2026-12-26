@@ -34,10 +34,22 @@ jobs:
           const tree=sha=>api('git/trees/'+sha).tree;
           successful(p.service_run_id,p.service_commit,'.github/workflows/check-downloads-2236.yml');
           const tested=tree(p.candidate_commit), service=tree(p.service_commit), current=tree(process.env.GITHUB_SHA);
-          for (const path of ['source','scripts','support','update-service','docs']) {
+          for (const path of ['scripts','support','update-service','docs']) {
             const expected=(path==='update-service'?service:tested).find(e=>e.path===path);
             check(expected && current.find(e=>e.path===path)?.sha===expected.sha, 'Untested source tree '+path);
           }
+          // CI materializes only the exact two native identity pins after the
+          // selected native artifact succeeds. The published source must contain
+          // those bytes, with all other source files identical to the tested tree.
+          const sourceRoot=t=>t.find(e=>e.path==='source').sha;
+          const sourceFiles=t=>api('git/trees/'+sourceRoot(t)+'?recursive=1').tree.filter(e=>e.type==='blob' && e.path!=='openomsi_compatibility.go').map(e=>[e.path,e.sha]);
+          check(JSON.stringify(sourceFiles(tested))===JSON.stringify(sourceFiles(current)),'Untested Bridge source changes');
+          const sourceAt=ref=>Buffer.from(api('contents/source/openomsi_compatibility.go?ref='+ref).content,'base64').toString('utf8');
+          check(/^[a-f0-9]{64}$/.test(p.native_game_sha256) && Number.isSafeInteger(p.native_game_size) && p.native_game_size>0,'Invalid native pins');
+          const unpinned=sourceAt(p.candidate_commit);
+          check(unpinned.includes('const p20GameSHA256 = ""') && unpinned.includes('const p20GameSize int64 = 0'),'Missing candidate pin placeholders');
+          const expectedSource=unpinned.replace('const p20GameSHA256 = ""','const p20GameSHA256 = "'+p.native_game_sha256+'"').replace('const p20GameSize int64 = 0','const p20GameSize int64 = '+p.native_game_size);
+          check(expectedSource.replace(/\r\n/g,'\n')===sourceAt(process.env.GITHUB_SHA).replace(/\r\n/g,'\n'),'Published P20 pins differ from tested package');
           function artifact(id,run,hash,name) {
             const a=api('actions/artifacts/'+id);
             check(!a.expired && a.workflow_run.id===run && a.digest==='sha256:'+hash && a.name===name, 'Artifact mismatch '+id);

@@ -30,6 +30,7 @@ def main():
     RUN, COMMIT, GAME = args.native_run, args.native_commit, args.game_sha256
     approved, out = args.approved.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
+    (out/'candidate.json').write_text(json.dumps(PIN,indent=2)+'\n',encoding='utf-8')
     assert build.VERSION == VERSION
     assert subprocess.check_output(['go', 'version'], text=True).split()[2] == 'go1.23.2'
     origin = os.environ.get('OPENOMSI_SUPPORT_ORIGIN', '')
@@ -300,7 +301,7 @@ def main():
                   source_commit=os.environ.get('GITHUB_SHA', ''), previous_version=old['version'])
     report.update(native_candidate_commit=COMMIT, native_build_commit=COMMIT, native_candidate_run=RUN,
                   native_client_sha256={'openomsi.exe': GAME}, dynamic_p20_sha256=GAME,
-                  native_source_sha256=file_sha(source), removed_voice_files=sorted(removed),
+                  native_source_sha256=file_sha(source), native_source_tree=PIN['native_source_tree'], generated_p20_pins=True, removed_voice_files=sorted(removed),
                   updated_files=sorted(changed), added_files=sorted(new_names), version=VERSION, sequence=SEQUENCE, previous_installer_sha256=BASE_SHA,
                   previous_coop_sha256=BASE_COOP, updater_sha256=sha(installer), installer_size=len(installer),
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},

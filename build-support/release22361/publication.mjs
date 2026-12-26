@@ -57,6 +57,9 @@ function inspectCandidate() {
   for (const [name, digest] of Object.entries(info.evidence_files_sha256))
     check(sha(readFileSync(dir + '/' + name)) === digest, 'Approved evidence differs: ' + name);
   const report = json(dir + '/build-report.json'), spec = json(dir + '/coop-spec.json');
+  const nativePins = json(dir + '/candidate.json');
+  for (const field of Object.keys(nativePins))
+    check(info[field]===nativePins[field], 'Published build pin differs: '+field);
   const old = json(previousDir + '/build-report.json'), prior = json(previousDir + '/coop-spec.json');
   const bin = readFileSync(dir + '/Atualizar-Bridge.exe');
   const oldBin = readFileSync(previousDir + '/Atualizar-Bridge.exe');
@@ -74,7 +77,7 @@ function inspectCandidate() {
     report.upstream_commit === '4bddcf56df08bd199c616ae46aaee86933abdfba' &&
     report.dynamic_p20_sha256 === info.native_game_sha256 &&
     report.native_client_sha256['openomsi.exe'] === info.native_game_sha256, 'Incorrect native provenance');
-  check(report.p18_hosts_unchanged === true && report.p18_server_unchanged === true && report.source_commit === info.candidate_commit &&
+  check(report.generated_p20_pins === true && report.p18_hosts_unchanged === true && report.p18_server_unchanged === true && report.source_commit === info.candidate_commit &&
     report.support_origin === 'https://openomsi-bbs-central.maycongamesmaximo.workers.dev' && report.support_opt_in_default === false,
     'Unverified host, source or support destination');
   check(report.desktop_launcher_unchanged === false && info.launcher_sha256 !== oldInfo.launcher_sha256 && report.desktop_launcher_sha256 === info.launcher_sha256 &&
