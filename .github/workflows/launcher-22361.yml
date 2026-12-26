@@ -48,6 +48,20 @@ jobs:
           workspaces: launcher/src-tauri -> target
           key: 22361-064-launcher
           cache-on-failure: true
+      - name: Generate reviewable settings contract for intentional migrations
+        run: |
+          cp crates/omsi-launcher-core/src/settings/contract.txt contract-before.txt
+          UPDATE_SETTINGS_CONTRACT=1 cargo test --locked -p omsi-launcher-core --lib every_setting_reads_and_writes_as_players_files_expect
+          cp crates/omsi-launcher-core/src/settings/contract.txt contract-after.txt
+          diff -u contract-before.txt contract-after.txt > contract.diff || test "$?" = 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-settings-contract
+          path: |
+            contract-before.txt
+            contract-after.txt
+            contract.diff
+          if-no-files-found: error
       - name: Test controller settings and pedal preview
         shell: pwsh
         run: |

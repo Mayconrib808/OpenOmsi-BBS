@@ -185,3 +185,28 @@ edit(sim+"people/pax_task.rs", "was_near:false,near:true,clock_ms:", "was_near:f
 edit(sim+"people/mirror_boarding_tests.rs", "trip: Arc::new(DutyTrip {", "trip: Arc::new(DutyTrip {\n            previous_end: None, previous_terminus: None,")
 for name in ("glazed_box","wiper_blades"):
     edit(sim+"vehicle/"+name+".rs","crate::vehicle::VehicleMesh {","crate::vehicle::VehicleMesh {\n                pick_geometry: Default::default(),")
+
+# AutoAnnounce lives under omsi_sim::timetable_run as of 0.3.64.
+edit(app+"lib.rs","mod auto_announce;\n","")
+edit(app+"game_panels/dest_form.rs",'let form = DestForm {\n            route: "52"', 'let form = DestForm {\n            shared:false,\n            route: "52"')
+edit(app+"app_events/frame/steps_tests.rs","    omsi_sim::vehicle::VehicleMesh {\n        def_index:", "    omsi_sim::vehicle::VehicleMesh {\n        pick_geometry: Default::default(),\n        def_index:")
+edit(sim+"vehicle/damage/tests.rs","ty.meshes.push(VehicleMesh {", "ty.meshes.push(VehicleMesh {\n        pick_geometry: Default::default(),")
+edit(app+"app_events/frame/interface.rs","        let passengers = self.coop_riders();\n        let menu_lines:", "        let menu_lines:")
+edit(app+"traffic/setup.rs",'''        // (#1773: off, an early timetable bus waits at every stop, as in OMSI)
+        sim.timed_waits_only = settings.ai_wait_timed_stops_only;
+        sim.reaction_factor = settings.ai_reaction;
+        sim.honk_factor = settings.ai_honk_factor;
+        apply_settings(&mut sim, &crate::settings::Settings::load());''','''        sim.player_density_curve = crate::settings::Settings::traffic_density_curve();
+        apply_settings(&mut sim, &settings);''')
+pop=Path("crates/omsi-app/src/traffic/population.rs")
+text=pop.read_text(encoding="utf8")
+text=text.replace("let density = self.street_density();\n        let centers", "let centers")
+text=text.replace("c.x, c.y, target, local_target","c.x, c.y, self.sim.target, local_target")
+text=text.replace("optional_road_scale(&densities, lane_metres, extra);","optional_road_scale(&densities, lane_metres, extra, self.sim.spawn_radius) * self.sim.congestion_scale_at(center, self.sim.spawn_radius);")
+text=text.replace("fn optional_road_scale(densities: &[f32], lane_metres: f32, enabled: bool)","fn optional_road_scale(densities: &[f32], lane_metres: f32, enabled: bool, radius: f64)")
+text=text.replace("let original = road_scale(densities);","let original = road_scale(densities, radius);")
+text=text.replace("use super::{optional_road_scale, road_scale};","use super::{optional_road_scale, road_scale, BASE_SPAWN_RADIUS};")
+text=re.sub(r'optional_road_scale\(([^\n]*?), (true|false)\)',r'optional_road_scale(\1, \2, BASE_SPAWN_RADIUS)',text)
+text=text.replace("road_scale(&densities)","road_scale(&densities, BASE_SPAWN_RADIUS)").replace("road_scale(&[1.0, 1.0])","road_scale(&[1.0, 1.0], BASE_SPAWN_RADIUS)")
+pop.write_text(text,encoding="utf8")
+edit(core+"passenger_animation_tests.rs",'["version=6"]','["version=7"]')
