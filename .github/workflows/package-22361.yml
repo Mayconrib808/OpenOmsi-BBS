@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: bridge-22361-package
+  cancel-in-progress: true
 jobs:
   package:
     runs-on: windows-2022
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Wait for the exact native build and verify both artifacts
+      - name: Wait for the exact native and CLI builds; verify all artifacts
         id: verified
         shell: bash
         env:
@@ -60,8 +63,19 @@ jobs:
           p.native_artifact_id=a.id; p.native_artifact_sha256=a.digest.slice(7)
           pinned(p.native_run_id,p.native_source_commit,'.github/workflows/game-22361.yml',p.native_artifact_id,p.native_artifact_sha256,'P20-22361-Windows')
           pinned(p.launcher_run_id,p.launcher_source_commit,'.github/workflows/launcher-22361.yml',p.launcher_artifact_id,p.launcher_artifact_sha256,'P20-22361-Launcher')
+          for (let i=0;;i++) {
+            const cli=api('actions/runs/'+p.cli_run_id)
+            check(cli.head_sha===p.cli_source_commit && cli.path==='.github/workflows/launcher-cli-22361.yml','CLI build identity changed')
+            if(cli.status==='completed') {check(cli.conclusion==='success','CLI regression/build failed');break}
+            check(i<80,'CLI build did not complete in 40 minutes')
+            await new Promise(resolve=>setTimeout(resolve,30000))
+          }
+          const cliArtifacts=api('actions/runs/'+p.cli_run_id+'/artifacts').artifacts.filter(a=>a.name==='P20-22361-Launcher-CLI'&&!a.expired)
+          check(cliArtifacts.length===1 && /^sha256:[a-f0-9]{64}$/.test(cliArtifacts[0].digest),'Missing CLI artifact')
+          p.cli_artifact_id=cliArtifacts[0].id; p.cli_artifact_sha256=cliArtifacts[0].digest.slice(7)
+          pinned(p.cli_run_id,p.cli_source_commit,'.github/workflows/launcher-cli-22361.yml',p.cli_artifact_id,p.cli_artifact_sha256,'P20-22361-Launcher-CLI')
           fs.writeFileSync(root+'candidate.json',JSON.stringify(p,null,2)+'\n')
-          fs.appendFileSync(process.env.GITHUB_OUTPUT,'native='+p.native_run_id+'\nlauncher='+p.launcher_run_id+'\n')
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'native='+p.native_run_id+'\nlauncher='+p.launcher_run_id+'\ncli='+p.cli_run_id+'\n')
           NODE
       - uses: actions/download-artifact@v4
         with:
@@ -81,6 +95,12 @@ jobs:
           run-id: ${{ steps.verified.outputs.launcher }}
           github-token: ${{ github.token }}
           path: launcher-candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: P20-22361-Launcher-CLI
+          run-id: ${{ steps.verified.outputs.cli }}
+          github-token: ${{ github.token }}
+          path: launcher-cli
       - name: Pin exact executable identities from approved native artifact
         run: python scripts/pin_22361_native.py
       - name: Assemble exact Windows binaries and run actual installation tests

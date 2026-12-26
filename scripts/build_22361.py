@@ -99,6 +99,12 @@ def main():
     assert file_sha(launcher) != file_sha(runtime / launcher_path)
     shutil.copyfile(launcher, runtime / launcher_path)
     changed.add(launcher_path)
+    cli = ROOT/'launcher-cli/openomsi-launcher.exe'
+    cli_path = COOP+'/programa/openomsi-launcher.exe'
+    assert file_sha(cli)==PIN['cli_sha256'] and cli.stat().st_size==PIN['cli_size']
+    assert file_sha(cli)!=file_sha(runtime/cli_path)
+    shutil.copyfile(cli,runtime/cli_path)
+    changed.add(cli_path)
     shutil.copytree(p18, server.parent)
     for base in (COOP + '/programa/', 'app/server-dinamico-p20/'):
         # The official Redistributable may change in upstream. Pin the actual
@@ -133,7 +139,7 @@ def main():
     info_path = coop / 'source/BUILD-INFO.json'
     info = js(info_path)
     info.update(bridge_version=VERSION, version=NATIVE, protocol=20, upstream_commit=UPSTREAM, game_sha256=GAME, native_candidate_run=RUN,
-                native_candidate_commit=COMMIT, native_build_commit=COMMIT, dynamic_p20_sha256=GAME, dynamic_p20_version=NATIVE, launcher_sha256=args.launcher_sha256, launcher_build_commit=args.launcher_commit)
+                native_candidate_commit=COMMIT, native_build_commit=COMMIT, dynamic_p20_sha256=GAME, dynamic_p20_version=NATIVE, launcher_sha256=args.launcher_sha256, launcher_build_commit=args.launcher_commit, cli_sha256=PIN['cli_sha256'], cli_build_commit=PIN['cli_source_commit'])
     info_path.write_text(json.dumps(info, indent=2) + '\n')
     changes = coop / 'CHANGELOG-2.2.3.4.md'
     changes.write_bytes((ROOT / 'docs/releases/2.2.3.6.1.md').read_bytes() + b'\n' + changes.read_bytes())
@@ -307,7 +313,7 @@ def main():
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
                   coop_archive_sha256=new_spec['sha256'], p20_host_hashes=host_hashes,
                   p20_runtime_verified=True, p20_digest_verified=True, p20_bus_transfers_tested=True, p20_managed_ports_tested=True, p20_encrypted_gateway_tested=True,
-                  desktop_launcher_unchanged=False, launcher_settings_contract_sha256=LAUNCHER['settings_contract_sha256'], desktop_launcher_sha256=args.launcher_sha256, desktop_launcher_commit=args.launcher_commit, desktop_launcher_run=args.launcher_run, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, p20_updater_migration_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
+                  desktop_launcher_unchanged=False, cli_sha256=PIN['cli_sha256'], cli_run_id=PIN['cli_run_id'], cli_source_commit=PIN['cli_source_commit'], launcher_settings_contract_sha256=LAUNCHER['settings_contract_sha256'], desktop_launcher_sha256=args.launcher_sha256, desktop_launcher_commit=args.launcher_commit, desktop_launcher_run=args.launcher_run, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, p20_updater_migration_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
                   updater_measurements={name: {key: value for key, value in report.items() if key.startswith('updater_')}
                                         for name, report in [('migration', migrated), ('preservation', preserved)]})
     (out / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')

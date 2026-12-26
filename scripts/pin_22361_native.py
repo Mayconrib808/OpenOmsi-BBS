@@ -14,7 +14,8 @@ def sha(path):
 native = ROOT/'native'
 game = native/'openomsi.exe'
 probe = native/'bbs_gateway_check.exe'
-for path in (game, probe, native/'steam_api64.dll'):
+cli = ROOT/'launcher-cli/openomsi-launcher.exe'
+for path in (game, probe, native/'steam_api64.dll',cli):
     with path.open('rb') as f:
         assert f.read(2) == b'MZ', path
 assert 1 << 20 < game.stat().st_size < 256 << 20
@@ -24,7 +25,8 @@ with tarfile.open(native/'openomsi-source.tar.gz','r:gz') as archive:
     assert engine['upstream_commit']=='4bddcf56df08bd199c616ae46aaee86933abdfba'
 p.update(native_game_sha256=sha(game),native_game_size=game.stat().st_size,
          native_probe_sha256=sha(probe),steam_sha256=sha(native/'steam_api64.dll'),
-         native_source_sha256=sha(native/'openomsi-source.tar.gz'))
+         native_source_sha256=sha(native/'openomsi-source.tar.gz'),
+         cli_sha256=sha(cli),cli_size=cli.stat().st_size)
 p['native_source_tree']=(native/'source-tree.txt').read_text().strip()
 assert re.fullmatch('[0-9a-f]{40}',p['native_source_tree'])
 pin.write_text(json.dumps(p,indent=2)+'\n',encoding='utf-8')

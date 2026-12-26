@@ -110,7 +110,7 @@ function inspectCandidate() {
   check(files[game + 'openomsi.exe'] === info.native_game_sha256 &&
     files['app/server-dinamico-p20/openomsi.exe'] === info.native_game_sha256 &&
     files[game + 'openomsi-launcher-app.exe'] === info.launcher_sha256 &&
-    files[game + 'openomsi-launcher.exe'] === previous[game + 'openomsi-launcher.exe'], 'Game/launcher mismatch');
+    files[game + 'openomsi-launcher.exe'] === info.cli_sha256 && info.cli_sha256 === report.cli_sha256 && files[game + 'openomsi-launcher.exe'] !== previous[game + 'openomsi-launcher.exe'], 'Game/launcher mismatch');
   for (const name of ['HostAgent.exe', 'CompanyHost.exe'])
     check(files['app/hosts-p20/' + name] === report.p20_host_hashes[name], 'P20 host hash mismatch');
   check(report.setup_sha256 === info.setup_sha256 && report.components_sha256['Setup.exe'] === info.setup_sha256, 'Setup hash mismatch');
@@ -118,7 +118,7 @@ function inspectCandidate() {
     if (!['Setup.exe', 'PeDePeAdapter/openomsi.exe', 'app/OpenOMSI_BCS_Bridge.exe'].includes(name))
       check(report.components_sha256[name] === hash, 'Retained legacy component changed: ' + name);
   const allowed = new Set([
-    game + 'openomsi.exe', game + 'openomsi-launcher-app.exe', game + 'steam_api64.dll',
+    game + 'openomsi.exe', game + 'openomsi-launcher-app.exe', game + 'openomsi-launcher.exe', game + 'steam_api64.dll',
     'docs/HOST-PESSOAL-2.2.0.3.json',
     'OpenOmsi Coop 0.3.41/CHANGELOG-2.2.3.4.md', 'OpenOmsi Coop 0.3.41/SHA256.json',
     'OpenOmsi Coop 0.3.41/source/BUILD-INFO.json', 'OpenOmsi Coop 0.3.41/source/SOURCE-2.2.3.4.json',

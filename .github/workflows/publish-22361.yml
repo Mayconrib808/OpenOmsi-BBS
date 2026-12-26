@@ -56,6 +56,7 @@ jobs:
           }
           successful(p.native_run_id,p.native_source_commit,'.github/workflows/game-22361.yml');
           successful(p.launcher_run_id,p.launcher_source_commit,'.github/workflows/launcher-22361.yml');
+          successful(p.cli_run_id,p.cli_source_commit,'.github/workflows/launcher-cli-22361.yml');
           successful(p.candidate_run_id,p.candidate_commit,'.github/workflows/package-22361.yml');
           successful(p.source_checks_run_id,p.candidate_commit,'.github/workflows/source-checks.yml');
           artifact(p.candidate_artifact_id,p.candidate_run_id,p.candidate_artifact_sha256,'Bridge-2.2.3.6.1-FULL-CANDIDATE');
@@ -63,6 +64,7 @@ jobs:
           successful(p.central_run_id,p.central_commit,'.github/workflows/central-private.yml');
           artifact(p.native_artifact_id,p.native_run_id,p.native_artifact_sha256,'P20-22361-Windows');
           artifact(p.launcher_artifact_id,p.launcher_run_id,p.launcher_artifact_sha256,'P20-22361-Launcher');
+          artifact(p.cli_artifact_id,p.cli_run_id,p.cli_artifact_sha256,'P20-22361-Launcher-CLI');
           successful(p.directory_run_id,p.directory_commit,'.github/workflows/cloudflare-directory.yml');
           artifact(17807824978,51683419378,'d646a343b86bc775d9520a907737eaadfda73f8dd07333f494f5ece075e87519','Bridge-2.2.3.6-FULL-CANDIDATE');
           artifact(17335899538,50553850040,'ef625ae097c355381aadd3b35a9d3001a00b1c7985021eff5b780008280d3600','Bridge-2.2.3.5.1-FULL-CANDIDATE');
