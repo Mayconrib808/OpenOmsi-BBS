@@ -123,10 +123,12 @@ function inspectCandidate() {
   ]);
   check(Object.keys(previous).every(n=>Object.hasOwn(files,n)) && report.removed_voice_files.length===0,'Previous file removed');
   const newNames=Object.keys(files).filter(n=>!Object.hasOwn(previous,n)).sort();
-  const expectedNames=Object.keys(previous).filter(n=>/^app\/(server-dinamico|hosts)-p18\//.test(n)).map(n=>n.replace('-p18/','-p20/')).sort();
+  const contractPath='OpenOmsi Coop 0.3.41/source/launcher-settings-contract.txt';
+  const expectedNames=[contractPath,...Object.keys(previous).filter(n=>/^app\/(server-dinamico|hosts)-p18\//.test(n)).map(n=>n.replace('-p18/','-p20/'))].sort();
+  check(files[contractPath]===report.launcher_settings_contract_sha256 && files[contractPath]===info.settings_contract_sha256,'Unreviewed launcher settings contract');
   check(JSON.stringify(newNames)===JSON.stringify(expectedNames) && JSON.stringify(newNames)===JSON.stringify([...report.added_files].sort()),'Unexpected P20 inventory');
   for (const n of newNames)
-    if (!['app/server-dinamico-p20/openomsi.exe','app/server-dinamico-p20/steam_api64.dll','app/server-dinamico-p20/BBS-DYNAMIC-SERVER.json','app/hosts-p20/HostAgent.exe','app/hosts-p20/CompanyHost.exe'].includes(n))
+    if (![contractPath,'app/server-dinamico-p20/openomsi.exe','app/server-dinamico-p20/steam_api64.dll','app/server-dinamico-p20/BBS-DYNAMIC-SERVER.json','app/hosts-p20/HostAgent.exe','app/hosts-p20/CompanyHost.exe'].includes(n))
       check(files[n]===previous[n.replace('-p20/','-p18/')],'Unexpected change of P20 shared asset: '+n);
   const changed = Object.keys(previous).filter(n => files[n] !== previous[n]).sort();
   check(JSON.stringify(changed) === JSON.stringify([...report.updated_files].sort()) &&

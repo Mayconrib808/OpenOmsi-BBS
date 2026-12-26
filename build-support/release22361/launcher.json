@@ -1,0 +1,11 @@
+{
+  "launcher_run_id": 51894058767,
+  "launcher_source_commit": "06558a846bfde2ba957061ce52cd35e239c813f2",
+  "launcher_artifact_id": 17891243340,
+  "launcher_artifact_sha256": "f19dceceb3e0ab6c2ab2d32327e010350230933521e0d5a94d47809d19af350c",
+  "launcher_sha256": "263abb129785a7031c768738be75fede55ed1fa5d58f8c82ca9b88a69d2b94d9",
+  "launcher_size": 34273280,
+  "settings_contract_artifact_id": 17891355660,
+  "settings_contract_artifact_sha256": "909421d6dd1a29ee1bc74deefab223dbc0fdfd9bf8ba91cf4fe8eab8abc7db9a",
+  "settings_contract_sha256": "a3d8cc25598299ac503b1f56cd64c8647bce1590df6cfc9be23e5d60a35a253f"
+}

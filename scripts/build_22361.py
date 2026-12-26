@@ -12,6 +12,7 @@ BASE_SHA = 'e13d7c3c6c9a4e8b8586ab68b74a00e6cf4cbcf138365fd3e28ab4fecd02b507'
 BASE_COOP = '8d883326232c040016b6f679bce8d3816c3c3b2215f79ffaa316f6e7a2cf227e'
 OLD_GAME = '35f00b80cee0e85d77db8b8d977299cda113753499ef42b9253f19dd29368fff'
 UPSTREAM='4bddcf56df08bd199c616ae46aaee86933abdfba'
+LAUNCHER = js(ROOT/'build-support/release22361/launcher.json')
 PIN = js(ROOT/'build-support/release22361/candidate.json')  # exact successful builds, supplied after native verification
 
 
@@ -38,6 +39,8 @@ def main():
     support_flag = ' -X=main.supportOrigin=' + origin if origin else ''
     assert RUN == PIN['native_run_id'] and COMMIT == PIN['native_source_commit']
     assert args.launcher_run == PIN['launcher_run_id'] and args.launcher_commit == PIN['launcher_source_commit']
+    assert all(PIN[k] == v for k,v in LAUNCHER.items())
+    assert file_sha(ROOT/'build-support/release22361/launcher-settings-contract.txt') == LAUNCHER['settings_contract_sha256']
     assert file_sha(approved / 'build-report.json') == 'ed92ac6db2b64a24210a34535cb292f7f0ed51a86cc955c9ae3df6a9eef4d357'
     assert file_sha(approved / 'coop-spec.json') == '1562411be9715eef15a70162f2632a74ecd0b239fb64374123aae77de3e281c5'
     old, spec = js(approved / 'build-report.json'), js(approved / 'coop-spec.json')
@@ -89,6 +92,7 @@ def main():
     changed, removed = set(), set()
     launcher = ROOT / 'launcher-candidate/openomsi-launcher-app.exe'
     assert file_sha(launcher) == args.launcher_sha256 == PIN['launcher_sha256']
+    assert launcher.stat().st_size == PIN['launcher_size']
     launcher_path = COOP + '/programa/openomsi-launcher-app.exe'
     assert file_sha(runtime / launcher_path) == old['desktop_launcher_sha256']
     assert file_sha(launcher) != file_sha(runtime / launcher_path)
@@ -118,10 +122,12 @@ def main():
     marker_path.write_text(json.dumps(marker, indent=2) + '\n')
     coop = runtime / COOP
     shutil.copyfile(source, coop / 'source/openomsi-2.2.3.4-source.tar.gz')
+    contract_name=COOP+'/source/launcher-settings-contract.txt'
+    shutil.copyfile(ROOT/'build-support/release22361/launcher-settings-contract.txt',runtime/contract_name)
     provenance = coop / 'source/SOURCE-2.2.3.4.json'
     meta = js(provenance)
     meta.update(bridge_version=VERSION, version=NATIVE, protocol=20, upstream_commit=UPSTREAM, source_commit=COMMIT, commit=COMMIT, run_id=RUN,
-                native_sha256=GAME, source_sha256=file_sha(source))
+                native_sha256=GAME, source_sha256=file_sha(source), launcher_settings_contract_sha256=LAUNCHER['settings_contract_sha256'])
     provenance.write_text(json.dumps(meta, indent=2) + '\n')
     info_path = coop / 'source/BUILD-INFO.json'
     info = js(info_path)
@@ -174,6 +180,7 @@ def main():
     changed.add('docs/HOST-PESSOAL-2.2.0.3.json')
     new_names={p.relative_to(runtime).as_posix() for folder in (server.parent,host_dir)
                for p in folder.rglob('*') if p.is_file()}
+    new_names.add(contract_name)
     assert not new_names & spec['files'].keys()
     files = {name:file_sha(runtime / name) for name in set(spec['files']) | new_names}
     actual_changed = {k for k,h in files.items() if k in spec['files'] and spec['files'][k] != h}
@@ -299,7 +306,7 @@ def main():
                   setup_sha256=sha(payload['Setup.exe']), components_sha256={n:sha(b) for n,b in payload.items()},
                   coop_archive_sha256=new_spec['sha256'], p20_host_hashes=host_hashes,
                   p20_runtime_verified=True, p20_digest_verified=True, p20_bus_transfers_tested=True, p20_managed_ports_tested=True, p20_encrypted_gateway_tested=True,
-                  desktop_launcher_unchanged=False, desktop_launcher_sha256=args.launcher_sha256, desktop_launcher_commit=args.launcher_commit, desktop_launcher_run=args.launcher_run, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, p20_updater_migration_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
+                  desktop_launcher_unchanged=False, launcher_settings_contract_sha256=LAUNCHER['settings_contract_sha256'], desktop_launcher_sha256=args.launcher_sha256, desktop_launcher_commit=args.launcher_commit, desktop_launcher_run=args.launcher_run, signed=False, paired_gameplay_tested=False, previous_runtime_migration_tested=True, existing_p18_preferences_tested=True, p20_updater_migration_tested=True, setup_redesigned=True, standalone_company_profile_tested=True,
                   updater_measurements={name: {key: value for key, value in report.items() if key.startswith('updater_')}
                                         for name, report in [('migration', migrated), ('preservation', preserved)]})
     (out / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
