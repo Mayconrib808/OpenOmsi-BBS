@@ -392,3 +392,14 @@ func TestPlayerPrivateBusNeedsNoHostFleetRegistration(t *testing.T) {
 		})
 	}
 }
+
+func TestKnownMultiplayerProtocolMismatch(t *testing.T) {
+    for _, test := range []struct{client,server int; rejected bool}{
+        {20,20,false},{18,18,false},{20,18,true},{18,20,true},{0,20,false},{0,18,false},
+    } {
+        for _, lang := range []string{"pt","en","de","es","fr","ru"} {
+            err:=checkClientServerProtocol(test.client,test.server,lang)
+            if (err!=nil)!=test.rejected {t.Fatalf("protocol %v, language %s: %v", test, lang, err)}
+        }
+    }
+}

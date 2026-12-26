@@ -1,0 +1,145 @@
+name: Publish signed Bridge 2.2.3.6.1
+on:
+  push:
+    branches: [publish/2.2.3.6.1]
+    paths: [build-support/release22361/stable.json]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: openomsi-update-distribution
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact successful native, Bridge, and source checks runs
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'NODE'
+          const fs=require('fs'), {execFileSync}=require('child_process');
+          const p=require('./build-support/release22361/publication.json');
+          const api=path=>JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+path],{encoding:'utf8'}));
+          const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+          function successful(id,sha,path) {
+            const run=api('actions/runs/'+id);
+            check(run.status==='completed' && run.conclusion==='success' && run.head_sha===sha && run.path===path, 'Wrong or failed run '+id);
+          }
+          const tree=sha=>api('git/trees/'+sha).tree;
+          successful(p.service_run_id,p.service_commit,'.github/workflows/check-downloads-2236.yml');
+          const tested=tree(p.candidate_commit), service=tree(p.service_commit), current=tree(process.env.GITHUB_SHA);
+          for (const path of ['source','scripts','support','update-service','docs']) {
+            const expected=(path==='update-service'?service:tested).find(e=>e.path===path);
+            check(expected && current.find(e=>e.path===path)?.sha===expected.sha, 'Untested source tree '+path);
+          }
+          function artifact(id,run,hash,name) {
+            const a=api('actions/artifacts/'+id);
+            check(!a.expired && a.workflow_run.id===run && a.digest==='sha256:'+hash && a.name===name, 'Artifact mismatch '+id);
+          }
+          successful(p.native_run_id,p.native_source_commit,'.github/workflows/game-22361.yml');
+          successful(p.launcher_run_id,p.launcher_source_commit,'.github/workflows/launcher-22361.yml');
+          successful(p.candidate_run_id,p.candidate_commit,'.github/workflows/package-22361.yml');
+          successful(p.source_checks_run_id,p.candidate_commit,'.github/workflows/source-checks.yml');
+          artifact(p.candidate_artifact_id,p.candidate_run_id,p.candidate_artifact_sha256,'Bridge-2.2.3.6.1-FULL-CANDIDATE');
+          artifact(p.evidence_artifact_id,p.candidate_run_id,p.evidence_artifact_sha256,'Bridge-2.2.3.6.1-Windows-evidence');
+          successful(p.central_run_id,p.central_commit,'.github/workflows/central-private.yml');
+          artifact(p.native_artifact_id,p.native_run_id,p.native_artifact_sha256,'P20-22361-Windows');
+          artifact(p.launcher_artifact_id,p.launcher_run_id,p.launcher_artifact_sha256,'P20-22361-Launcher');
+          successful(p.directory_run_id,p.directory_commit,'.github/workflows/cloudflare-directory.yml');
+          artifact(17807824978,51683419378,'d646a343b86bc775d9520a907737eaadfda73f8dd07333f494f5ece075e87519','Bridge-2.2.3.6-FULL-CANDIDATE');
+          artifact(17335899538,50553850040,'ef625ae097c355381aadd3b35a9d3001a00b1c7985021eff5b780008280d3600','Bridge-2.2.3.5.1-FULL-CANDIDATE');
+          artifact(17320358867,50515050509,'04abff1627c470356c9534ba63ce3ddfaca4ea861d06c80bfff19d815abfb13f','Bridge-2.2.3.5-FULL-CANDIDATE');
+          artifact(16723092295,49225593837,'01b10fe556b51d99a0b8123e374f930d67ceac7d169563a435924087db60d96f','Bridge-2.2.3.4-FULL-CANDIDATE');
+          artifact(16789474024,49353997645,'f301fbdf267e254472577d75ea009b6a26ab0d3a2906be8760d18460ff3c5afe','Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE');
+          artifact(16806644824,49387006107,'8916a9a9deddc14056e0b2785934cdb39d27d8e3438f9b3b0a948047bc551199','Bridge-2.2.3.4-hotfix.2-FULL-CANDIDATE');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'run_id='+p.candidate_run_id+'\n');
+          NODE
+      - name: Verify official signature and signed predecessor
+        run: |
+          node --check build-support/release22361/publication.mjs
+          node build-support/release22361/publication.mjs validate-signatures
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.6.1-FULL-CANDIDATE
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: approved-22361
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.6-FULL-CANDIDATE
+          run-id: 51683419378
+          github-token: ${{ github.token }}
+          path: approved-2236
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.5.1-FULL-CANDIDATE
+          run-id: 50553850040
+          github-token: ${{ github.token }}
+          path: approved-22351
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.5-FULL-CANDIDATE
+          run-id: 50515050509
+          github-token: ${{ github.token }}
+          path: approved-2235
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.2-FULL-CANDIDATE
+          run-id: 49387006107
+          github-token: ${{ github.token }}
+          path: approved-2234-hotfix2
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-hotfix.1-FULL-CANDIDATE
+          run-id: 49353997645
+          github-token: ${{ github.token }}
+          path: approved-2234-hotfix1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.4-FULL-CANDIDATE
+          run-id: 49225593837
+          github-token: ${{ github.token }}
+          path: approved-2234
+      - name: Verify actual tested Windows package and preserve historical immutable assets
+        run: |
+          node build-support/release22361/publication.mjs inspect-candidate
+          python3 build-support/release2234/restore.py
+          node build-support/release22361/publication.mjs prepare
+      - name: Existing update worker regressions
+        run: node --test update-service/worker*.test.mjs
+      - run: node build-support/release22361/publication.mjs predeploy
+      - name: Deploy signed 2.2.3.6.1 after verifying current predecessor
+        working-directory: distribution
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4.177.0 deploy --config wrangler.jsonc
+      - name: Verify exact live signed manifest and new and previous downloads
+        run: |
+          for attempt in $(seq 1 12); do
+            if node build-support/release22361/publication.mjs verify-live; then exit 0; fi
+            test "$attempt" -lt 12 || exit 1
+            sleep 5
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bridge-2.2.3.6.1-live-evidence
+          path: |
+            build-support/release22361/stable.json
+            build-support/release22361/publication.json
+            approved-22361/build-report.json
+            approved-22361/coop-spec.json
+            approved-22361/native-p20-controls.json
+            approved-22361/one-click-install-from-p17-test.json
+            approved-22361/one-click-install-from-p18-test.json
+          retention-days: 30
+          if-no-files-found: warn

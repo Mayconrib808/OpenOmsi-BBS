@@ -25,6 +25,8 @@ type MultiplayerPlan struct {
 	Clock                              *CompanyClock
 	BusTransfers                       bool
 	AdminClock                         bool
+	ClientProtocol                     int
+	Language                           string
 }
 
 type companyServerStatus struct {
@@ -96,7 +98,7 @@ func validateCompanyServer(status companyServerStatus, session CompanySession, t
 
 func validateCompanyServerAt(status companyServerStatus, session CompanySession, trip MultiplayerTrip, clock *CompanyClock, now time.Time) error {
 	if !compatibleCompanyServer(status.Version, status.Protocol) {
-		return fmt.Errorf("openOMSI server compatibility check failed: %s / protocol %d; this bridge supports network protocols 6, 7, 14, 15, 16, 17 and 18", status.Version, status.Protocol)
+		return fmt.Errorf("openOMSI server compatibility check failed: %s / protocol %d; this bridge supports network protocols 6, 7, 14, 15, 16, 17, 18 and 20", status.Version, status.Protocol)
 	}
 	if !companyText(status.Name, 120) || companyAssetKey(status.Map) != companyAssetKey(session.MapFile) {
 		return fmt.Errorf("server map differs from the company profile")
@@ -150,6 +152,23 @@ func prepareMultiplayerLaunch(parent context.Context, c Config, runtimeDir strin
 
 func prepareMultiplayer(ctx context.Context, c Config, runtimeDir string, trip MultiplayerTrip, client *http.Client) (*MultiplayerPlan, []CompanyProblem, error) {
 	return prepareMultiplayerAt(ctx, c, runtimeDir, trip, client, time.Now())
+}
+
+func knownClientProtocol(executable string) int {
+    if verifiedP20Executable(executable) { return 20 }
+    if verifiedP18Executable(executable) { return 18 }
+    return 0 // Custom builds retain the normal, runtime-discovered compatibility checks.
+}
+
+func checkClientServerProtocol(client, server int, language string) error {
+    if client == 0 || client == server { return nil }
+    return fmt.Errorf("%s (P%d / P%d)", localText6(language,
+        "O jogo e o servidor usam protocolos diferentes. Atualize o HostAgent/servidor ou selecione um jogo compatível.",
+        "The game and server use different network protocols. Update the HostAgent/server or select a compatible game.",
+        "Spiel und Server nutzen unterschiedliche Netzwerkprotokolle. Aktualisiere HostAgent/Server oder wähle ein kompatibles Spiel.",
+        "El juego y el servidor usan protocolos distintos. Actualiza HostAgent/servidor o selecciona un juego compatible.",
+        "Le jeu et le serveur utilisent des protocoles différents. Mettez à jour HostAgent/serveur ou choisissez un jeu compatible.",
+        "Игра и сервер используют разные сетевые протоколы. Обновите HostAgent/сервер или выберите совместимую игру."), client, server)
 }
 
 func prepareMultiplayerAt(ctx context.Context, c Config, runtimeDir string, trip MultiplayerTrip, client *http.Client, now time.Time) (*MultiplayerPlan, []CompanyProblem, error) {
@@ -217,6 +236,7 @@ func prepareMultiplayerAt(ctx context.Context, c Config, runtimeDir string, trip
 		status companyServerStatus
 		err    error
 	}
+	clientProtocol := knownClientProtocol(c.OpenOMSI)
 	answers := make([]answer, len(candidates))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -238,6 +258,9 @@ func prepareMultiplayerAt(ctx context.Context, c Config, runtimeDir string, trip
 					clock = p.Clock
 				}
 				answers[i].err = validateCompanyServerAt(answers[i].status, session, trip, clock, now)
+                if answers[i].err == nil {
+                    answers[i].err = checkClientServerProtocol(clientProtocol, answers[i].status.Protocol, c.Language)
+                }
 			}
 		}(i, session)
 	}
@@ -252,7 +275,7 @@ func prepareMultiplayerAt(ctx context.Context, c Config, runtimeDir string, trip
 		if session.Date == "company" {
 			clock = p.Clock
 		}
-		return &MultiplayerPlan{CompanyID: p.CompanyID, CompanyName: p.CompanyName, PlayerName: c.PlayerName, Session: session, Trip: trip, Clock: clock, BusTransfers: answers[i].status.BusTransfers, AdminClock: answers[i].status.AdminClock && clock != nil}, nil, nil
+		return &MultiplayerPlan{CompanyID: p.CompanyID, CompanyName: p.CompanyName, PlayerName: c.PlayerName, Session: session, Trip: trip, Clock: clock, BusTransfers: answers[i].status.BusTransfers, AdminClock: answers[i].status.AdminClock && clock != nil, ClientProtocol: clientProtocol, Language: c.Language}, nil, nil
 	}
 	return nil, unavailable, nil
 }
@@ -275,9 +298,9 @@ func recheckMultiplayer(ctx context.Context, plan *MultiplayerPlan, client *http
 		return err
 	}
 	if err = validateCompanyServerAt(status, plan.Session, plan.Trip, plan.Clock, time.Now()); err != nil {
-		return err
-	}
-	return nil
+        return err
+    }
+    return checkClientServerProtocol(plan.ClientProtocol, status.Protocol, plan.Language)
 }
 
 func multiplayerArguments(plan *MultiplayerPlan) []string {
