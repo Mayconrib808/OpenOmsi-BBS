@@ -299,8 +299,8 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 // The release pipeline supplies these pins only after the real Windows binary passes
 // native tests. Empty/zero pins deliberately never establish P20 identity.
 const p20GameVersion = "0.3.64-coop.20-candidate"
-const p20GameSHA256 = ""
-const p20GameSize int64 = 0
+const p20GameSHA256 = "bb3dc8ce4d30aa6841f701054c08f5b4ea2ad2e8469a3a14b144d32557fed785"
+const p20GameSize int64 = 120312832
 
 func verifiedP20Executable(path string) bool {
     if p20GameSize <= 0 || len(p20GameSHA256) != 64 {return false}
