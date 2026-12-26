@@ -7,7 +7,7 @@ permissions:
 jobs:
   integrate:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 130
     env:
       PYTHONUTF8: '1'
       OPENOMSI_VERSION: 0.3.64-coop.20-candidate
@@ -15,6 +15,10 @@ jobs:
       OMSI_NO_UPDATE: '1'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     defaults:
       run:
         shell: bash
@@ -48,6 +52,51 @@ jobs:
         run: |
           set -o pipefail
           cargo check --keep-going --locked --tests -p omsi-script -p omsi-app -p omsi-sim -p omsi-net -p omsi-launcher-core --message-format short 2>&1 | tee errors.log
+      - name: Regression tests for accessibility, input, traffic and encrypted multiplayer
+        run: |
+          cargo test --locked -p omsi-input --lib
+          cargo test --locked -p omsi-sim --lib wheelchair
+          cargo test --locked -p omsi-sim --lib door_complaints
+          cargo test --locked -p omsi-sim --lib reactions
+          cargo test --locked -p omsi-sim --lib population_limit_tests
+          cargo test --locked -p omsi-script --lib coop_handover
+          cargo test --locked -p omsi-net --lib
+      - name: Test and compile the actual native game and dedicated server
+        shell: pwsh
+        run: |
+          foreach ($filter in @('brake_intensity','clock_jump','content_report_tests','bbs_next_trip_is_scoped_to_the_sender','passenger_connections')) {
+            cargo test --locked --release -p omsi-app --lib $filter
+            if ($LASTEXITCODE -ne 0) { throw "Game regression failed: $filter" }
+          }
+          cargo build --locked --release -p omsi-app
+          if ($LASTEXITCODE -ne 0) { throw 'P20 Windows game build failed' }
+          cargo build --locked --release -p omsi-net --example bbs_gateway_check
+          if ($LASTEXITCODE -ne 0) { throw 'Native gateway check failed to build' }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          Copy-Item target/release/openomsi.exe candidate/openomsi.exe
+          Copy-Item target/release/examples/bbs_gateway_check.exe candidate/
+          Copy-Item assets/steam_redist/steam_api64.dll candidate/steam_api64.dll -ErrorAction Stop
+          if ((Get-FileHash assets/steam_redist/steam_api64.dll).Hash -ne (Get-FileHash candidate/steam_api64.dll).Hash) { throw 'Steam DLL differs from tracked source' }
+          $proc = Start-Process -FilePath (Resolve-Path candidate/openomsi.exe).Path -WorkingDirectory candidate -ArgumentList '--self-test' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Game self-test failed $($proc.ExitCode)" }
+          Write-Output ("GAME_HASH=" + (Get-FileHash candidate/openomsi.exe).Hash.ToLowerInvariant())
+          Write-Output ("GAME_SIZE=" + (Get-Item candidate/openomsi.exe).Length)
+          Copy-Item coop-assets/PassengerVoices/pt-BR candidate/pt-BR -Recurse
+      - name: Archive the actual merged native source, not the recipe input
+        run: |
+          git add crates launcher Cargo.toml Cargo.lock ENGINE_BASE.json
+          test -z "$(git ls-files -u)"
+          test -z "$(git diff --name-only)"
+          tree="$(git write-tree)"
+          printf '%s\n' "$tree" > candidate/source-tree.txt
+          git archive --format=tar.gz "$tree" > candidate/openomsi-source.tar.gz
+          sha256sum candidate/openomsi-source.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P20-22361-Windows
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always()
         with:

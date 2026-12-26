@@ -210,3 +210,14 @@ text=re.sub(r'optional_road_scale\(([^\n]*?), (true|false)\)',r'optional_road_sc
 text=text.replace("road_scale(&densities)","road_scale(&densities, BASE_SPAWN_RADIUS)").replace("road_scale(&[1.0, 1.0])","road_scale(&[1.0, 1.0], BASE_SPAWN_RADIUS)")
 pop.write_text(text,encoding="utf8")
 edit(core+"passenger_animation_tests.rs",'["version=6"]','["version=7"]')
+
+net=Path("crates/omsi-net/src/lib.rs")
+text=net.read_text(encoding="utf8")
+start=text.index("            if data[0] == world::WORLD_MAGIC {")
+end=text.index("            if data[0] == wire::STATE_MAGIC {",start)
+assert "self.checked_peer(id, from, PERSON_WORLD_RATE" in text[start:end]
+net.write_text(text[:start]+"""            if data[0] == world::WORLD_MAGIC {
+                self.on_world_datagram(&data, from, n);
+                continue;
+            }
+"""+text[end:],encoding="utf8")
