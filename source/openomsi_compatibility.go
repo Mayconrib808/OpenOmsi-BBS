@@ -296,6 +296,24 @@ func identifyP18Executable(path string) (verified, managedPorts bool) {
 	}
 }
 
+// The release pipeline supplies these pins only after the real Windows binary passes
+// native tests. Empty/zero pins deliberately never establish P20 identity.
+const p20GameVersion = "0.3.64-coop.20-candidate"
+const p20GameSHA256 = ""
+const p20GameSize int64 = 0
+
+func verifiedP20Executable(path string) bool {
+    if p20GameSize <= 0 || len(p20GameSHA256) != 64 {return false}
+    f, err := os.Open(path)
+    if err != nil {return false}
+    defer f.Close()
+    st, err := f.Stat()
+    if err != nil || !st.Mode().IsRegular() || st.Size() != p20GameSize {return false}
+    h := sha256.New()
+    n, err := io.Copy(h, io.LimitReader(f,st.Size()+1))
+    return err == nil && n == p20GameSize && fmt.Sprintf("%x", h.Sum(nil)) == p20GameSHA256
+}
+
 func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) (openOMSICompatibility, error) {
 	var result openOMSICompatibility
 	if !filepath.IsAbs(executable) {
@@ -305,7 +323,10 @@ func checkOpenOMSICompatibility(executable string, dedicated, multiplayer bool) 
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 512<<20 {
 		return result, fmt.Errorf("openOMSI executable is missing, invalid or too large: %s", executable)
 	}
-	if verified, managedPorts := identifyP18Executable(executable); verified {
+	if verifiedP20Executable(executable) {
+        return openOMSICompatibility{Version:p20GameVersion, ManagedPorts:true}, nil
+    }
+    if verified, managedPorts := identifyP18Executable(executable); verified {
 		return openOMSICompatibility{Version: p18GameVersion, ManagedPorts: managedPorts}, nil
 	}
 	help, err := runOpenOMSICLIProbe(executable, "--help")

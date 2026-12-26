@@ -442,12 +442,16 @@ func TestP18BudgetsAreScopedToSignedFullPaths(t *testing.T) {
 		{"Bridge-2.2.3.4-hotfix.2/", false, 32},
 		{"Bridge-2.2.3.4/", true, 40},
 		{"Bridge-2.2.3.4/", false, 32},
-		{"Bridge-2.2.3.3/", true, 32},
+		{"Bridge-2.2.3.6/", true, 40},
+        {"Bridge-2.2.3.6.1/", true, 48},
+        {"Bridge-2.2.3.6.1/", false, 32},
+        {"Bridge-2.2.3.6.1/other/", true, 32},
+        {"Bridge-2.2.3.3/", true, 32},
 		{"unknown/", true, 32},
 	} {
 		spec := coopDistribution{Prefix: test.prefix, FullPaths: test.full}
 		max, raw, parts := spec.budgets()
-		if parts != test.parts || max != int64(parts)<<24 || (raw > 1024<<20) != (parts == 40) {
+		if parts != test.parts || max != int64(parts)<<24 || (raw > 1024<<20) != (parts > 32) {
 			t.Fatal("incorrect authenticated bundle limits", test)
 		}
 	}

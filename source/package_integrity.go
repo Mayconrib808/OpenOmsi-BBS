@@ -125,16 +125,21 @@ func activationRuntimeFiles(prefix string) ([]string, []string) {
 		"app/compat/omsi-plugin-host32.exe",
 	}
 	protocol := 17
-	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" || prefix == "Bridge-2.2.3.6.1/" {
+	if prefix == "Bridge-2.2.3.4/" || prefix == "Bridge-2.2.3.4-hotfix.1/" || prefix == "Bridge-2.2.3.4-hotfix.2/" || prefix == "Bridge-2.2.3.5/" || prefix == "Bridge-2.2.3.5.1/" || prefix == "Bridge-2.2.3.6/" {
 		protocol = 18
-	}
+    } else if prefix == "Bridge-2.2.3.6.1/" {
+        protocol = 20
+    }
 	coopNames := []string{
 		"OpenOmsi Coop 0.3.41/programa/openomsi.exe",
 		"OpenOmsi Coop 0.3.41/programa/openomsi-launcher-app.exe",
 		fmt.Sprintf("app/server-dinamico-p%d/openomsi.exe", protocol),
 		fmt.Sprintf("app/hosts-p%d/HostAgent.exe", protocol),
 	}
-	return names, coopNames
+	if protocol == 20 {
+        coopNames = append(coopNames, "app/hosts-p20/CompanyHost.exe")
+    }
+    return names, coopNames
 }
 
 func verifySignedCumulativeActivation(ctx context.Context, dir string) (int, error) {

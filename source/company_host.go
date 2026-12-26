@@ -661,7 +661,12 @@ func runCompanyHostOnce(ctx context.Context, options companyHostOptions, output 
 		fmt.Fprintf(output, "Dedicated server isolated from BBS game shutdown: %s\n", serverExecutable)
 	}
 	if compatibility.ManagedPorts {
-		if _, managed := identifyP18Executable(serverExecutable); !managed {
+		_, managedP18 := identifyP18Executable(serverExecutable)
+        managed := managedP18
+        if compatibility.Version == p20GameVersion {
+            managed = verifiedP20Executable(serverExecutable)
+        }
+        if !managed {
 			return fmt.Errorf("dedicated server executable does not match the managed-port build")
 		}
 	}

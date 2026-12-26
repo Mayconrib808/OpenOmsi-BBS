@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -95,7 +96,11 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 	dir := t.TempDir()
 	session := CompanySession{ID: "test-map", Name: "BBS test", MapName: "BBS test", MapFile: "maps/Test/global.cfg", Date: "company", ServerURL: fmt.Sprintf("http://127.0.0.1:%d", webPort), ClockToleranceSec: 180}
 	profile := CompanyProfile{SchemaVersion: 1, CompanyID: "runtime-test", CompanyName: "Runtime test", OpenOMSIVersion: multiplayerGameVersion, Protocol: 6, Clock: &CompanyClock{TimeZone: "Etc/UTC"}, Sessions: []CompanySession{session}}
-	mapFiles, err := snapshotCompanyFolder(root, "maps/Test")
+	if protocol == 20 {
+        profile.Protocol = 20
+        profile.OpenOMSIVersion = "0.3.64"
+    }
+    mapFiles, err := snapshotCompanyFolder(root, "maps/Test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +161,20 @@ func TestCompanyGatewayOfficialRuntime(t *testing.T) {
 		t.Fatal("official server not freely joinable", status, err)
 	}
 	t.Logf("Native map ready, server protocol %d, active world and free buses", protocol)
-	clients := make([]*net.UDPConn, 2)
+	if protocol == 20 {
+        probe := os.Getenv("OPENOMSI_GATEWAY_TEST_P20_CLIENT")
+        if probe == "" { t.Fatal("real encrypted client probe required for P20") }
+        cmd := exec.CommandContext(ctx, probe, strconv.Itoa(port))
+        cmd.Dir = filepath.Dir(probe)
+        output, err := cmd.CombinedOutput()
+        if err != nil || !bytes.Contains(output, []byte("P20 connected: two drivers")) {
+            data, _ := os.ReadFile(logPath)
+            t.Fatalf("P20 gateway test failed: %v\n%s\n%s", err, output, data)
+        }
+        t.Log(string(output))
+        return
+    }
+    clients := make([]*net.UDPConn, 2)
 	hellos := make([]string, 2)
 	secrets := make([]string, 2)
 	ids := make([]uint32, 2)
