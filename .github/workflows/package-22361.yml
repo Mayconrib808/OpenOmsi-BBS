@@ -1,0 +1,100 @@
+name: Assemble and validate Bridge 2.2.3.6.1
+on:
+  push:
+    branches: [build/bridge-22361]
+    paths: [build-support/release22361/candidate.json]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      OPENOMSI_SUPPORT_ORIGIN: https://openomsi-bbs-central.maycongamesmaximo.workers.dev
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact successful build artifacts
+        id: verified
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'NODE'
+          const fs=require('fs'), {execFileSync}=require('child_process')
+          const p=require('./build-support/release22361/candidate.json')
+          const api=path=>JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+path],{encoding:'utf8'}))
+          const check=(ok,msg)=>{if(!ok)throw Error(msg)}
+          function pinned(runID,commit,workflow,artifactID,digest,name) {
+            const run=api('actions/runs/'+runID)
+            check(run.status==='completed' && run.conclusion==='success' && run.head_sha===commit && run.path===workflow,'Failed or unexpected run '+runID)
+            const a=api('actions/artifacts/'+artifactID)
+            check(!a.expired && a.workflow_run.id===runID && a.digest==='sha256:'+digest && a.name===name,'Unexpected artifact '+artifactID)
+          }
+          pinned(51683419378,'f082f2986b9e3083667ba9159772bfb55f5fae73','.github/workflows/check-2236.yml',17807824978,'d646a343b86bc775d9520a907737eaadfda73f8dd07333f494f5ece075e87519','Bridge-2.2.3.6-FULL-CANDIDATE')
+          pinned(p.native_run_id,p.native_source_commit,'.github/workflows/game-22361.yml',p.native_artifact_id,p.native_artifact_sha256,'P20-22361-Windows')
+          pinned(p.launcher_run_id,p.launcher_source_commit,'.github/workflows/launcher-22361.yml',p.launcher_artifact_id,p.launcher_artifact_sha256,'P20-22361-Launcher')
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'native='+p.native_run_id+'\nlauncher='+p.launcher_run_id+'\n')
+          NODE
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-2.2.3.6-FULL-CANDIDATE
+          run-id: 51683419378
+          github-token: ${{ github.token }}
+          path: approved-2236
+      - uses: actions/download-artifact@v4
+        with:
+          name: P20-22361-Windows
+          run-id: ${{ steps.verified.outputs.native }}
+          github-token: ${{ github.token }}
+          path: native
+      - uses: actions/download-artifact@v4
+        with:
+          name: P20-22361-Launcher
+          run-id: ${{ steps.verified.outputs.launcher }}
+          github-token: ${{ github.token }}
+          path: launcher-candidate
+      - name: Assemble exact Windows binaries and run actual installation tests
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,subprocess,sys
+          p=json.load(open('build-support/release22361/candidate.json'))
+          subprocess.run([sys.executable,'scripts/build_22361.py','--approved','approved-2236','--output','candidate-22361',
+              '--native-run',str(p['native_run_id']),'--native-commit',p['native_source_commit'],'--game-sha256',p['native_game_sha256'],
+              '--launcher-run',str(p['launcher_run_id']),'--launcher-commit',p['launcher_source_commit'],'--launcher-sha256',p['launcher_sha256']],check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-2.2.3.6.1-FULL-CANDIDATE
+          path: |
+            candidate-22361/Atualizar-Bridge.exe
+            candidate-22361/coop-assets/
+            candidate-22361/coop-spec.json
+            candidate-22361/build-report.json
+            candidate-22361/native-p20-controls.json
+            candidate-22361/one-click-install-from-p17-test.json
+            candidate-22361/one-click-install-from-p18-test.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bridge-2.2.3.6.1-Windows-evidence
+          path: |
+            candidate-22361/*.json
+            candidate-22361/*.log
+            candidate-22361/setup-previews/
+          if-no-files-found: warn
+          retention-days: 90
